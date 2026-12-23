@@ -1,0 +1,504 @@
+import NazoCore
+import SwiftUI
+
+/// 遊ぶ画面の土台。AR は 1 枚だけで、段階とシートで出し分ける（play-screens.md 1 章）。
+struct PlayRootView: View {
+    @Environment(\.dismiss) private var dismiss
+    @Bindable var vm: PlayViewModel
+
+    var body: some View {
+        ZStack {
+            switch vm.phase {
+            case .start:
+                StartView(vm: vm, onClose: close)
+            case .cleared:
+                ClearView(vm: vm, onClose: close)
+            case .timeUp:
+                TimeUpView(vm: vm)
+            default:
+                playLayer
+            }
+        }
+        .sheet(item: $vm.sheet, onDismiss: {
+            if vm.phase == .paused { vm.resume() } else { vm.sheetClosed() }
+        }) { sheet in
+            switch sheet {
+            case .question(let id):
+                QuestionSheet(vm: vm, questionID: id)
+                    .presentationDetents([.medium, .large])
+            case .inventory:
+                InventorySheet(vm: vm)
+                    .presentationDetents([.large])
+            case .hint(let id):
+                HintSheet(vm: vm, questionID: id)
+                    .presentationDetents([.medium, .large])
+            case .memo:
+                MemoSheet(vm: vm)
+                    .presentationDetents([.large])
+            case .pause:
+                PauseSheet(vm: vm, onQuit: close)
+                    .presentationDetents([.medium])
+            }
+        }
+        .alert("保存できませんでした。もう一度試してね", isPresented: Binding(
+            get: { vm.saveError != nil }, set: { if !$0 { vm.saveError = nil } }
+        )) { Button("OK") {} }
+        .statusBarHidden(vm.phase != .start)
+    }
+
+    private func close() {
+        vm.stop()
+        dismiss()
+    }
+
+    // MARK: AR 画面（2・3・6〜9・11・14）
+
+    private var playLayer: some View {
+        ZStack {
+            // 1. AR（試しモードではボタンの盤）
+            if vm.isTrial {
+                TrialBoardView(vm: vm)
+            } else {
+                ARContainerView(controller: vm.ar).ignoresSafeArea()
+            }
+
+            if vm.phase == .aligning || vm.phase == .alignFailed {
+                AlignOverlay(vm: vm, onClose: close)
+            } else {
+                // 2. 照準
+                if !vm.isTrial { Crosshair(active: vm.ar.lookingAt != nil) }
+                // 4. 状態欄と操作バー
+                VStack(spacing: 8) {
+                    PlayHUD(vm: vm)
+                    // 5. お知らせ
+                    if let b = vm.banner {
+                        BannerView(text: b.text)
+                            .transition(.move(edge: .top).combined(with: .opacity))
+                            .id(b.id)
+                    }
+                    Spacer()
+                    if let msg = vm.trackingMessage {
+                        Badge(text: msg)
+                            .padding(.bottom, 8)
+                    }
+                    if vm.heldItem != nil {
+                        HeldItemBar(vm: vm)
+                    } else {
+                        PlayActionBar(vm: vm)
+                    }
+                }
+                .padding(.horizontal, 12)
+                .padding(.vertical, 8)
+                .animation(.easeInOut(duration: 0.25), value: vm.banner)
+
+                if vm.showMagnifier, let text = vm.magnifyText {
+                    Magnifier(text: text)
+                }
+                // 6. 正解の表示
+                if let id = vm.correct {
+                    CorrectOverlay(vm: vm, questionID: id)
+                }
+            }
+        }
+    }
+}
+
+// MARK: - 状態欄（上）
+
+struct PlayHUD: View {
+    var vm: PlayViewModel
+
+    var body: some View {
+        HStack(spacing: 6) {
+            Badge(text: vm.turnLabel)
+            ForEach(vm.statusBadges, id: \.self) { Badge(text: $0) }
+            Spacer(minLength: 4)
+            if let turn = vm.currentTurn {
+                HStack(spacing: 3) {
+                    ForEach(turn.questions, id: \.id) { q in
+                        let solved = vm.state.isSolved(q.id)
+                        let open = vm.engine.isAvailable(q.id, in: vm.state)
+                        Capsule()
+                            .fill(solved ? PlayStyle.green : open ? PlayStyle.gold : .white.opacity(0.4))
+                            .frame(width: 14, height: 6)
+                            .overlay { if solved { Text("✓").font(.system(size: 6, weight: .bold)).foregroundStyle(.white) } }
+                    }
+                }
+                Spacer(minLength: 4)
+            }
+            timeBadge
+        }
+        .frame(height: 28)
+    }
+
+    @ViewBuilder private var timeBadge: some View {
+        if let left = vm.remainingSeconds {
+            let color: Color = left <= 180 ? PlayStyle.red : PlayStyle.gold
+            TimelineView(.periodic(from: .now, by: 0.5)) { ctx in
+                let blink = left <= 60 && Int(ctx.date.timeIntervalSince1970 * 2) % 2 == 0
+                Badge(text: "⏱ \(vm.remainingText)", color: color.opacity(blink ? 0.4 : 1))
+            }
+        } else {
+            Badge(text: "⏱ \(vm.remainingText)")
+        }
+    }
+}
+
+// MARK: - 操作バー（下）
+
+struct PlayActionBar: View {
+    var vm: PlayViewModel
+
+    var body: some View {
+        HStack {
+            if let p = vm.isTrial ? vm.trialPeeking : vm.ar.peeking.first {
+                barButton("✋", "拾う") { vm.isTrial ? vm.trialTap(p) : vm.tapped(p) }
+            }
+            barButton("🎒", "持ち物", dot: vm.newItemDot) {
+                vm.newItemDot = false
+                vm.open(.inventory)
+            }
+            barButton("💡", "ヒント") { vm.open(.hint(nil)) }
+            barButton("📜", "メモ") { vm.open(.memo) }
+            barButton("☰", "メニュー") { vm.pause() }
+        }
+        .padding(.vertical, 6)
+        .background(PlayStyle.barBackground, in: RoundedRectangle(cornerRadius: PlayStyle.barRadius))
+        .padding(.horizontal, -2)
+    }
+
+    private func barButton(_ icon: String, _ label: String, dot: Bool = false, action: @escaping () -> Void) -> some View {
+        Button(action: action) {
+            VStack(spacing: 2) {
+                Text(icon).font(.system(size: 20))
+                Text(label).font(.system(size: 11)).foregroundStyle(.white)
+            }
+            .frame(maxWidth: .infinity, minHeight: PlayStyle.minTap)
+            .overlay(alignment: .topTrailing) {
+                if dot { Circle().fill(PlayStyle.gold).frame(width: 9, height: 9).offset(x: -18, y: 2) }
+            }
+        }
+        .accessibilityLabel(label)
+    }
+}
+
+/// 部屋の物に使う（画面11）：アイテムを手に持っている間の操作バー
+struct HeldItemBar: View {
+    var vm: PlayViewModel
+    @State private var drag: CGSize = .zero
+
+    var body: some View {
+        let item = vm.heldItem.flatMap { vm.course.item($0) }
+        VStack(alignment: .trailing, spacing: 10) {
+            if !vm.isTrial {
+                Text(item?.icon ?? "📦")
+                    .font(.system(size: 40))
+                    .frame(width: 56, height: 56)
+                    .background(.white.opacity(0.9), in: RoundedRectangle(cornerRadius: 14))
+                    .offset(drag)
+                    .gesture(
+                        DragGesture(coordinateSpace: .global)
+                            .onChanged { drag = $0.translation }
+                            .onEnded { v in
+                                vm.drop(at: v.location)
+                                withAnimation { drag = .zero }
+                            }
+                    )
+                    .accessibilityLabel("\(item?.name ?? "")を部屋の物へドラッグ")
+            }
+            HStack {
+                Text("\(item?.icon ?? "") \(item?.name ?? "")を持っている")
+                    .font(.system(size: 14, weight: .bold))
+                    .foregroundStyle(.white)
+                Spacer()
+                Button("やめる") { vm.heldItem = nil }
+                    .font(.system(size: 14, weight: .bold))
+                    .frame(minWidth: 64, minHeight: PlayStyle.minTap)
+                    .foregroundStyle(PlayStyle.gold)
+            }
+            .padding(.horizontal, 14)
+            .background(PlayStyle.barBackground, in: RoundedRectangle(cornerRadius: PlayStyle.barRadius))
+        }
+        .onAppear {
+            if let item { vm.enqueueBanner(vm.isTrial ? "\(item.name)を使う場所を選んでね" : "\(item.name)を部屋の物へドラッグ") }
+        }
+    }
+}
+
+// MARK: - お知らせ
+
+struct BannerView: View {
+    var text: String
+    var body: some View {
+        Text(text)
+            .font(.system(size: 13))
+            .foregroundStyle(.white)
+            .multilineTextAlignment(.center)
+            .lineLimit(2)
+            .padding(.horizontal, 14)
+            .padding(.vertical, 8)
+            .background(PlayStyle.barBackground, in: RoundedRectangle(cornerRadius: 12))
+    }
+}
+
+// MARK: - 照準
+
+struct Crosshair: View {
+    var active: Bool
+    var body: some View {
+        Circle()
+            .stroke(active ? PlayStyle.gold : .white, lineWidth: 2.5)
+            .frame(width: 30, height: 30)
+            .shadow(radius: 2)
+            .allowsHitTesting(false)
+    }
+}
+
+// MARK: - 虫眼鏡（画面8）
+
+struct Magnifier: View {
+    var text: String
+    var body: some View {
+        ZStack {
+            Circle().fill(.black.opacity(0.55))
+            Text(text)
+                .font(.system(size: 20, weight: .bold))
+                .foregroundStyle(.white)
+                .multilineTextAlignment(.center)
+                .padding(18)
+        }
+        .frame(width: 150, height: 150)
+        .overlay(Circle().stroke(.white, lineWidth: 4))
+        .shadow(radius: 8)
+        .overlay(alignment: .trailing) { Text("🤏").font(.title).offset(x: 36) }
+        .allowsHitTesting(false)
+        .transition(.scale.combined(with: .opacity))
+    }
+}
+
+// MARK: - 正解の表示（画面5）
+
+struct CorrectOverlay: View {
+    var vm: PlayViewModel
+    var questionID: String
+
+    var body: some View {
+        let q = vm.course.question(questionID)
+        let letters = Answers.letters(of: q?.answers.first ?? "")
+        let picked = vm.pickedIndices(questionID)
+        ZStack {
+            Color.black.opacity(0.45).ignoresSafeArea()
+            VStack(spacing: 14) {
+                Text("正解！")
+                    .font(.system(size: 30, weight: .bold))
+                    .foregroundStyle(PlayStyle.green)
+                HStack(spacing: 6) {
+                    ForEach(Array(letters.enumerated()), id: \.offset) { i, ch in
+                        Text(String(ch))
+                            .font(.system(size: 24, weight: .bold))
+                            .frame(minWidth: 34, minHeight: 40)
+                            .background(picked.contains(i) ? PlayStyle.gold : .clear, in: RoundedRectangle(cornerRadius: 6))
+                    }
+                }
+                if vm.isUsedInJoin(questionID) {
+                    Text("この答えは、あとでターンの答えに使うよ")
+                        .font(.system(size: 13))
+                        .foregroundStyle(.secondary)
+                }
+                if let turn = vm.course.turn(containing: questionID) {
+                    let n = turn.questions.filter { vm.state.isSolved($0.id) }.count
+                    Text("\(turn.title)　\(n)/\(turn.questions.count) 解けた")
+                        .font(.system(size: 13, weight: .bold))
+                        .foregroundStyle(PlayStyle.blue)
+                }
+                Button("続ける") { vm.closeCorrect() }
+                    .buttonStyle(PrimaryButtonStyle())
+            }
+            .padding(22)
+            .foregroundStyle(.black)
+            .background(.white, in: RoundedRectangle(cornerRadius: PlayStyle.cardRadius))
+            .padding(.horizontal, 22)
+        }
+    }
+}
+
+// MARK: - 位置合わせ（画面2）
+
+struct AlignOverlay: View {
+    var vm: PlayViewModel
+    var onClose: () -> Void
+    @State private var bigPhoto = false
+
+    var body: some View {
+        VStack(spacing: 12) {
+            if vm.phase == .alignFailed {
+                Spacer()
+                VStack(spacing: 14) {
+                    Text("保存したときと同じ場所から、明るい状態で映してね")
+                        .font(PlayStyle.body.bold())
+                        .multilineTextAlignment(.center)
+                    Button("もう一度") { vm.startAlign(useMap: true) }
+                        .buttonStyle(PrimaryButtonStyle())
+                    if vm.snapshot != nil {
+                        Button("写真を見る") { bigPhoto = true }
+                            .frame(minHeight: PlayStyle.minTap)
+                    }
+                    Button("やめる", action: onClose).foregroundStyle(.secondary)
+                }
+                .padding(20)
+                .background(.white, in: RoundedRectangle(cornerRadius: PlayStyle.cardRadius))
+                .padding(22)
+                Spacer()
+            } else {
+                HStack(alignment: .top) {
+                    VStack(alignment: .leading, spacing: 8) {
+                        Text(message)
+                            .font(PlayStyle.body.bold())
+                            .foregroundStyle(.white)
+                        ProgressView(value: vm.alignProgress)
+                            .tint(PlayStyle.green)
+                            .scaleEffect(x: 1, y: 2)
+                    }
+                    if let photo = vm.snapshot {
+                        Image(uiImage: photo)
+                            .resizable()
+                            .scaledToFill()
+                            .frame(width: 72, height: 96)
+                            .clipShape(RoundedRectangle(cornerRadius: 8))
+                            .onTapGesture { bigPhoto = true }
+                    }
+                }
+                .padding(14)
+                .background(PlayStyle.barBackground, in: RoundedRectangle(cornerRadius: 14))
+                .padding(.horizontal, 24)
+                Spacer()
+                Badge(text: "位置合わせ \(Int(vm.alignProgress * 100))%")
+                    .padding(.bottom, 24)
+            }
+        }
+        .padding(.top, 8)
+        .overlay {
+            if bigPhoto, let photo = vm.snapshot {
+                Image(uiImage: photo)
+                    .resizable()
+                    .scaledToFit()
+                    .opacity(0.6)
+                    .ignoresSafeArea()
+                    .onTapGesture { bigPhoto = false }
+            }
+        }
+    }
+
+    private var message: String {
+        if !vm.isTrial, vm.ar.tracking == .unavailable, vm.alignSeconds > 3, !vm.ar.isSupported { return "この iPhone では遊べません" }
+        if vm.alignProgress >= 1 { return "見つかった！" }
+        return vm.alignSeconds < 2 ? "部屋をゆっくり映してね" : "位置を合わせています…"
+    }
+}
+
+// MARK: - 試しモード（AR なしでボタンからできごとを送る）
+
+struct TrialBoardView: View {
+    var vm: PlayViewModel
+
+    var body: some View {
+        ZStack {
+            LinearGradient(colors: [Color(hex: 0x1B2A3A), Color(hex: 0x0D1620)], startPoint: .top, endPoint: .bottom)
+                .ignoresSafeArea()
+            ScrollView {
+                VStack(spacing: 10) {
+                    Text("試しモード（AR なし）")
+                        .font(.system(size: 13, weight: .bold))
+                        .foregroundStyle(PlayStyle.gold)
+                    Button("📳 振る") { vm.trialShake() }
+                        .buttonStyle(.borderedProminent)
+                    .tint(PlayStyle.blue)
+                    ForEach(vm.course.places, id: \.id) { place in
+                        placeCard(place)
+                    }
+                }
+                .padding(.horizontal, 14)
+                .padding(.top, 50)
+                .padding(.bottom, 110)
+            }
+        }
+    }
+
+    private func placeCard(_ place: Place) -> some View {
+        let questions = vm.engine.availableQuestions(in: vm.state).filter { $0.place == place.id }
+        let visible = vm.state.visible.filter { $0.action.placeID == place.id }
+        let hidden = place.view != nil && vm.trialPeeking != place.id
+        return VStack(alignment: .leading, spacing: 6) {
+            HStack {
+                Text("📍 \(place.label)").font(.system(size: 15, weight: .bold))
+                if place.view != nil { Text(hidden ? "（覗かないと見えない）" : "（覗いている）").font(.caption) }
+                Spacer()
+                if vm.trialLookingAt == place.id { Text("👁").font(.caption) }
+            }
+            if !hidden {
+                ForEach(questions, id: \.id) { q in
+                    Label(q.title, systemImage: vm.state.isSolved(q.id) ? "checkmark.seal.fill" : "questionmark.square.fill")
+                        .foregroundStyle(vm.state.isSolved(q.id) ? .gray : PlayStyle.glow)
+                        .font(.system(size: 14))
+                }
+                ForEach(visible.indices, id: \.self) { i in
+                    Text(describe(visible[i]))
+                        .font(.system(size: 14, weight: .bold))
+                        .foregroundStyle(PlayStyle.glow)
+                }
+            }
+            ScrollView(.horizontal, showsIndicators: false) {
+                HStack {
+                    if vm.heldItem != nil {
+                        chip("🗝️ ここに使う") { vm.use(on: place.id) }
+                    }
+                    chip("👆 タップ") { vm.trialTap(place.id) }
+                    chip("👁 見る") { vm.trialLook(place.id) }
+                    chip("🤏 広げる") { vm.trialPinch(place.id) }
+                    chip("✋ こする") { vm.trialRub(place.id) }
+                    if place.view != nil { chip("👀 覗く") { vm.trialPeek(place.id) } }
+                    chip("🚶 近づく") { vm.trialApproach(place.id) }
+                }
+            }
+        }
+        .foregroundStyle(.white)
+        .padding(12)
+        .background(.white.opacity(0.08), in: RoundedRectangle(cornerRadius: 12))
+    }
+
+    private func chip(_ title: String, action: @escaping () -> Void) -> some View {
+        Button(title, action: action)
+            .font(.system(size: 13, weight: .bold))
+            .padding(.horizontal, 10)
+            .frame(minHeight: 36)
+            .background(.white.opacity(0.15), in: Capsule())
+    }
+
+    private func describe(_ e: VisibleEntry) -> String {
+        switch e.action {
+        case .show(_, let what):
+            switch what {
+            case .item(let i): return "\(vm.course.item(i)?.icon ?? "") \(vm.course.item(i)?.name ?? i)"
+            case .question(let q): return "🃏 \(vm.course.question(q)?.title ?? q)"
+            case .model(let m): return "📦 \(PartCatalog.models.first { $0.value == m }?.label ?? m)"
+            }
+        case .showText(let t, _, let style): return style == .glow ? "✨ \(t)" : "🔤 \(t)"
+        case .reveal(let t, _):
+            let n = Int(Double(t.count) * (e.progress ?? 1))
+            return "🔤 \(t.prefix(n))\(String(repeating: "・", count: t.count - n))"
+        case .magnify(let t, _): return vm.trialPinching && vm.trialLookingAt == e.action.placeID ? "🔍 \(t)" : "🔍（小さくて読めない）"
+        case .effect(let k, _): return "効果：\(k.rawValue)"
+        default: return ""
+        }
+    }
+}
+
+extension Action {
+    /// 置き場所に出す結果の置き場所
+    var placeID: String? {
+        switch self {
+        case .show(let p, _), .hide(let p, _), .showText(_, let p, _), .reveal(_, let p), .magnify(_, let p), .effect(_, let p): p
+        default: nil
+        }
+    }
+}

@@ -1,0 +1,137 @@
+{
+  "version": 1,
+  "id": "sample-study",
+  "title": "消えた宝箱の鍵",
+  "story": "おじいちゃんが部屋のどこかに宝箱の鍵を隠した。謎を解き、仕掛けを見つけて、宝箱を開けよう。",
+  "timeLimitSec": 1200,
+  "flags": ["f_turn2_open"],
+  "counters": [],
+  "places": [
+    { "id": "p_desk", "label": "机の上", "mode": "surface",
+      "transform": [1,0,0,0, 0,1,0,0, 0,0,1,0, 0,0.75,-1,1] },
+    { "id": "p_shelf", "label": "本棚の2段目", "mode": "forward",
+      "transform": [1,0,0,0, 0,1,0,0, 0,0,1,0, 1,1.1,-1,1] },
+    { "id": "p_clock", "label": "時計の下", "mode": "surface",
+      "transform": [1,0,0,0, 0,1,0,0, 0,0,1,0, 0,1.4,-2.5,1] },
+    { "id": "p_wall", "label": "窓の横の壁", "mode": "surface",
+      "transform": [1,0,0,0, 0,1,0,0, 0,0,1,0, -1.5,1.2,-2,1] },
+    { "id": "p_under_desk", "label": "机の下", "mode": "hand",
+      "transform": [1,0,0,0, 0,1,0,0, 0,0,1,0, 0,0.55,-1,1],
+      "view": { "maxDistance": 0.8, "maxHeight": 0.9, "direction": [0, -0.37, -0.93], "maxAngleDeg": 40 } },
+    { "id": "p_ceiling", "label": "天井", "mode": "forward",
+      "transform": [1,0,0,0, 0,1,0,0, 0,0,1,0, 0,2.3,-1,1] },
+    { "id": "p_chest", "label": "宝箱", "mode": "surface",
+      "transform": [1,0,0,0, 0,1,0,0, 0,0,1,0, 0.8,0,-1,1] }
+  ],
+  "items": [
+    { "id": "i_star", "name": "星のかけら", "icon": "⭐", "model": "card" },
+    { "id": "i_moon", "name": "月のかけら", "icon": "🌙", "model": "card" },
+    { "id": "i_sun", "name": "太陽のかけら", "icon": "☀️", "model": "card" },
+    { "id": "i_key", "name": "星月太陽の鍵", "icon": "🗝️", "model": "key" }
+  ],
+  "turns": [
+    {
+      "id": "t1", "title": "ターン1",
+      "questions": [
+        { "id": "q_a", "kind": "solve", "title": "小問A",
+          "prompt": { "text": "絶望の反対は？" },
+          "answers": ["きぼう", "希望"], "hints": ["反対の意味の言葉を考えよう", "きぼ○"],
+          "place": "p_desk" },
+        { "id": "q_b", "kind": "solve", "title": "小問B",
+          "prompt": { "text": "字を書くときに使う、けずる道具は？", "emoji": "✏️ ＝ ？" },
+          "answers": ["えんぴつ", "鉛筆"], "hints": ["筆箱に入っている", "え○○○"],
+          "place": "p_shelf" },
+        { "id": "q_c", "kind": "solve", "title": "小問C",
+          "prompt": { "text": "自分の顔を映す道具は？" },
+          "answers": ["かがみ", "鏡"], "hints": ["洗面所にある", "か○み"],
+          "place": "p_clock" },
+        { "id": "q_d", "kind": "gimmick", "title": "小問D",
+          "prompt": { "text": "窓の横の壁をじっと見つめると…？" },
+          "answers": ["きいろ"], "hints": ["壁を見つめてみよう", "窓の横の壁を、画面の真ん中に入れて 2 秒待ってみよう"],
+          "place": "p_wall", "gimmick": "g_look_wall" }
+      ],
+      "join": [
+        { "question": "q_a", "index": 3 },
+        { "question": "q_b", "index": 1 },
+        { "question": "q_c", "index": 3 },
+        { "question": "q_d", "index": 3 }
+      ],
+      "answers": ["うえみろ"],
+      "onSolved": [
+        { "kind": "setFlag", "flag": "f_turn2_open", "value": true },
+        { "kind": "nextTurn" }
+      ]
+    },
+    {
+      "id": "t2", "title": "ターン2",
+      "questions": [
+        { "id": "q_e", "kind": "gimmick", "title": "天井の文字",
+          "prompt": { "text": "天井をよく見てみよう" },
+          "answers": ["くつばこ"], "hints": ["2本指で広げてみよう"],
+          "place": "p_ceiling", "appearsWhen": "f_turn2_open", "gimmick": "g_ceiling" },
+        { "id": "q_f", "kind": "solve", "title": "机の下の暗号",
+          "prompt": { "text": "★●▲ ＝ ？（★＝た ●＝か ▲＝ら）" },
+          "answers": ["たから"], "hints": ["記号を文字に置きかえよう"],
+          "place": "p_under_desk", "appearsWhen": "f_turn2_open" }
+      ],
+      "join": [
+        { "question": "q_f", "index": 1 },
+        { "question": "q_f", "index": 2 },
+        { "question": "q_f", "index": 3 }
+      ],
+      "answers": ["たから"],
+      "onSolved": [
+        { "kind": "give", "item": "i_star" },
+        { "kind": "give", "item": "i_moon" },
+        { "kind": "give", "item": "i_sun" },
+        { "kind": "message", "text": "3つのかけらを手に入れた" },
+        { "kind": "nextTurn" }
+      ]
+    }
+  ],
+  "finale": {
+    "id": "q_final", "kind": "solve", "title": "大謎",
+    "prompt": { "text": "謎を置いていた場所を、解いた順につなぐと…？" },
+    "answers": ["7", "なな"], "hints": ["光る線の形を見よう"],
+    "uses": ["p_desk", "p_shelf", "p_clock", "p_wall", "q_a", "q_b", "q_c", "q_d", "i_key"],
+    "onSolved": [ { "kind": "clear" } ]
+  },
+  "gimmicks": [
+    { "id": "g_look_wall", "title": "見つめると壁に文字",
+      "trigger": { "kind": "lookAt", "target": "p_wall", "seconds": 2 },
+      "conditions": [],
+      "actions": [
+        { "kind": "showText", "text": "きいろ", "place": "p_wall", "style": "glow" },
+        { "kind": "message", "text": "壁に何か浮かび上がった…" }
+      ],
+      "repeat": "always" },
+    { "id": "g_ceiling", "title": "天井をズーム",
+      "trigger": { "kind": "pinch", "target": "p_ceiling" },
+      "conditions": [ { "kind": "lookingAt", "target": "p_ceiling" } ],
+      "actions": [
+        { "kind": "magnify", "text": "くつばこのなかをみよ", "place": "p_ceiling" },
+        { "kind": "solve", "question": "q_e" }
+      ],
+      "repeat": "once" },
+    { "id": "g_combine_key", "title": "かけらを合わせて鍵",
+      "trigger": { "kind": "combine", "items": ["i_star", "i_moon", "i_sun"], "ordered": false },
+      "conditions": [],
+      "actions": [
+        { "kind": "take", "item": "i_star" },
+        { "kind": "take", "item": "i_moon" },
+        { "kind": "take", "item": "i_sun" },
+        { "kind": "give", "item": "i_key" },
+        { "kind": "message", "text": "3つのかけらが合わさって鍵になった！" }
+      ],
+      "repeat": "once" },
+    { "id": "g_open_chest", "title": "鍵で宝箱を開ける",
+      "trigger": { "kind": "use", "item": "i_key", "target": "p_chest" },
+      "conditions": [ { "kind": "has", "item": "i_key" } ],
+      "actions": [
+        { "kind": "effect", "effect": "open", "place": "p_chest" },
+        { "kind": "drawLines", "places": ["p_desk", "p_shelf", "p_clock", "p_wall"], "close": false },
+        { "kind": "openQuestion", "question": "q_final" }
+      ],
+      "repeat": "once" }
+  ]
+}

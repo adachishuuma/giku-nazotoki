@@ -1,0 +1,413 @@
+import NazoCore
+import SwiftUI
+
+// MARK: - 謎カード（画面4）
+
+struct QuestionSheet: View {
+    var vm: PlayViewModel
+    var questionID: String
+    @State private var text = ""
+    @State private var shake: CGFloat = 0
+    @State private var wrong = false
+    @FocusState private var focused: Bool
+
+    var body: some View {
+        let q = vm.displayQuestion(questionID)
+        let solved = vm.state.isSolved(questionID)
+        let isGimmick = q?.kind == .gimmick
+        ScrollView {
+            VStack(alignment: .leading, spacing: 14) {
+                HStack {
+                    Text(isGimmick ? "仕掛け" : "解く謎")
+                        .font(.system(size: 12, weight: .bold))
+                        .foregroundStyle(.white)
+                        .padding(.horizontal, 10)
+                        .padding(.vertical, 4)
+                        .background(isGimmick ? PlayStyle.gold : PlayStyle.blue, in: Capsule())
+                    Text(q?.title ?? "").font(PlayStyle.title)
+                    Spacer()
+                }
+                VStack(alignment: .leading, spacing: 8) {
+                    if let e = q?.prompt.emoji { Text(e).font(.system(size: 32)) }
+                    if let img = q?.prompt.image, let ui = UIImage(named: img) {
+                        Image(uiImage: ui).resizable().scaledToFit().frame(maxHeight: 160)
+                    }
+                    Text(q?.prompt.text ?? "").font(.system(size: 17))
+                    if isGimmick && !solved {
+                        Text("部屋で何かすると答えが見つかるかも")
+                            .font(.system(size: 13))
+                            .foregroundStyle(PlayStyle.gold)
+                    }
+                }
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .padding(14)
+                .background(Color(.secondarySystemBackground), in: RoundedRectangle(cornerRadius: 12))
+
+                if solved {
+                    HStack {
+                        Text("答え").foregroundStyle(.secondary)
+                        Text(q?.answers.first ?? "").font(.system(size: 22, weight: .bold)).kerning(4)
+                        Image(systemName: "checkmark.seal.fill").foregroundStyle(PlayStyle.green)
+                    }
+                } else {
+                    HStack {
+                        TextField("答えを入れてね", text: $text)
+                            .font(.system(size: 15, weight: .bold))
+                            .kerning(2)
+                            .textFieldStyle(.roundedBorder)
+                            .focused($focused)
+                            .submitLabel(.done)
+                            .onSubmit(submit)
+                            .modifier(ShakeEffect(amount: shake))
+                        Button("答える", action: submit)
+                            .buttonStyle(.borderedProminent)
+                            .tint(PlayStyle.blue)
+                            .frame(minHeight: PlayStyle.minTap)
+                            .disabled(text.trimmingCharacters(in: .whitespaces).isEmpty)
+                    }
+                    if wrong {
+                        Text("ちがうみたい").font(.system(size: 13, weight: .bold)).foregroundStyle(PlayStyle.red)
+                    }
+                    if let q, !q.hints.isEmpty {
+                        HStack {
+                            Text("ヒント \(vm.hintsShown(questionID))/\(q.hints.count)")
+                                .font(PlayStyle.small)
+                                .foregroundStyle(.secondary)
+                            Spacer()
+                            Button("💡ヒントを見る") { vm.open(.hint(questionID)) }
+                                .frame(minHeight: PlayStyle.minTap)
+                        }
+                    }
+                }
+            }
+            .padding(20)
+        }
+        .onChange(of: vm.wrongCount) {
+            wrong = true
+            withAnimation(.linear(duration: 0.4)) { shake += 1 }
+        }
+    }
+
+    private func submit() {
+        guard !text.trimmingCharacters(in: .whitespaces).isEmpty else { return }
+        wrong = false
+        vm.answer(questionID, text: text)
+    }
+}
+
+/// 入力欄を左右に揺らす
+struct ShakeEffect: GeometryEffect {
+    var amount: CGFloat
+    var animatableData: CGFloat {
+        get { amount }
+        set { amount = newValue }
+    }
+
+    func effectValue(size: CGSize) -> ProjectionTransform {
+        ProjectionTransform(CGAffineTransform(translationX: 8 * sin(amount * .pi * 6), y: 0))
+    }
+}
+
+// MARK: - ヒント（画面12）
+
+struct HintSheet: View {
+    var vm: PlayViewModel
+    var questionID: String?
+    @State private var selected: String?
+    @State private var confirmAnswer = false
+    @State private var answerShown = false
+
+    var body: some View {
+        let id = selected ?? questionID
+        VStack(alignment: .leading, spacing: 14) {
+            if let id, let q = vm.displayQuestion(id) {
+                Text("💡 ヒント（\(q.title)）").font(PlayStyle.title)
+                if q.hints.isEmpty {
+                    Text("この謎にはヒントがありません").foregroundStyle(.secondary)
+                } else {
+                    let shown = vm.hintsShown(id)
+                    ForEach(0..<min(shown, q.hints.count), id: \.self) { i in
+                        HStack(alignment: .top) {
+                            Text("ヒント\(i + 1)").bold()
+                            Text(q.hints[i])
+                        }
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                        .padding(12)
+                        .background(PlayStyle.gold.opacity(0.15), in: RoundedRectangle(cornerRadius: 10))
+                    }
+                    if shown < q.hints.count {
+                        Button("ヒント\(shown + 1)を見る") { vm.revealHint(id) }
+                            .buttonStyle(.bordered)
+                            .frame(minHeight: PlayStyle.minTap)
+                    }
+                    if answerShown {
+                        Text("答え：\(q.answers.first ?? "")").font(.system(size: 20, weight: .bold))
+                    }
+                    Spacer()
+                    Text("ヒントを見た回数は、クリア画面に表示されます").font(PlayStyle.small).foregroundStyle(.secondary)
+                    HStack {
+                        Button("閉じる") { vm.sheet = nil }.buttonStyle(.bordered)
+                        Spacer()
+                        Button("答えを見る") { confirmAnswer = true }
+                            .buttonStyle(.bordered)
+                            .disabled(shown < q.hints.count || answerShown)
+                    }
+                    .frame(minHeight: PlayStyle.minTap)
+                }
+            } else {
+                Text("どの謎のヒント？").font(PlayStyle.title)
+                let list = openQuestions
+                if list.isEmpty {
+                    Text("今のターンの謎は全部解けたよ。メモを見てみよう").foregroundStyle(.secondary)
+                }
+                ForEach(list, id: \.id) { q in
+                    Button {
+                        selected = q.id
+                    } label: {
+                        HStack {
+                            Text(q.title)
+                            Spacer()
+                            Image(systemName: "chevron.right")
+                        }
+                        .frame(minHeight: PlayStyle.minTap)
+                    }
+                }
+                Spacer()
+            }
+        }
+        .padding(20)
+        .confirmationDialog("答えを見ると記録に残るよ。見る？", isPresented: $confirmAnswer, titleVisibility: .visible) {
+            Button("見る") {
+                answerShown = true
+                vm.showAnswer()
+            }
+            Button("やめる", role: .cancel) {}
+        }
+    }
+
+    /// 今のターンの解けていない小問（大謎の段階なら大謎）
+    private var openQuestions: [Question] {
+        vm.engine.availableQuestions(in: vm.state).filter { q in
+            !vm.state.isSolved(q.id) && (vm.course.turn(containing: q.id)?.id == vm.state.currentTurn || q.id == vm.course.finale.id)
+        }
+    }
+}
+
+// MARK: - メモ（画面13）
+
+struct MemoSheet: View {
+    var vm: PlayViewModel
+    @State private var expanded: Set<String> = []
+
+    var body: some View {
+        ScrollView {
+            VStack(alignment: .leading, spacing: 16) {
+                if let turn = vm.memoTurn {
+                    turnMemo(turn, current: true)
+                }
+                let past = vm.course.turns.filter { $0.id != vm.memoTurn?.id && vm.state.isSolved($0.id) }
+                ForEach(past, id: \.id) { t in
+                    DisclosureGroup(isExpanded: Binding(
+                        get: { expanded.contains(t.id) },
+                        set: { if $0 { expanded.insert(t.id) } else { expanded.remove(t.id) } }
+                    )) {
+                        turnMemo(t, current: false)
+                    } label: {
+                        Text("\(t.title)（\(t.answers.first ?? "")）").bold()
+                    }
+                }
+            }
+            .padding(20)
+        }
+    }
+
+    @ViewBuilder
+    private func turnMemo(_ turn: Turn, current: Bool) -> some View {
+        let solvedCount = turn.questions.filter { vm.state.isSolved($0.id) }.count
+        VStack(alignment: .leading, spacing: 12) {
+            if current {
+                Text("📜 \(turn.title)のメモ").font(PlayStyle.title)
+                Text(solvedCount == turn.questions.count ? "\(turn.questions.count)つの答えがそろった" : "あと\(turn.questions.count - solvedCount)つ")
+                    .foregroundStyle(.secondary)
+            }
+            if solvedCount == 0 {
+                Text("解いた答えがここにたまるよ").foregroundStyle(.secondary)
+            }
+            ForEach(turn.questions, id: \.id) { q in
+                HStack {
+                    Text(q.title)
+                        .font(.system(size: 12, weight: .bold))
+                        .frame(width: 80, alignment: .leading)
+                    if vm.state.isSolved(q.id) {
+                        let picked = turn.join.picks.filter { $0.question == q.id }.map { $0.index - 1 }
+                        ForEach(Array(Answers.letters(of: q.answers.first ?? "").enumerated()), id: \.offset) { i, ch in
+                            Text(String(ch))
+                                .font(.system(size: 18, weight: .bold))
+                                .frame(minWidth: 26, minHeight: 30)
+                                .background(picked.contains(i) ? PlayStyle.gold : .clear, in: RoundedRectangle(cornerRadius: 5))
+                        }
+                    } else {
+                        Text("？？？").foregroundStyle(.secondary)
+                    }
+                    Spacer()
+                }
+            }
+            if current && solvedCount > 0 {
+                Text("印の文字を順に並べると…").font(PlayStyle.small).foregroundStyle(.secondary)
+                Text(joinedPreview(turn))
+                    .font(.system(size: 26, weight: .bold))
+                    .kerning(6)
+                    .foregroundStyle(PlayStyle.blue)
+                    .frame(maxWidth: .infinity)
+                    .padding(12)
+                    .background(Color(.secondarySystemBackground), in: RoundedRectangle(cornerRadius: 12))
+                if !vm.state.isSolved(turn.id) && vm.state.currentTurn == turn.id {
+                    Button("ひらめいた！ 入力する") { vm.open(.question(turn.id)) }
+                        .buttonStyle(PrimaryButtonStyle())
+                }
+            }
+        }
+    }
+
+    /// 解けた小問の印の文字だけ並べる（★並べた結果まで見せるかは難しさの設定で。今は見せる）
+    private func joinedPreview(_ turn: Turn) -> String {
+        turn.join.picks.map { p in
+            guard vm.state.isSolved(p.question), let q = turn.questions.first(where: { $0.id == p.question }),
+                  let ch = try? Answers.pick(from: q, index: p.index) else { return "？" }
+            return String(ch)
+        }.joined()
+    }
+}
+
+// MARK: - 持ち物（画面10）
+
+struct InventorySheet: View {
+    var vm: PlayViewModel
+    @State private var selected: String?
+    @State private var table: [String] = []
+    @State private var result: String?
+    @State private var nothing = false
+
+    var body: some View {
+        let items = vm.state.inventory
+        ScrollView {
+            VStack(alignment: .leading, spacing: 16) {
+                Text("🎒 持ち物").font(PlayStyle.title)
+                if items.isEmpty {
+                    Text("まだ何も持っていない").foregroundStyle(.secondary)
+                }
+                LazyVGrid(columns: Array(repeating: GridItem(.flexible()), count: 4), spacing: 10) {
+                    ForEach(0..<max(8, items.count), id: \.self) { i in
+                        let id = i < items.count ? items[i] : nil
+                        let def = id.flatMap { vm.course.item($0) }
+                        Text(def?.icon ?? "")
+                            .font(.system(size: 22))
+                            .frame(maxWidth: .infinity, minHeight: 68)
+                            .background(id != nil && selected == id ? PlayStyle.gold.opacity(0.2) : Color(.systemGray5),
+                                        in: RoundedRectangle(cornerRadius: 10))
+                            .overlay(RoundedRectangle(cornerRadius: 10).stroke(id != nil && selected == id ? PlayStyle.gold : .clear, lineWidth: 2))
+                            .onTapGesture { if let id { selected = id } }
+                            .draggable(id ?? "") { Text(def?.icon ?? "").font(.largeTitle) }
+                            .accessibilityLabel(def?.name ?? "空き")
+                    }
+                }
+                if let s = selected, let def = vm.course.item(s), items.contains(s) {
+                    HStack {
+                        Text("\(def.icon) \(def.name)").font(.system(size: 17, weight: .bold))
+                        Spacer()
+                        Button("台に置く") { if table.count < 4 && !table.contains(s) { table.append(s) } }
+                            .buttonStyle(.bordered)
+                        Button("部屋で使う") {
+                            vm.heldItem = s
+                            vm.sheet = nil
+                        }
+                        .buttonStyle(.borderedProminent)
+                        .tint(PlayStyle.blue)
+                    }
+                }
+
+                VStack(spacing: 10) {
+                    HStack(spacing: 6) {
+                        if table.isEmpty {
+                            Text("合わせる台にドラッグ").foregroundStyle(.secondary)
+                        }
+                        ForEach(Array(table.enumerated()), id: \.offset) { i, id in
+                            if i > 0 { Text("＋").bold() }
+                            Text(vm.course.item(id)?.icon ?? "").font(.system(size: 28))
+                        }
+                    }
+                    .frame(maxWidth: .infinity, minHeight: 70)
+                    .overlay(RoundedRectangle(cornerRadius: 12).stroke(PlayStyle.gold, style: StrokeStyle(lineWidth: 2, dash: [6])))
+                    .dropDestination(for: String.self) { ids, _ in
+                        for id in ids where !id.isEmpty && table.count < 4 && !table.contains(id) && items.contains(id) { table.append(id) }
+                        return true
+                    }
+                    HStack {
+                        Button("戻す") { table = []; nothing = false }.buttonStyle(.bordered)
+                        Button("合わせる") { combine() }
+                            .buttonStyle(.borderedProminent)
+                            .tint(PlayStyle.blue)
+                            .disabled(table.count < 2)
+                    }
+                    if nothing {
+                        Text("何も起きない…").foregroundStyle(.secondary)
+                    }
+                    if let r = result, let def = vm.course.item(r) {
+                        VStack(spacing: 4) {
+                            Text(def.icon).font(.system(size: 44))
+                            Text(def.name).bold()
+                            if let b = vm.banner { Text(b.text).font(PlayStyle.small) }
+                        }
+                        .frame(maxWidth: .infinity)
+                        .padding(12)
+                        .background(PlayStyle.gold.opacity(0.15), in: RoundedRectangle(cornerRadius: 12))
+                    }
+                }
+            }
+            .padding(20)
+        }
+    }
+
+    private func combine() {
+        let before = Set(vm.state.inventory)
+        if vm.combine(table) {
+            result = vm.state.inventory.first { !before.contains($0) }
+            table = []
+            nothing = false
+        } else {
+            nothing = true
+        }
+    }
+}
+
+// MARK: - 一時停止（画面16）
+
+struct PauseSheet: View {
+    var vm: PlayViewModel
+    var onQuit: () -> Void
+    @State private var confirmRestart = false
+
+    var body: some View {
+        VStack(spacing: 12) {
+            Text("一時停止中").font(PlayStyle.title).padding(.top, 8)
+            Button("再開") { vm.resume() }.buttonStyle(PrimaryButtonStyle())
+            if !vm.isTrial {
+                Button("位置を合わせ直す") { vm.realign() }.buttonStyle(PrimaryButtonStyle(color: .gray))
+            }
+            Button("最初からやり直す") { confirmRestart = true }
+                .foregroundStyle(PlayStyle.red)
+                .frame(minHeight: PlayStyle.minTap)
+            Button("やめる") {
+                vm.sheet = nil
+                onQuit()
+            }
+            .frame(minHeight: PlayStyle.minTap)
+            Spacer()
+        }
+        .padding(20)
+        .confirmationDialog("最初からにすると、今までの記録は消えます。いい？", isPresented: $confirmRestart, titleVisibility: .visible) {
+            Button("最初からやり直す", role: .destructive) { vm.restart() }
+            Button("やめる", role: .cancel) {}
+        }
+    }
+}

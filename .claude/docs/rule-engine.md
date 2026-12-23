@@ -32,7 +32,6 @@
 | lookAt | target, seconds | 画面中央が対象を一定時間とらえた |
 | approach | target, distance | スマホが対象に近づいた |
 | peek | target | 置き場所の ViewRule を満たした瞬間（覗き込み） |
-| lightChanged | to（dark か bright） | 明るさの推定値がしきい値をまたいだ（ar.md） |
 | rub | target, count | 対象の上を指で往復（1 往復＝1 回） |
 | pinch | target | 対象を見ながら 2 本指で広げた |
 | trace | target, shape | 指でなぞった形が合った（形の判定は部品内） |
@@ -52,7 +51,6 @@
 
 | kind | 引数 |
 |---|---|
-| isDark / isBright | — |
 | has | item |
 | notHas | item |
 | flag | flag, value |
@@ -116,3 +114,22 @@
 | 記憶 | なし |
 | どうなる | 星・月・太陽のかけらを取る → 星月太陽の鍵を渡す → 「3つのかけらが合わさって鍵になった！」と出す |
 | 回数 | 1 回だけ |
+
+## ★仮の決まり（キックオフで決めた。チームで確認する）
+
+資料に書いていなかったので、仮でこう作った（NazoCore/Sources/NazoCore/Engine）。
+
+- **答えの判定はエンジンが行う。** できごと answer（id, 入力）の id は、小問・ターン・大謎のどれでもよい。正解なら解けた印を付け、solved のできごとを起こし、ターンや大謎なら onSolved を動かす。まちがいならミスを 1 増やす。まだ出ていない謎・解けた謎への答えは使わない。
+- きっかけ answer に引数 **correct**（なしも可）を足した。true＝正解のときだけ、false＝まちがいのときだけ、なし＝どちらでも。
+- 答えられる謎：今と前のターンの小問のうち appearsWhen の旗が立っているもの、今のターン、openQuestion で開いた謎。置き場所のない大謎は openQuestion で開くまで出さない。
+- 最後のターンで nextTurn が来たら、currentTurn をなし（大謎の段階）にする。
+- **AR の今の値（Sensors）**：見ている置き場所・置き場所までの距離・スマホの高さ・経過時間を、できごとと一緒に渡す。条件の判定に使い、遊びの状態には保存しない。
+- use と combine は、持っていないアイテムでは何も起こさない。
+- give はもう持っていれば何もしない（itemGot も起きない）。setFlag は、立っていなかった旗を立てたときだけ flagSet を起こす。
+- lookAt：AR は見ている秒数を 0.5 秒ごとに送り、決めた秒数以上なら合う。approach：決めた距離以下なら合う。
+- rub：AR は 1 往復ごとに、今の指の動きで何往復目かを送る。count の倍数になったときに合う。
+- 記憶 count が途中のときは、結果のうち reveal だけを progress 付きで動かす。満たしたら全部の結果を progress 1 で動かす。何度でも動く仕掛けは、満たしたら回数を 0 に戻す。途中経過は Output.progress（例：3/8）でも返す。
+- 記憶 sequence は、仕掛けのきっかけの代わりに steps を見る（steps と同じ種類のできごとが、合うか・まちがいか）。collect と pattern は、きっかけの対象を見ず、記憶の側の対象を使う。slots は use のできごとで、置いた場所とアイテムを覚える。hold は Sensors の経過時間で測る。
+- ★未決：きっかけ timer の from、記憶 random で何と比べるか。決まるまで、エンジンでは動かさない。
+
+- **明るさの部品はなくした**（2026-12-23、人の指示）：きっかけ lightChanged と条件 isDark・isBright を消した。見本コースの小問D は「壁を 2 秒見つめると文字」（lookAt）に置き換えた。

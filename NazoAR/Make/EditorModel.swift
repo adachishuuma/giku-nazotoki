@@ -1,0 +1,192 @@
+import NazoCore
+import Observation
+import SwiftUI
+
+/// 作る画面の行き先
+enum EditRoute: Hashable {
+    case turn(String)
+    case question(String)
+    case finale
+    case gimmick(String)
+    /// 設置（AR）。置き場所 ID を渡すと、その置き場所を選んだ状態で開く
+    case placement(String?)
+    case validation
+    case courseInfo
+}
+
+/// 作っているコース。ID はアプリが決め、作る人には名前だけ見せる（参照が壊れないように）。
+@MainActor
+@Observable
+final class EditorModel {
+    var course: Course {
+        didSet { dirty = true }
+    }
+    var dirty = false
+
+    init(course: Course) {
+        self.course = course
+    }
+
+    func update(_ change: (inout Course) -> Void) {
+        change(&course)
+    }
+
+    // MARK: ID
+
+    func newID(_ prefix: String) -> String {
+        let used = Set(course.places.map(\.id) + course.items.map(\.id) + course.gimmicks.map(\.id) + course.turns.map(\.id)
+            + course.turns.flatMap { $0.questions.map(\.id) } + [course.finale.id])
+        var n = 1
+        while used.contains("\(prefix)_\(n)") { n += 1 }
+        return "\(prefix)_\(n)"
+    }
+
+    // MARK: 探して書き換える Binding
+
+    func turn(_ id: String) -> Binding<Turn>? {
+        guard let i = course.turns.firstIndex(where: { $0.id == id }) else { return nil }
+        return Binding(
+            get: { self.course.turns.indices.contains(i) ? self.course.turns[i] : Turn(id: id, title: "", questions: [], join: JoinRule([]), answers: []) },
+            set: { v in if self.course.turns.indices.contains(i) { self.update { $0.turns[i] = v } } }
+        )
+    }
+
+    func question(_ id: String) -> Binding<Question>? {
+        for (ti, t) in course.turns.enumerated() {
+            if let qi = t.questions.firstIndex(where: { $0.id == id }) {
+                return Binding(
+                    get: {
+                        guard self.course.turns.indices.contains(ti), self.course.turns[ti].questions.indices.contains(qi) else {
+                            return Question(id: id, title: "", prompt: Prompt(text: ""), answers: [])
+                        }
+                        return self.course.turns[ti].questions[qi]
+                    },
+                    set: { v in
+                        guard self.course.turns.indices.contains(ti), self.course.turns[ti].questions.indices.contains(qi) else { return }
+                        self.update { $0.turns[ti].questions[qi] = v }
+                    }
+                )
+            }
+        }
+        return nil
+    }
+
+    func gimmick(_ id: String) -> Binding<Gimmick>? {
+        guard let i = course.gimmicks.firstIndex(where: { $0.id == id }) else { return nil }
+        return Binding(
+            get: { self.course.gimmicks.indices.contains(i) ? self.course.gimmicks[i] : Gimmick(id: id, title: "", trigger: .start, actions: []) },
+            set: { v in if self.course.gimmicks.indices.contains(i) { self.update { $0.gimmicks[i] = v } } }
+        )
+    }
+
+    var finale: Binding<Finale> {
+        Binding(get: { self.course.finale }, set: { v in self.update { $0.finale = v } })
+    }
+
+    // MARK: 足す・消す
+
+    @discardableResult
+    func addTurn() -> String {
+        let id = newID("t")
+        let qid = newID("q")
+        update {
+            $0.turns.append(Turn(id: id, title: "ターン\($0.turns.count + 1)",
+                                 questions: [Question(id: qid, title: "小問1", prompt: Prompt(text: ""), answers: ["こたえ"], hints: [])],
+                                 join: JoinRule([JoinPick(question: qid, index: 1)]), answers: ["こ"], onSolved: [.nextTurn]))
+        }
+        return id
+    }
+
+    @discardableResult
+    func addQuestion(to turnID: String, kind: QuestionKind) -> String? {
+        guard let ti = course.turns.firstIndex(where: { $0.id == turnID }) else { return nil }
+        let id = newID("q")
+        let n = course.turns[ti].questions.count + 1
+        update {
+            $0.turns[ti].questions.append(Question(id: id, kind: kind, title: "小問\(n)", prompt: Prompt(text: ""),
+                                                   answers: ["こたえ"], hints: []))
+        }
+        return id
+    }
+
+    func deleteQuestion(_ id: String) {
+        update { c in
+            for i in c.turns.indices {
+                c.turns[i].questions.removeAll { $0.id == id }
+                c.turns[i].join.picks.removeAll { $0.question == id }
+            }
+        }
+    }
+
+    @discardableResult
+    func addGimmick() -> String {
+        let id = newID("g")
+        update {
+            $0.gimmicks.append(Gimmick(id: id, title: "新しい仕掛け", trigger: .start, actions: [.message(text: "何か起きた！")]))
+        }
+        return id
+    }
+
+    @discardableResult
+    func addPlace(label: String) -> String {
+        let id = newID("p")
+        update { $0.places.append(Place(id: id, label: label, mode: .surface)) }
+        return id
+    }
+
+    /// 小問・大謎用の置き場所を作って結び付ける（名前は謎の名前から）
+    @discardableResult
+    func addPlace(forQuestion questionID: String) -> String {
+        let label: String
+        if questionID == course.finale.id {
+            label = "大謎の場所"
+        } else {
+            label = "\(course.question(questionID)?.title ?? "謎")の場所"
+        }
+        let id = addPlace(label: label)
+        update { c in
+            if c.finale.id == questionID { c.finale.place = id; return }
+            for ti in c.turns.indices {
+                if let qi = c.turns[ti].questions.firstIndex(where: { $0.id == questionID }) {
+                    c.turns[ti].questions[qi].place = id
+                }
+            }
+        }
+        return id
+    }
+
+    func addItem() {
+        let id = newID("i")
+        update { $0.items.append(ItemDef(id: id, name: "新しいアイテム", icon: "📦", model: "box")) }
+    }
+
+    func addFlag(_ name: String) {
+        let n = name.trimmingCharacters(in: .whitespaces)
+        guard !n.isEmpty, !course.flags.contains(n) else { return }
+        update { $0.flags.append(n) }
+    }
+
+    func addCounter(_ name: String) {
+        let n = name.trimmingCharacters(in: .whitespaces)
+        guard !n.isEmpty, !course.counters.contains(n) else { return }
+        update { $0.counters.append(n) }
+    }
+
+    /// 「、」か「,」で区切った答えの並び
+    static func split(_ text: String) -> [String] {
+        text.split(whereSeparator: { $0 == "、" || $0 == "," || $0 == "，" })
+            .map { $0.trimmingCharacters(in: .whitespaces) }
+            .filter { !$0.isEmpty }
+    }
+
+    func title(of loc: ValidationIssue.Location) -> EditRoute? {
+        switch loc {
+        case .turn(let id): .turn(id)
+        case .question(let id): .question(id)
+        case .finale: .finale
+        case .gimmick(let id): .gimmick(id)
+        case .place(let id): .placement(id)
+        case .course, .item: nil
+        }
+    }
+}

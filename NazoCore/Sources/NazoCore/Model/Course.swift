@@ -1,0 +1,271 @@
+import Foundation
+
+/// コース：1 つの部屋の謎解き全体（data-model.md）。
+public struct Course: Codable, Equatable, Sendable {
+    public var version: Int
+    public var id: String
+    public var title: String
+    public var story: String
+    public var timeLimitSec: Int?
+    public var places: [Place]
+    public var items: [ItemDef]
+    public var turns: [Turn]
+    public var finale: Finale
+    public var gimmicks: [Gimmick]
+    public var flags: [String]
+    public var counters: [String]
+
+    public init(
+        version: Int = 1, id: String, title: String, story: String = "",
+        timeLimitSec: Int? = nil, places: [Place] = [], items: [ItemDef] = [],
+        turns: [Turn], finale: Finale, gimmicks: [Gimmick] = [],
+        flags: [String] = [], counters: [String] = []
+    ) {
+        self.version = version
+        self.id = id
+        self.title = title
+        self.story = story
+        self.timeLimitSec = timeLimitSec
+        self.places = places
+        self.items = items
+        self.turns = turns
+        self.finale = finale
+        self.gimmicks = gimmicks
+        self.flags = flags
+        self.counters = counters
+    }
+}
+
+// MARK: - 置き場所
+
+public enum PlaceMode: String, Codable, Sendable {
+    /// 面に当てる
+    case surface
+    /// カメラの前方
+    case forward
+    /// スマホの位置
+    case hand
+}
+
+/// 置き場所：部屋の中の位置。AR のアンカー（名前 "place:" + id）と結び付く。
+public struct Place: Codable, Equatable, Sendable {
+    public var id: String
+    public var label: String
+    public var mode: PlaceMode
+    /// 4×4 の行列（列優先、16 個）
+    public var transform: [Double]
+    public var view: ViewRule?
+
+    public init(id: String, label: String, mode: PlaceMode, transform: [Double] = Place.identity, view: ViewRule? = nil) {
+        self.id = id
+        self.label = label
+        self.mode = mode
+        self.transform = transform
+        self.view = view
+    }
+
+    public static let identity: [Double] = [1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1]
+
+    /// 平行移動だけの行列（列優先）
+    public static func translation(_ x: Double, _ y: Double, _ z: Double) -> [Double] {
+        [1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, x, y, z, 1]
+    }
+}
+
+/// 見え方の条件：覗かないと見えない・この方向からだけ見える。
+public struct ViewRule: Codable, Equatable, Sendable {
+    public var maxDistance: Double?
+    public var direction: [Double]?
+    public var maxAngleDeg: Double?
+    public var minHeight: Double?
+    public var maxHeight: Double?
+
+    public init(maxDistance: Double? = nil, direction: [Double]? = nil, maxAngleDeg: Double? = nil, minHeight: Double? = nil, maxHeight: Double? = nil) {
+        self.maxDistance = maxDistance
+        self.direction = direction
+        self.maxAngleDeg = maxAngleDeg
+        self.minHeight = minHeight
+        self.maxHeight = maxHeight
+    }
+}
+
+// MARK: - アイテム
+
+public struct ItemDef: Codable, Equatable, Sendable {
+    public var id: String
+    public var name: String
+    public var icon: String
+    public var model: String?
+
+    public init(id: String, name: String, icon: String, model: String? = nil) {
+        self.id = id
+        self.name = name
+        self.icon = icon
+        self.model = model
+    }
+}
+
+// MARK: - ターン
+
+public struct Turn: Codable, Equatable, Sendable {
+    public var id: String
+    public var title: String
+    public var questions: [Question]
+    public var join: JoinRule
+    public var answers: [String]
+    public var onSolved: [Action]
+
+    public init(id: String, title: String, questions: [Question], join: JoinRule, answers: [String], onSolved: [Action] = []) {
+        self.id = id
+        self.title = title
+        self.questions = questions
+        self.join = join
+        self.answers = answers
+        self.onSolved = onSolved
+    }
+}
+
+/// つなぎ方の 1 組：どの小問の答えの、何文字目か（1 始まり）。
+public struct JoinPick: Codable, Equatable, Sendable {
+    public var question: String
+    public var index: Int
+
+    public init(question: String, index: Int) {
+        self.question = question
+        self.index = index
+    }
+}
+
+/// つなぎ方：組をつなぐ順に並べたもの。JSON では組の配列。
+public struct JoinRule: Codable, Equatable, Sendable {
+    public var picks: [JoinPick]
+
+    public init(_ picks: [JoinPick]) {
+        self.picks = picks
+    }
+
+    public init(from decoder: Decoder) throws {
+        picks = try decoder.singleValueContainer().decode([JoinPick].self)
+    }
+
+    public func encode(to encoder: Encoder) throws {
+        var c = encoder.singleValueContainer()
+        try c.encode(picks)
+    }
+}
+
+// MARK: - 小問
+
+public enum QuestionKind: String, Codable, Sendable {
+    /// 解く謎
+    case solve
+    /// 仕掛け
+    case gimmick
+}
+
+/// 問題の中身：文、画像（任意）、絵文字（任意）。
+public struct Prompt: Codable, Equatable, Sendable {
+    public var text: String
+    public var image: String?
+    public var emoji: String?
+
+    public init(text: String, image: String? = nil, emoji: String? = nil) {
+        self.text = text
+        self.image = image
+        self.emoji = emoji
+    }
+}
+
+public struct Question: Codable, Equatable, Sendable {
+    public var id: String
+    public var kind: QuestionKind
+    public var title: String
+    public var prompt: Prompt
+    /// 正解。最初が正式。
+    public var answers: [String]
+    public var hints: [String]
+    public var place: String?
+    public var appearsWhen: String?
+    public var gimmick: String?
+
+    public init(
+        id: String, kind: QuestionKind = .solve, title: String, prompt: Prompt,
+        answers: [String], hints: [String] = [], place: String? = nil,
+        appearsWhen: String? = nil, gimmick: String? = nil
+    ) {
+        self.id = id
+        self.kind = kind
+        self.title = title
+        self.prompt = prompt
+        self.answers = answers
+        self.hints = hints
+        self.place = place
+        self.appearsWhen = appearsWhen
+        self.gimmick = gimmick
+    }
+}
+
+// MARK: - 大謎
+
+/// 大謎：小問カードと同じ項目に、uses と onSolved を足したもの。
+public struct Finale: Codable, Equatable, Sendable {
+    public var id: String
+    public var kind: QuestionKind
+    public var title: String
+    public var prompt: Prompt
+    public var answers: [String]
+    public var hints: [String]
+    public var place: String?
+    public var appearsWhen: String?
+    public var gimmick: String?
+    /// 伏線として使うもの（置き場所・小問・アイテムの ID）
+    public var uses: [String]
+    public var onSolved: [Action]
+
+    public init(
+        id: String, kind: QuestionKind = .solve, title: String, prompt: Prompt,
+        answers: [String], hints: [String] = [], place: String? = nil,
+        appearsWhen: String? = nil, gimmick: String? = nil,
+        uses: [String] = [], onSolved: [Action] = [.clear]
+    ) {
+        self.id = id
+        self.kind = kind
+        self.title = title
+        self.prompt = prompt
+        self.answers = answers
+        self.hints = hints
+        self.place = place
+        self.appearsWhen = appearsWhen
+        self.gimmick = gimmick
+        self.uses = uses
+        self.onSolved = onSolved
+    }
+
+    /// 謎カードとして見せるための小問の形
+    public var asQuestion: Question {
+        Question(id: id, kind: kind, title: title, prompt: prompt, answers: answers,
+                 hints: hints, place: place, appearsWhen: appearsWhen, gimmick: gimmick)
+    }
+}
+
+// MARK: - 探す
+
+extension Course {
+    public func place(_ id: String) -> Place? { places.first { $0.id == id } }
+    public func item(_ id: String) -> ItemDef? { items.first { $0.id == id } }
+    public func turn(_ id: String) -> Turn? { turns.first { $0.id == id } }
+    public func gimmick(_ id: String) -> Gimmick? { gimmicks.first { $0.id == id } }
+
+    /// 小問（大謎を含む）を ID で探す
+    public func question(_ id: String) -> Question? {
+        for t in turns {
+            if let q = t.questions.first(where: { $0.id == id }) { return q }
+        }
+        return finale.id == id ? finale.asQuestion : nil
+    }
+
+    /// 小問が入っているターン
+    public func turn(containing questionID: String) -> Turn? {
+        turns.first { $0.questions.contains { $0.id == questionID } }
+    }
+}

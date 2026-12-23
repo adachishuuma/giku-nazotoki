@@ -1,0 +1,769 @@
+import ARKit
+import CoreMotion
+import NazoCore
+import Observation
+import RealityKit
+import UIKit
+
+/// AR の担当（ar.md）。置く・覚える・見え方・できごとを作る・結果を AR に出す。
+/// 判定のロジックは持たない。できごとを作って onEvent に渡し、遊ぶ画面から頼まれた物を出すだけ。
+/// AR の状態はメインスレッドで扱う（セッションの通知は使わず、メインスレッドで 1 秒に 10 回、今の様子を読む）。
+@MainActor
+@Observable
+final class ARController {
+    enum Tracking: Equatable {
+        case normal
+        case limited(String)
+        case unavailable
+    }
+
+    enum Mode {
+        case play
+        case make
+    }
+
+    // MARK: しきい値（★仮：ARLab の結果で埋める。ar.md）
+
+    /// 「見ている」の向きのずれ（★仮）
+    static let lookAngleDeg: Float = 10
+    /// こする 1 往復の片道の最小の長さ（★仮）
+    static let rubMinLength: CGFloat = 30
+    /// 振った（★仮、g）
+    static let shakeAcceleration = 2.2
+    /// 床が見つかっていないときの、始めたときのスマホの高さ（★仮）
+    static let assumedStartHeight: Float = 1.3
+
+    // MARK: 公開する状態
+
+    @ObservationIgnored let arView: ARView
+    let isSupported: Bool
+    private(set) var tracking: Tracking = .unavailable
+    private(set) var isRelocalizing = false
+    private(set) var mappingStatus: ARFrame.WorldMappingStatus = .notAvailable
+    private(set) var featurePointCount = 0
+    private(set) var lookingAt: String?
+    private(set) var peeking: Set<String> = []
+    private(set) var isPinching = false
+    /// 置き場所 ID → アンカーがある
+    private(set) var placedIDs: Set<String> = []
+
+    var mode: Mode = .play
+    /// 作るとき：今「ここに置く」を押したら置かれる位置に、半透明の目印を出す（nil なら出さない）
+    @ObservationIgnored var placementPreview: (mode: PlaceMode, forwardMeters: Float)?
+    /// 作るとき：今置ける（面が見つかっている）か
+    private(set) var canPlaceNow = false
+    /// 遊んでいる間だけ true（一時停止・シートの間は false）
+    var eventsEnabled = false
+
+    @ObservationIgnored var onEvent: ((GameEvent, Sensors) -> Void)?
+    @ObservationIgnored var onTapPlace: ((String) -> Void)?
+
+    // MARK: 中身
+
+    @ObservationIgnored private var course: Course?
+    @ObservationIgnored private var anchorEntities: [String: AnchorEntity] = [:]
+    @ObservationIgnored private var planeEntities: [UUID: (anchor: AnchorEntity, extent: SIMD2<Float>)] = [:]
+    @ObservationIgnored private var contents: [String: Entity] = [:]
+    @ObservationIgnored private var billboards: [Entity] = []
+    @ObservationIgnored private let worldRoot = AnchorEntity(world: .zero)
+    @ObservationIgnored private lazy var previewEntity: Entity = {
+        let e = EntityFactory.placementPreview()
+        e.isEnabled = false
+        worldRoot.addChild(e)
+        return e
+    }()
+    @ObservationIgnored private var tickTask: Task<Void, Never>?
+    @ObservationIgnored private let motion = CMMotionManager()
+    @ObservationIgnored private var started = false
+    @ObservationIgnored private var usingMap = false
+    @ObservationIgnored private var floorY: Float?
+    @ObservationIgnored private var startCameraY: Float?
+
+    @ObservationIgnored private var lookSeconds: Double = 0
+    @ObservationIgnored private var lookSent: Double = 0
+    @ObservationIgnored private var approachBuckets: [String: Int] = [:]
+    @ObservationIgnored private var lastShake: Double = 0
+    @ObservationIgnored private var lastTilt: TiltDirection?
+    @ObservationIgnored private var clock: Double = 0
+    @ObservationIgnored private var distances: [String: Double] = [:]
+    @ObservationIgnored private var phoneHeight: Double?
+
+    // 描く物の覚え
+    @ObservationIgnored private var renderInput: (questions: [Question], state: GameState)?
+    @ObservationIgnored private var markerSelection: String?
+    @ObservationIgnored private var drawnLineKeys: Set<String> = []
+
+    // こする
+    @ObservationIgnored private var rubTarget: String?
+    @ObservationIgnored private var rubCount = 0
+    @ObservationIgnored private var rubReversals = 0
+    @ObservationIgnored private var rubLastPoint: CGPoint = .zero
+    @ObservationIgnored private var rubDirection: CGFloat = 0
+    @ObservationIgnored private var rubRun: CGFloat = 0
+    @ObservationIgnored private var pinchSent = false
+
+    init() {
+        #if targetEnvironment(simulator)
+        arView = ARView(frame: .zero, cameraMode: .nonAR, automaticallyConfigureSession: false)
+        isSupported = false
+        #else
+        arView = ARView(frame: .zero, cameraMode: .ar, automaticallyConfigureSession: false)
+        isSupported = ARWorldTrackingConfiguration.isSupported
+        if isSupported {
+            let coaching = ARCoachingOverlayView()
+            coaching.session = arView.session
+            coaching.goal = .tracking
+            coaching.activatesAutomatically = true
+            coaching.autoresizingMask = [.flexibleWidth, .flexibleHeight]
+            arView.addSubview(coaching)
+        }
+        #endif
+        arView.scene.addAnchor(worldRoot)
+    }
+
+    // MARK: 始める
+
+    /// セッションを始める。worldMap があれば読み込んで位置を合わせ直す。
+    /// 同じ端末でアプリを閉じずに渡したとき（すでに動いている）は、今のアンカーをそのまま使う。
+    func start(course: Course, worldMap: Data?) {
+        self.course = course
+        guard isSupported else { return }
+        let config = ARWorldTrackingConfiguration()
+        config.planeDetection = [.horizontal, .vertical]
+        config.environmentTexturing = .automatic
+        config.isLightEstimationEnabled = true
+        var options: ARSession.RunOptions = []
+        usingMap = false
+        if let worldMap,
+           let map = try? NSKeyedUnarchiver.unarchivedObject(ofClass: ARWorldMap.self, from: worldMap) {
+            config.initialWorldMap = map
+            options = [.resetTracking, .removeExistingAnchors]
+            usingMap = true
+            removeAllPlaceEntities()
+        }
+        if !started || usingMap {
+            arView.session.run(config, options: options)
+            started = true
+        }
+        if motion.isDeviceMotionAvailable && !motion.isDeviceMotionActive {
+            motion.deviceMotionUpdateInterval = 1.0 / 20
+            motion.startDeviceMotionUpdates()
+        }
+        startTick()
+    }
+
+    /// 動いているか（作る人から渡されたか）
+    var isRunning: Bool { started }
+
+    func setCourse(_ course: Course) {
+        self.course = course
+    }
+
+    private func startTick() {
+        guard tickTask == nil else { return }
+        tickTask = Task { @MainActor [weak self] in
+            while !Task.isCancelled {
+                try? await Task.sleep(for: .milliseconds(100))
+                self?.tick(dt: 0.1)
+            }
+        }
+    }
+
+    // MARK: 1 秒に 10 回
+
+    private func tick(dt: Double) {
+        clock += dt
+        guard let frame = arView.session.currentFrame else { return }
+
+        // 画面が 1 秒に 10 回描き直されないよう、値が変わったときだけ書き換える
+        let newTracking: Tracking
+        var relocalizing = false
+        switch frame.camera.trackingState {
+        case .normal:
+            newTracking = .normal
+        case .notAvailable:
+            newTracking = .unavailable
+        case .limited(let reason):
+            switch reason {
+            case .excessiveMotion: newTracking = .limited("速すぎ")
+            case .insufficientFeatures: newTracking = .limited("特徴が少ない")
+            case .relocalizing: newTracking = .limited("位置を探している")
+            case .initializing: newTracking = .limited("準備中")
+            @unknown default: newTracking = .limited("不安定")
+            }
+            relocalizing = reason == .relocalizing
+        }
+        if tracking != newTracking { tracking = newTracking }
+        if isRelocalizing != relocalizing { isRelocalizing = relocalizing }
+        if mappingStatus != frame.worldMappingStatus { mappingStatus = frame.worldMappingStatus }
+        // 特徴点の数は位置合わせの画面でだけ使う。細かく変わるので 50 個単位にする
+        let points = (frame.rawFeaturePoints?.points.count ?? 0) / 50 * 50
+        if featurePointCount != points { featurePointCount = points }
+
+        let cam = frame.camera.transform
+        let camPos = cam.translation
+        if startCameraY == nil { startCameraY = camPos.y }
+        updateAnchors(frame.anchors)
+        updateFloor(frame.anchors)
+
+        // カードなどをカメラに向ける
+        for e in billboards where e.parent != nil {
+            let p = e.position(relativeTo: nil)
+            let away = SIMD3<Float>(2 * p.x - camPos.x, p.y, 2 * p.z - camPos.z)
+            e.look(at: away, from: p, relativeTo: nil)
+        }
+
+        let forward = -SIMD3<Float>(cam.columns.2.x, cam.columns.2.y, cam.columns.2.z)
+        phoneHeight = Double(camPos.y - (floorY ?? (startCameraY ?? camPos.y) - Self.assumedStartHeight))
+        var best: (id: String, angle: Float)?
+        var newPeeking: Set<String> = []
+        for (id, anchor) in anchorEntities {
+            let p = anchor.position(relativeTo: nil)
+            let toPlace = p - camPos
+            let d = simd_length(toPlace)
+            distances[id] = Double(d)
+            let angle = Self.angleDeg(forward, toPlace)
+
+            // 覗かないと見えない
+            if mode == .play, let rule = course?.place(id)?.view {
+                let ok = viewRuleSatisfied(rule, distance: d, forward: forward)
+                anchor.isEnabled = ok
+                if ok { newPeeking.insert(id) }
+            } else {
+                anchor.isEnabled = true
+            }
+            if anchor.isEnabled, d < 6, angle < Self.lookAngleDeg, angle < (best?.angle ?? .infinity) {
+                best = (id, angle)
+            }
+        }
+
+        updatePreview(frame)
+        guard mode == .play else { return }
+
+        for id in newPeeking.subtracting(peeking) { emit(.peek(target: id)) }
+        if peeking != newPeeking { peeking = newPeeking }
+
+        // 見ている
+        if best?.id == lookingAt, let id = lookingAt {
+            lookSeconds += dt
+            if lookSeconds - lookSent >= 0.5 {
+                lookSent = lookSeconds
+                emit(.lookAt(target: id, seconds: (lookSeconds * 10).rounded() / 10))
+            }
+        } else {
+            if lookingAt != best?.id { lookingAt = best?.id }
+            lookSeconds = 0
+            lookSent = 0
+        }
+
+        // 近づいた（10cm 近づくごとに送る）
+        for (id, d) in distances where d < 3 {
+            let bucket = Int(d * 10)
+            if let last = approachBuckets[id], bucket < last {
+                emit(.approach(target: id, distance: (d * 100).rounded() / 100))
+            }
+            approachBuckets[id] = bucket
+        }
+
+        // 振った・傾けた（★仮のしきい値）
+        if let m = motion.deviceMotion {
+            let a = m.userAcceleration
+            if (a.x * a.x + a.y * a.y + a.z * a.z).squareRoot() > Self.shakeAcceleration, clock - lastShake > 1.5 {
+                lastShake = clock
+                emit(.shake)
+            }
+            let g = m.gravity
+            let tilt: TiltDirection? =
+                g.z > 0.85 ? .faceDown : g.x < -0.75 ? .left : g.x > 0.75 ? .right : g.z < -0.85 ? .back : g.y > 0.6 ? .forward : nil
+            if tilt != lastTilt {
+                lastTilt = tilt
+                if let tilt { emit(.tilt(direction: tilt)) }
+            }
+        }
+    }
+
+    static func angleDeg(_ a: SIMD3<Float>, _ b: SIMD3<Float>) -> Float {
+        let la = simd_length(a), lb = simd_length(b)
+        guard la > 0, lb > 0 else { return 180 }
+        return acos(max(-1, min(1, simd_dot(a, b) / (la * lb)))) * 180 / .pi
+    }
+
+    private func viewRuleSatisfied(_ rule: ViewRule, distance: Float, forward: SIMD3<Float>) -> Bool {
+        if let max = rule.maxDistance, Double(distance) > max { return false }
+        if let h = phoneHeight {
+            if let lo = rule.minHeight, h < lo { return false }
+            if let hi = rule.maxHeight, h > hi { return false }
+        }
+        if let dir = rule.direction, dir.count == 3, let maxAngle = rule.maxAngleDeg {
+            let v = SIMD3<Float>(Float(dir[0]), Float(dir[1]), Float(dir[2]))
+            if Double(Self.angleDeg(forward, v)) > maxAngle { return false }
+        }
+        return true
+    }
+
+    private func updateFloor(_ anchors: [ARAnchor]) {
+        let ys = anchors.compactMap { a -> Float? in
+            guard let p = a as? ARPlaneAnchor, p.alignment == .horizontal else { return nil }
+            return a.transform.translation.y
+        }
+        if let lowest = ys.min(), let camY = startCameraY, lowest < camY - 0.5 {
+            floorY = lowest
+        }
+    }
+
+    // MARK: アンカー
+
+    private func updateAnchors(_ anchors: [ARAnchor]) {
+        var changed = false
+        var names: Set<String> = []
+        for a in anchors {
+            if let name = a.name, name.hasPrefix("place:") {
+                let id = String(name.dropFirst("place:".count))
+                names.insert(id)
+                if anchorEntities[id] == nil {
+                    let e = AnchorEntity(anchor: a)
+                    e.name = name
+                    arView.scene.addAnchor(e)
+                    anchorEntities[id] = e
+                    changed = true
+                }
+            } else if let plane = a as? ARPlaneAnchor, plane.alignment == .horizontal {
+                updateOcclusionPlane(plane)
+            }
+        }
+        // 位置合わせが済んだら、地図になかった置き場所をデータの位置で足す
+        if mode == .play, let course, !(usingMap && isRelocalizing), tracking == .normal || !usingMap {
+            for p in course.places where !names.contains(p.id) && anchorEntities[p.id] == nil {
+                if let t = simd_float4x4(doubles: p.transform), p.transform != Place.identity {
+                    arView.session.add(anchor: ARAnchor(name: "place:\(p.id)", transform: t))
+                }
+            }
+        }
+        updatePlacedIDs()
+        if changed { redraw() }
+    }
+
+    /// 平面の隠し板：見つけた横の面に、透明だが後ろを隠す板を置く
+    private func updateOcclusionPlane(_ plane: ARPlaneAnchor) {
+        let extent = SIMD2(plane.planeExtent.width, plane.planeExtent.height)
+        if let existing = planeEntities[plane.identifier], simd_distance(existing.extent, extent) < 0.1 { return }
+        planeEntities[plane.identifier]?.anchor.removeFromParent()
+        let anchor = AnchorEntity(anchor: plane)
+        let board = ModelEntity(mesh: .generatePlane(width: extent.x, depth: extent.y), materials: [OcclusionMaterial()])
+        board.position = [plane.center.x, -0.005, plane.center.z]
+        board.orientation = simd_quatf(angle: plane.planeExtent.rotationOnYAxis, axis: [0, 1, 0])
+        anchor.addChild(board)
+        arView.scene.addAnchor(anchor)
+        planeEntities[plane.identifier] = (anchor, extent)
+    }
+
+    private func removeAllPlaceEntities() {
+        for e in anchorEntities.values { e.removeFromParent() }
+        anchorEntities = [:]
+        contents = [:]
+        billboards = []
+        drawnLineKeys = []
+        for e in worldRoot.children { e.removeFromParent() }
+    }
+
+    private func updatePlacedIDs() {
+        let ids = Set(anchorEntities.keys)
+        if placedIDs != ids { placedIDs = ids }
+    }
+
+    private func sessionAnchor(_ id: String) -> ARAnchor? {
+        arView.session.currentFrame?.anchors.first { $0.name == "place:\(id)" }
+    }
+
+    // MARK: 置く（作る人）
+
+    /// 置き方に合わせてアンカーを置き、位置と向き（数 16 個）を返す。置けなければ nil。
+    func placeAnchor(id: String, mode: PlaceMode, forwardMeters: Float = 0.3) -> [Double]? {
+        guard let frame = arView.session.currentFrame,
+              let transform = targetTransform(mode: mode, forwardMeters: forwardMeters, frame: frame) else { return nil }
+        setAnchor(id: id, transform: transform)
+        // 置けたことが分かるよう、ぶるっと震わせて目印を弾ませる
+        UINotificationFeedbackGenerator().notificationOccurred(.success)
+        if let marker = anchorEntities[id]?.children.first { pulse(marker, scale: 1.8) }
+        return transform.doubles
+    }
+
+    /// 置き方ごとの、置く位置と向き。前方・手元は傾けず、水平の向きだけカメラに合わせる
+    private func targetTransform(mode: PlaceMode, forwardMeters: Float, frame: ARFrame) -> simd_float4x4? {
+        let cam = frame.camera.transform
+        switch mode {
+        case .surface:
+            let center = CGPoint(x: arView.bounds.midX, y: arView.bounds.midY)
+            guard let query = arView.makeRaycastQuery(from: center, allowing: .estimatedPlane, alignment: .any),
+                  let hit = arView.session.raycast(query).first else { return nil }
+            return hit.worldTransform
+        case .forward, .hand:
+            let forward = -SIMD3<Float>(cam.columns.2.x, cam.columns.2.y, cam.columns.2.z)
+            let position = cam.translation + (mode == .forward ? forward * forwardMeters : .zero)
+            var flat = SIMD3<Float>(forward.x, 0, forward.z)
+            flat = simd_length(flat) > 0.001 ? simd_normalize(flat) : [0, 0, -1]
+            // -Z を前に向ける
+            let yaw = atan2(-flat.x, -flat.z)
+            var t = simd_float4x4(simd_quatf(angle: yaw, axis: [0, 1, 0]))
+            t.columns.3 = SIMD4(position, 1)
+            return t
+        }
+    }
+
+    private func updatePreview(_ frame: ARFrame) {
+        guard mode == .make, let preview = placementPreview else {
+            if previewEntity.isEnabled { previewEntity.isEnabled = false }
+            if canPlaceNow { canPlaceNow = false }
+            return
+        }
+        // 手元はスマホそのものの位置なので、目印は出さない（置けるのは常に）
+        let t = targetTransform(mode: preview.mode, forwardMeters: preview.forwardMeters, frame: frame)
+        let can = t != nil && tracking == .normal
+        if canPlaceNow != can { canPlaceNow = can }
+        if let t, preview.mode != .hand {
+            previewEntity.setTransformMatrix(t, relativeTo: nil)
+            if !previewEntity.isEnabled { previewEntity.isEnabled = true }
+        } else if previewEntity.isEnabled {
+            previewEntity.isEnabled = false
+        }
+    }
+
+    /// 微調整（上下・前後・左右に動かす。前後・左右はカメラの向きを水平にしたもの）
+    func nudge(id: String, up: Float = 0, forward: Float = 0, right: Float = 0) -> [Double]? {
+        guard let anchor = sessionAnchor(id), let cam = arView.session.currentFrame?.camera.transform else { return nil }
+        var f = -SIMD3<Float>(cam.columns.2.x, 0, cam.columns.2.z)
+        f = simd_length(f) > 0 ? simd_normalize(f) : [0, 0, -1]
+        let r = SIMD3<Float>(-f.z, 0, f.x)
+        let offset = SIMD3<Float>(0, up, 0) + f * forward + r * right
+        var t = anchor.transform
+        t.columns.3 += SIMD4(offset, 0)
+        setAnchor(id: id, transform: t)
+        return t.doubles
+    }
+
+    func removeAnchor(id: String) {
+        if let a = sessionAnchor(id) { arView.session.remove(anchor: a) }
+        if let old = anchorEntities[id] {
+            // 古いアンカーに付いていた物は、覚えからも消す（新しいアンカーに付け直すため）
+            for (key, e) in contents where e.parent === old {
+                e.removeFromParent()
+                contents[key] = nil
+            }
+        }
+        anchorEntities[id]?.removeFromParent()
+        anchorEntities[id] = nil
+        updatePlacedIDs()
+    }
+
+    private func setAnchor(id: String, transform: simd_float4x4) {
+        removeAnchor(id: id)
+        let a = ARAnchor(name: "place:\(id)", transform: transform)
+        arView.session.add(anchor: a)
+        let e = AnchorEntity(anchor: a)
+        e.name = "place:\(id)"
+        arView.scene.addAnchor(e)
+        anchorEntities[id] = e
+        updatePlacedIDs()
+        redraw()
+    }
+
+    // MARK: 覚える（部屋の地図）
+
+    var canSaveMap: Bool { mappingStatus == .mapped }
+
+    /// 部屋の地図と、位置合わせの案内に使う写真
+    func captureRoom() async throws -> (map: Data, snapshot: Data?) {
+        let session = arView.session
+        let map: Data = try await withCheckedThrowingContinuation { cont in
+            session.getCurrentWorldMap { map, error in
+                if let map, let data = try? NSKeyedArchiver.archivedData(withRootObject: map, requiringSecureCoding: true) {
+                    cont.resume(returning: data)
+                } else {
+                    cont.resume(throwing: error ?? CocoaError(.fileWriteUnknown))
+                }
+            }
+        }
+        let snapshot: Data? = await withCheckedContinuation { cont in
+            arView.snapshot(saveToHDR: false) { image in
+                cont.resume(returning: image?.jpegData(compressionQuality: 0.7))
+            }
+        }
+        return (map, snapshot)
+    }
+
+    // MARK: できごと
+
+    private func emit(_ event: GameEvent) {
+        guard eventsEnabled, mode == .play else { return }
+        // 追跡が不安定な間は送らない（位置がずれているかもしれないため）
+        guard tracking == .normal else { return }
+        onEvent?(event, currentSensors())
+    }
+
+    func currentSensors() -> Sensors {
+        Sensors(lookingAt: lookingAt, distances: distances, phoneHeight: phoneHeight)
+    }
+
+    // MARK: 指の操作
+
+    /// 画面の点にある置き場所（物に当たらなければ、画面上で近い置き場所）
+    func place(at point: CGPoint, radius: CGFloat = 60) -> String? {
+        var e: Entity? = arView.entity(at: point)
+        while let cur = e {
+            if cur.name.hasPrefix("place:") { return String(cur.name.dropFirst("place:".count)) }
+            e = cur.parent
+        }
+        var best: (String, CGFloat)?
+        for (id, anchor) in anchorEntities where anchor.isEnabled {
+            guard let p = arView.project(anchor.position(relativeTo: nil)) else { continue }
+            let d = hypot(p.x - point.x, p.y - point.y)
+            if d < radius, d < (best?.1 ?? .infinity) { best = (id, d) }
+        }
+        return best?.0
+    }
+
+    func handleTap(at point: CGPoint) {
+        guard let id = place(at: point) else { return }
+        if mode == .play { emit(.tap(target: id)) }
+        onTapPlace?(id)
+    }
+
+    /// こする：指の動きの向きが反対になった回数を数える（1 往復＝1 回）
+    func handlePan(_ state: UIGestureRecognizer.State, at point: CGPoint) {
+        switch state {
+        case .began:
+            rubTarget = place(at: point, radius: 104)
+            rubCount = 0
+            rubReversals = 0
+            rubLastPoint = point
+            rubDirection = 0
+            rubRun = 0
+        case .changed:
+            guard let target = rubTarget else { return }
+            let dx = point.x - rubLastPoint.x, dy = point.y - rubLastPoint.y
+            rubLastPoint = point
+            let step = abs(dx) >= abs(dy) ? dx : dy
+            guard step != 0 else { return }
+            let dir: CGFloat = step > 0 ? 1 : -1
+            // 置き場所の上（まわり 24pt の余白つき）でだけ数える
+            let onTarget = place(at: point, radius: 104) == target
+            if dir == rubDirection || rubDirection == 0 {
+                rubRun += abs(step)
+                rubDirection = dir
+            } else {
+                if rubRun >= Self.rubMinLength && onTarget {
+                    rubReversals += 1
+                    if rubReversals % 2 == 0 { countRub(target) }
+                }
+                rubDirection = dir
+                rubRun = abs(step)
+            }
+        case .ended, .cancelled:
+            if let target = rubTarget, rubReversals % 2 == 1, rubRun >= Self.rubMinLength {
+                countRub(target)
+            }
+            rubTarget = nil
+        default:
+            break
+        }
+    }
+
+    private func countRub(_ target: String) {
+        rubCount += 1
+        UIImpactFeedbackGenerator(style: .light).impactOccurred()
+        emit(.rub(target: target, count: rubCount))
+    }
+
+    /// 拡大：見ている間に 2 本指で 1.5 倍以上広げた
+    func handlePinch(_ state: UIGestureRecognizer.State, scale: CGFloat) {
+        switch state {
+        case .began:
+            isPinching = true
+            pinchSent = false
+        case .changed:
+            if scale >= 1.5, !pinchSent {
+                pinchSent = true
+                let center = CGPoint(x: arView.bounds.midX, y: arView.bounds.midY)
+                if let target = lookingAt ?? place(at: center, radius: 90) {
+                    emit(.pinch(target: target))
+                }
+            }
+        default:
+            Task { @MainActor [weak self] in
+                try? await Task.sleep(for: .seconds(1))
+                self?.isPinching = false
+            }
+        }
+    }
+
+    /// 画面の上の、置き場所の位置（吹き出し・矢印に使う）
+    func screenPoint(of id: String) -> CGPoint? {
+        guard let a = anchorEntities[id], a.isEnabled else { return nil }
+        return arView.project(a.position(relativeTo: nil))
+    }
+
+    // MARK: 遊ぶときに出す物
+
+    /// 遊びの状態から、AR の中の物をそろえる（何度呼んでもよい）
+    func render(questions: [Question], state: GameState) {
+        renderInput = (questions, state)
+        redraw()
+    }
+
+    /// 作るときの目印
+    func showMarkers(selected: String?) {
+        markerSelection = selected
+        redraw()
+    }
+
+    private func redraw() {
+        guard let course else { return }
+        var desired: [String: (place: String?, make: () -> Entity, billboard: Bool)] = [:]
+
+        if mode == .make {
+            for p in course.places {
+                let sel = p.id == markerSelection
+                // 目印の名前に、そこに置く謎の名前も添える（どの謎の場所か分かるように）
+                let q = course.turns.flatMap(\.questions).first { $0.place == p.id }?.title
+                    ?? (course.finale.place == p.id ? "大謎" : nil)
+                let label = q.map { "\(p.label)・\($0)" } ?? p.label
+                desired["m:\(p.id):\(label):\(sel)"] = (p.id, { EntityFactory.marker(label: label, selected: sel) }, true)
+            }
+        } else if let input = renderInput {
+            for q in input.questions {
+                guard let place = q.place else { continue }
+                let solved = input.state.isSolved(q.id)
+                desired["q:\(q.id):\(solved)"] = (place, { EntityFactory.card(title: q.title, solved: solved) }, true)
+            }
+            for entry in input.state.visible {
+                let key = "v:\(Self.key(entry))"
+                switch entry.action {
+                case .show(let place, let what):
+                    desired[key] = (place, {
+                        switch what {
+                        case .item(let i): EntityFactory.item(course.item(i))
+                        case .question(let q): EntityFactory.card(title: course.question(q)?.title ?? q, solved: input.state.isSolved(q))
+                        case .model(let m): EntityFactory.model(m)
+                        }
+                    }, { if case .model = what { false } else { true } }())
+                case .showText(let text, let place, let style):
+                    desired[key] = (place, { EntityFactory.spaceText(text, style: style) }, true)
+                case .reveal(let text, let place):
+                    let p = entry.progress ?? 1
+                    desired[key] = (place, { EntityFactory.text(text, size: 0.08, color: EntityFactory.glow, alpha: p) }, true)
+                case .magnify(let text, let place):
+                    // 円の外ではとても小さくて読めない
+                    desired[key] = (place, { EntityFactory.text(text, size: 0.006, color: .white) }, true)
+                case .drawLines(let places, let close):
+                    desired[key] = (nil, { [weak self] in self?.lines(places, close: close, key: key) ?? Entity() }, false)
+                default:
+                    break
+                }
+            }
+        }
+
+        // 要らない物を消す
+        for (key, e) in contents where desired[key] == nil {
+            e.removeFromParent()
+            contents[key] = nil
+        }
+        billboards.removeAll { $0.parent == nil }
+        // 足りない物を足す（アンカーがまだなら次の機会に）
+        for (key, d) in desired where contents[key] == nil {
+            let parent: Entity
+            if let place = d.place {
+                guard let a = anchorEntities[place] else { continue }
+                parent = a
+            } else {
+                parent = worldRoot
+            }
+            let e = d.make()
+            if d.place != nil {
+                // 面に半分埋まらないよう少し持ち上げる（作るときの目印は、置いた点そのものに出す）
+                if mode == .play { e.position.y += 0.06 }
+                e.generateCollisionShapes(recursive: false)
+            }
+            parent.addChild(e)
+            contents[key] = e
+            if d.billboard { billboards.append(e) }
+        }
+    }
+
+    static func key(_ entry: VisibleEntry) -> String {
+        let data = (try? JSONEncoder().encode(entry.action)).map { String(decoding: $0, as: UTF8.self) } ?? ""
+        return data + (entry.progress.map { String(format: "%.2f", $0) } ?? "")
+    }
+
+    /// 置き場所を順につなぐ線。1 区間 0.6 秒で伸びる（初めて描くときだけ）
+    private func lines(_ places: [String], close: Bool, key: String) -> Entity {
+        let root = Entity()
+        var points = places.compactMap { anchorEntities[$0]?.position(relativeTo: nil) }
+        if close, let first = points.first { points.append(first) }
+        let animate = !drawnLineKeys.contains(key)
+        drawnLineKeys.insert(key)
+        for (i, p) in points.enumerated() {
+            let c = EntityFactory.corner()
+            c.position = p
+            if i > 0 {
+                let seg = EntityFactory.line(from: points[i - 1], to: p)
+                if animate {
+                    seg.isEnabled = false
+                    c.isEnabled = false
+                    Task { @MainActor in
+                        try? await Task.sleep(for: .seconds(0.6 * Double(i)))
+                        seg.isEnabled = true
+                        c.isEnabled = true
+                    }
+                }
+                root.addChild(seg)
+            }
+            root.addChild(c)
+        }
+        return root
+    }
+
+    /// 線を描き終わるまでの秒
+    static func lineDuration(_ places: [String], close: Bool) -> Double {
+        0.6 * Double(max(places.count - (close ? 0 : 1), 0))
+    }
+
+    /// 見た目の効果（開く・光る・きらきら・揺れる）
+    func playEffect(_ effect: EffectKind, place: String) {
+        guard let anchor = anchorEntities[place] else { return }
+        let targets = anchor.children.map { $0 }
+        for e in targets {
+            switch effect {
+            case .open:
+                if let lid = e.findEntity(named: "lid") {
+                    var t = lid.transform
+                    t.rotation = simd_quatf(angle: -.pi * 0.6, axis: [1, 0, 0])
+                    lid.move(to: t, relativeTo: lid.parent, duration: 0.8, timingFunction: .easeOut)
+                } else {
+                    pulse(e, scale: 1.3)
+                }
+            case .glow, .sparkle:
+                pulse(e, scale: 1.25)
+            case .shake:
+                var t = e.transform
+                t.translation.x += 0.02
+                e.move(to: t, relativeTo: e.parent, duration: 0.1)
+                let back = e.transform
+                Task { @MainActor in
+                    try? await Task.sleep(for: .seconds(0.15))
+                    e.move(to: back, relativeTo: e.parent, duration: 0.1)
+                }
+            }
+        }
+    }
+
+    private func pulse(_ e: Entity, scale: Float) {
+        let original = e.transform
+        var big = original
+        big.scale *= scale
+        e.move(to: big, relativeTo: e.parent, duration: 0.25)
+        Task { @MainActor in
+            try? await Task.sleep(for: .seconds(0.3))
+            e.move(to: original, relativeTo: e.parent, duration: 0.25)
+        }
+    }
+}

@@ -4,47 +4,59 @@
 
 ## M0 準備（人が行う）
 
-- □ Xcode で App プロジェクト NazoAR（SwiftUI、iOS 17）を作る
-- □ NazoCore を Swift Package として作り、アプリにローカルで追加する
-- □ Info.plist にカメラの使用理由を書く
+- ■ Xcode で App プロジェクト NazoAR（SwiftUI、iOS 17）を作る
+- ■ NazoCore を Swift Package として作り、アプリにローカルで追加する
+- ■ Info.plist にカメラの使用理由を書く
 - □ 実機（iPhone）でビルドして起動できる
+
+分かったこと：人の依頼で、プロジェクトは Claude が ARLab と同じ形（フォルダ同期・Info.plist は自動生成・Swift 6）で作った。シミュレーター向けのビルドは通った。実機での確認は人に頼む（署名のチーム ID は ARLab と同じものを入れた）。
 
 ## M1 データ（NazoCore）
 
-- □ data-model.md の型を Codable で作る
-- □ sample-course.md の見本コースをデータにし、読み書きしても内容が変わらない（テスト）
-- □ answers.md の normalize と文字の取り出し（テスト）
+- ■ data-model.md の型を Codable で作る
+- ■ sample-course.md の見本コースをデータにし、読み書きしても内容が変わらない（テスト）
+- ■ answers.md の normalize と文字の取り出し（テスト）
+
+分かったこと：見本は NazoCore/Sources/NazoCore/Resources/sample-course.json（CourseIO.loadSampleCourse() で読める）。部品は JSON の "kind" で見分ける。GameState に opened（開いた謎カード）と cleared（脱出した）を足した。
 
 ## M2 エンジン（NazoCore）
 
-- □ rule-engine.md の処理の流れ（連鎖・once・深さ上限）
-- □ 部品：まず tap answer solved lightChanged rub combine use itemGot / 条件 isDark has flag solved / 記憶 count / 結果 show hide showText reveal give take setFlag solve message nextTurn clear
-- □ 見本コースを、できごとを手で流してクリアまで進めるテスト
-- □ 残りの部品を足す（優先：peek lookAt pinch sequence collect slots drawLines magnify）
+- ■ rule-engine.md の処理の流れ（連鎖・once・深さ上限）
+- ■ 部品：まず tap answer solved rub combine use itemGot / 条件 has flag solved（明るさの部品は後でなくした） / 記憶 count / 結果 show hide showText reveal give take setFlag solve message nextTurn clear
+- ■ 見本コースを、できごとを手で流してクリアまで進めるテスト
+- ■ 残りの部品を足す（優先：peek lookAt pinch sequence collect slots drawLines magnify）
+
+分かったこと：AR が測った今の値（明るさ・見ている物・距離・高さ・経過時間）は Sensors としてできごとと一緒に渡す。きっかけ timer と記憶 random は意味が ★未決 なので、読み書きだけできてエンジンでは動かない。仮で決めたことは rule-engine.md の最後にまとめた。
 
 ## M3 AR（アプリ）
 
-- □ ARView を出し、位置合わせのコーチングを表示
-- □ 置く 3 方式＋微調整、アンカーの名前で置き場所と結ぶ
-- □ ワールドマップの保存・読み込み・位置合わせ
-- □ できごとを作ってエンジンへ渡し、結果を AR に反映（tap・lightChanged・rub から）
-- □ 覗き（ViewRule）と平面の隠し板
+- □ ARView を出し、位置合わせのコーチングを表示（作った・実機確認待ち）
+- □ 置く 3 方式＋微調整、アンカーの名前で置き場所と結ぶ（作った・実機確認待ち）
+- □ ワールドマップの保存・読み込み・位置合わせ（作った・実機確認待ち）
+- □ できごとを作ってエンジンへ渡し、結果を AR に反映（tap・rub から）（作った・実機確認待ち）
+- □ 覗き（ViewRule）と平面の隠し板（作った・実機確認待ち）
+
+分かったこと：AR の担当は NazoAR/AR/ARController.swift。セッションの通知は使わず、メインスレッドで 1 秒に 10 回今の様子を読む（Swift 6 の厳格なチェックに合わせるため）。しきい値は ar.md の仮の値（★仮の印あり）。隠し板は横の面だけ（★仮：縦の面に付けると壁の上のカードが半分隠れるため）。追跡が不安定な間も、明るさの変化だけは送る（★仮）。
 
 ## M4 画面
 
 遊ぶ画面は play-screens.md の「9. 実装の順番」に従う。1 画面作り終えるごとに、play-screens.md 5 章のその画面の「確認すること」を人に頼む。
 
 
-- □ 遊ぶ：1〜5（スタート・位置合わせ・探す・謎カード・正解）
-- □ 遊ぶ：10〜13（持ち物・使う・ヒント・メモ）
-- □ 遊ぶ：6〜9、14、15（仕掛けの見た目・大謎・クリア）
-- □ 作る：A〜D（流れ図・ターン・仕掛けカード・設置）
+- □ 遊ぶ：1〜5（スタート・位置合わせ・探す・謎カード・正解）（作った・確認待ち）
+- □ 遊ぶ：10〜13（持ち物・使う・ヒント・メモ）（作った・確認待ち）
+- □ 遊ぶ：6〜9、14、15（仕掛けの見た目・大謎・クリア）（作った・確認待ち）
+- □ 作る：A〜D（流れ図・ターン・仕掛けカード・設置）（作った・確認待ち）
+
+分かったこと：AR が動かない端末（シミュレーター）では「試しモード」になり、ボタンでできごとを送って最後まで遊べる。シミュレーターで見本コースをクリアまで通した。開発用の起動の引数 -NazoDemoPlay（-NazoDemoSteps で手順を流す）と -NazoDemoEdit がある（DEBUG のときだけ）。部品のメニュー（日本語名・説明・入力欄）は NazoCore の PartCatalog。
 
 ## M5 検証
 
-- □ validator.md のエラー（ID・範囲・つなぎ方・ループ）
-- □ 詰みのチェック
-- □ 作る画面 E（検証結果）と、保存前の自動チェック
+- ■ validator.md のエラー（ID・範囲・つなぎ方・ループ）
+- ■ 詰みのチェック
+- ■ 作る画面 E（検証結果）と、保存前の自動チェック
+
+分かったこと：詰みのチェックはエンジンをそのまま使って幅優先で広げる（記憶つきの仕掛けは、満たすまでの手順をまとめて 1 手にする）。遊ぶ前（一覧の「遊ぶ」・試しに遊ぶ）にも検証を通し、エラーがあると遊べない。
 
 ## M6 AI（任意）
 
