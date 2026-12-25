@@ -104,6 +104,9 @@ final class ARController {
     @ObservationIgnored private var rubRun: CGFloat = 0
     @ObservationIgnored private var pinchSent = false
 
+    /// Apple 標準の案内（画面が暗くなり「iPhone を動かして開始」と出る）。位置合わせの間だけ使う
+    @ObservationIgnored private var coaching: ARCoachingOverlayView?
+
     init() {
         #if targetEnvironment(simulator)
         arView = ARView(frame: .zero, cameraMode: .nonAR, automaticallyConfigureSession: false)
@@ -115,9 +118,11 @@ final class ARController {
             let coaching = ARCoachingOverlayView()
             coaching.session = arView.session
             coaching.goal = .tracking
-            coaching.activatesAutomatically = true
+            coaching.activatesAutomatically = false
+            coaching.isHidden = true
             coaching.autoresizingMask = [.flexibleWidth, .flexibleHeight]
             arView.addSubview(coaching)
+            self.coaching = coaching
         }
         #endif
         arView.scene.addAnchor(worldRoot)
@@ -146,12 +151,24 @@ final class ARController {
         if !started || usingMap {
             arView.session.run(config, options: options)
             started = true
+            // 前の「ふつう」が残っていると、案内がすぐ消えてしまう
+            tracking = .unavailable
+            setCoaching(true)
         }
         if motion.isDeviceMotionAvailable && !motion.isDeviceMotionActive {
             motion.deviceMotionUpdateInterval = 1.0 / 20
             motion.startDeviceMotionUpdates()
         }
         startTick()
+    }
+
+    /// 案内を出す・消す。自動のままにすると、遊んでいる途中で少し不安定になるたびに画面が暗くなるので、
+    /// 位置が合ったら消し、そのあとは出さない（途中の案内は、画面の下の札で出す）
+    func setCoaching(_ on: Bool) {
+        guard let coaching, coaching.isHidden == on else { return }
+        coaching.activatesAutomatically = on
+        coaching.setActive(on, animated: false)
+        coaching.isHidden = !on
     }
 
     /// 動いているか（作る人から渡されたか）
@@ -196,6 +213,7 @@ final class ARController {
             relocalizing = reason == .relocalizing
         }
         if tracking != newTracking { tracking = newTracking }
+        if newTracking == .normal { setCoaching(false) }
         if isRelocalizing != relocalizing { isRelocalizing = relocalizing }
         if mappingStatus != frame.worldMappingStatus { mappingStatus = frame.worldMappingStatus }
         // 特徴点の数は位置合わせの画面でだけ使う。細かく変わるので 50 個単位にする
@@ -211,7 +229,10 @@ final class ARController {
         // カードなどをカメラに向ける
         for e in billboards where e.parent != nil {
             let p = e.position(relativeTo: nil)
-            let away = SIMD3<Float>(2 * p.x - camPos.x, p.y, 2 * p.z - camPos.z)
+            // 文字などは立てたまま左右だけ、謎の光は上下にも向ける（真上から見ると向きが決まらないので、そのときは前のまま）
+            let isLight = e.name == EntityFactory.lightName
+            if isLight, hypot(p.x - camPos.x, p.z - camPos.z) < 0.02 { continue }
+            let away = SIMD3<Float>(2 * p.x - camPos.x, isLight ? 2 * p.y - camPos.y : p.y, 2 * p.z - camPos.z)
             e.look(at: away, from: p, relativeTo: nil)
         }
 
@@ -635,7 +656,7 @@ final class ARController {
             for q in input.questions {
                 guard let place = q.place else { continue }
                 let solved = input.state.isSolved(q.id)
-                desired["q:\(q.id):\(solved)"] = (place, { EntityFactory.card(title: q.title, solved: solved) }, true)
+                desired["q:\(q.id):\(solved)"] = (place, { EntityFactory.light(solved: solved) }, true)
             }
             for entry in input.state.visible {
                 let key = "v:\(Self.key(entry))"
@@ -644,7 +665,7 @@ final class ARController {
                     desired[key] = (place, {
                         switch what {
                         case .item(let i): EntityFactory.item(course.item(i))
-                        case .question(let q): EntityFactory.card(title: course.question(q)?.title ?? q, solved: input.state.isSolved(q))
+                        case .question(let q): EntityFactory.light(solved: input.state.isSolved(q))
                         case .model(let m): EntityFactory.model(m)
                         }
                     }, { if case .model = what { false } else { true } }())

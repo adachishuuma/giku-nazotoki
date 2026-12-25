@@ -30,6 +30,8 @@ struct CourseListView: View {
     @State private var editor: EditorModel?
 
     var body: some View {
+        // ここで一度読んでおかないと、editor が変わっても行き先の画面が作り直されず、作る画面が真っ白になる
+        let editor = editor
         NavigationStack(path: $path) {
             List {
                 Section {

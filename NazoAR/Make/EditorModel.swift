@@ -12,6 +12,8 @@ enum EditRoute: Hashable {
     case placement(String?)
     case validation
     case courseInfo
+    /// くわしい設定（置き場所の名前・アイテム・旗と数の記憶）
+    case details
 }
 
 /// 作っているコース。ID はアプリが決め、作る人には名前だけ見せる（参照が壊れないように）。

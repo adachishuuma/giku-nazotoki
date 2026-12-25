@@ -145,6 +145,7 @@ final class PlayViewModel {
                 }
                 if self.alignSeconds >= 60 {
                     self.phase = .alignFailed
+                    self.ar.setCoaching(false)
                     return
                 }
             }
@@ -153,8 +154,10 @@ final class PlayViewModel {
 
     private func finishAlign() {
         phase = .playing
+        ar.setCoaching(false)
         if !save.started {
             save.started = true
+            if !isTrial { enqueueBanner("部屋のどこかに小さな光がかくれているよ。見つけたらタップ！") }
             send(.start)
         }
         refreshAR()
@@ -518,7 +521,12 @@ final class PlayViewModel {
     var trackingMessage: String? {
         guard !isTrial, phase == .playing else { return nil }
         if case .limited(let reason) = ar.tracking {
-            return reason == "特徴が少ない" ? "明るい所で、模様のある物を映してね" : "ゆっくり動かしてね"
+            switch reason {
+            case "特徴が少ない": return "明るい所で、模様のある物を映してね"
+            case "位置を探している": return "さっき映していた場所を、もう一度映してね"
+            case "準備中": return "iPhone をゆっくり左右に動かしてね"
+            default: return "ゆっくり動かしてね"
+            }
         }
         return nil
     }

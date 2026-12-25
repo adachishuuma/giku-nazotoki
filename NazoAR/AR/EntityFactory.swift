@@ -9,26 +9,79 @@ enum EntityFactory {
     static let gold = UIColor(hex: 0xF4A900)
     static let glow = UIColor(hex: 0xFFE27A)
 
-    // MARK: 謎カード
+    // MARK: 謎のありか
 
-    /// 解けていない＝青く光る ／ 解けた＝灰色で小さく
-    static func card(title: String, solved: Bool) -> Entity {
+    /// 謎のありかの光の名前。この名前の物は、上から見下ろしてもカメラの方を向ける（ARController）
+    static let lightName = "light"
+
+    /// 謎のありか：部屋にまぎれる小さな光。何の謎かはタップするまで分からない（探すわくわくのため）。
+    /// 解けていない＝金色にきらきら ／ 解けた＝小さく淡い緑で動かない。大きさは ★仮
+    static func light(solved: Bool) -> Entity {
         let root = Entity()
-        let color = solved ? UIColor.gray : blue
-        let board = ModelEntity(
-            mesh: .generateBox(width: 0.16, height: 0.11, depth: 0.006, cornerRadius: 0.012),
-            materials: [UnlitMaterial(color: color)]
-        )
-        root.addChild(board)
-        let mark = text(solved ? "✓" : "?", size: 0.05, color: solved ? .white : glow)
-        mark.position = [0, 0.008, 0.004]
-        root.addChild(mark)
-        let label = text(title, size: 0.018, color: .white)
-        label.position = [0, -0.038, 0.004]
-        root.addChild(label)
-        if solved { root.scale = [0.6, 0.6, 0.6] }
-        root.components.set(CollisionComponent(shapes: [.generateBox(width: 0.18, height: 0.13, depth: 0.03)]))
+        root.name = lightName
+        let size: Float = solved ? 0.035 : 0.08
+        let glow = ModelEntity(mesh: .generatePlane(width: size, height: size), materials: [lightMaterial(solved: solved)])
+        root.addChild(glow)
+        if !solved { twinkle(glow) }
+        // 見た目は小さくても、指では押しやすく
+        root.components.set(CollisionComponent(shapes: [.generateBox(size: [0.12, 0.12, 0.12])]))
         return root
+    }
+
+    /// ゆっくり大きく・小さくをくり返す
+    private static func twinkle(_ e: Entity) {
+        var small = e.transform
+        small.scale = [0.6, 0.6, 0.6]
+        let animation = FromToByAnimation(from: small, to: e.transform, duration: 1.1, timing: .easeInOut,
+                                          bindTarget: .transform, repeatMode: .autoReverse, fillMode: .both)
+        if let resource = try? AnimationResource.generate(with: animation) {
+            e.playAnimation(resource.repeat())
+        }
+    }
+
+    private static var lightMaterials: [Bool: UnlitMaterial] = [:]
+
+    private static func lightMaterial(solved: Bool) -> UnlitMaterial {
+        if let m = lightMaterials[solved] { return m }
+        let color = solved ? UIColor(hex: 0x1F9A5A) : gold
+        var m = UnlitMaterial(color: color)
+        if let image = lightImage(color: color, star: !solved).cgImage,
+           let texture = try? TextureResource.generate(from: image, options: .init(semantic: .color)) {
+            m.color = .init(tint: .white, texture: .init(texture))
+            m.blending = .transparent(opacity: .init(floatLiteral: solved ? 0.6 : 1))
+        }
+        lightMaterials[solved] = m
+        return m
+    }
+
+    /// 光の絵：外へ向かって消えるにじみと、白い芯。star なら十字のきらめきも足す
+    private static func lightImage(color: UIColor, star: Bool) -> UIImage {
+        let size: CGFloat = 256, c = size / 2
+        let format = UIGraphicsImageRendererFormat()
+        format.scale = 1
+        format.opaque = false
+        return UIGraphicsImageRenderer(size: CGSize(width: size, height: size), format: format).image { ctx in
+            let cg = ctx.cgContext
+            let center = CGPoint(x: c, y: c)
+            func glow(_ colors: [UIColor], _ stops: [CGFloat], radius: CGFloat) {
+                guard let g = CGGradient(colorsSpace: CGColorSpaceCreateDeviceRGB(), colors: colors.map(\.cgColor) as CFArray, locations: stops) else { return }
+                cg.drawRadialGradient(g, startCenter: center, startRadius: 0, endCenter: center, endRadius: radius, options: [])
+            }
+            glow([color.withAlphaComponent(0.85), color.withAlphaComponent(0.3), color.withAlphaComponent(0)], [0, 0.45, 1], radius: c * 0.8)
+            if star {
+                let long = c * 0.95, thin = c * 0.09
+                let path = UIBezierPath()
+                for k in 0..<8 {
+                    let a = CGFloat(k) * .pi / 4, r = k % 2 == 0 ? long : thin
+                    let p = CGPoint(x: c + cos(a) * r, y: c + sin(a) * r)
+                    k == 0 ? path.move(to: p) : path.addLine(to: p)
+                }
+                path.close()
+                Self.glow.setFill()
+                path.fill()
+            }
+            glow([.white, .white, UIColor.white.withAlphaComponent(0)], [0, 0.45, 1], radius: c * 0.24)
+        }
     }
 
     // MARK: 形

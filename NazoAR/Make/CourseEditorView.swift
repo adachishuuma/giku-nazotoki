@@ -33,11 +33,13 @@ struct EditDestination: View {
         case .placement(let id): PlacementView(model: model, focus: id)
         case .validation: ValidationView(model: model)
         case .courseInfo: CourseInfoView(model: model)
+        case .details: CourseDetailsView(model: model)
         }
     }
 }
 
-/// 作る画面 A：流れ図。ターンの箱を縦に並べる。追加・並べ替え・削除。
+/// 作る画面 A：完成したコースの全体。上から「遊べるか → 謎の流れ → 部屋 → 仕掛け」の順に並べ、
+/// たまにしか使わないものは「くわしい設定」（CourseDetailsView）に分ける。
 struct CourseEditorView: View {
     @Environment(CourseStore.self) private var store
     @Environment(ARController.self) private var ar
@@ -46,133 +48,36 @@ struct CourseEditorView: View {
     /// 試しに遊ぼうとしたが、エラーで遊べない
     @State private var playBlocked: ValidationReport?
     @State private var playing: PlayViewModel?
-    @State private var newFlag = ""
-    @State private var newCounter = ""
     @State private var savedMessage: String?
     /// 検証は重い（詰みのチェックで状態を広げる）ので、コースが変わったときだけ行う
     @State private var report = ValidationReport(issues: [])
+    @State private var editMode: EditMode = .inactive
+    /// 消してよいか聞いているターン（中の小問も消えるので、必ず聞く）
+    @State private var deletingTurn: Turn?
 
     var body: some View {
-        @Bindable var model = model
         List {
+            overviewSection
+            if !report.isPlayable { fixSection }
+            flowSection
+            roomSection
+            gimmickSection
             Section {
-                VStack(alignment: .leading, spacing: 4) {
-                    Label("できあがり", systemImage: "checkmark.seal.fill")
-                        .font(.system(size: 15, weight: .bold)).foregroundStyle(PlayStyle.green)
-                    Text("気になる所をタップして直せます。直したら「保存」を押してね。")
-                        .font(PlayStyle.small).foregroundStyle(.secondary)
+                NavigationLink(value: EditRoute.details) {
+                    EditorRow(icon: "slider.horizontal.3", color: .gray, title: "くわしい設定",
+                              detail: "置き場所の名前・アイテム・旗と数の記憶")
                 }
-                NavigationLink(value: EditRoute.courseInfo) {
-                    VStack(alignment: .leading, spacing: 2) {
-                        Text(model.course.title).bold()
-                        Text(model.course.story.isEmpty ? "物語なし" : model.course.story)
-                            .font(PlayStyle.small).foregroundStyle(.secondary).lineLimit(2)
-                    }
-                }
-                Button("▶︎ 試しに遊ぶ") { tryPlay() }.bold()
-            } header: {
-                Text("コース")
-            }
-
-            Section {
-                ForEach(Array(model.course.turns.enumerated()), id: \.element.id) { i, t in
-                    NavigationLink(value: EditRoute.turn(t.id)) {
-                        TurnBox(index: i, turn: t)
-                    }
-                }
-                .onMove { from, to in model.update { $0.turns.move(fromOffsets: from, toOffset: to) } }
-                .onDelete { idx in model.update { $0.turns.remove(atOffsets: idx) } }
-                Button("＋ ターンを足す") { model.addTurn() }
-                NavigationLink(value: EditRoute.finale) {
-                    VStack(alignment: .leading) {
-                        Text("🏁 大謎").bold()
-                        Text(model.course.finale.prompt.text).font(PlayStyle.small).foregroundStyle(.secondary).lineLimit(1)
-                    }
-                }
-            } header: {
-                Text("流れ図")
-            } footer: {
-                Text("並び順＝遊ぶ順。長押しで並べ替え、左にスワイプで消す。")
-            }
-
-            Section("仕掛けカード") {
-                ForEach(model.course.gimmicks, id: \.id) { g in
-                    NavigationLink(value: EditRoute.gimmick(g.id)) {
-                        VStack(alignment: .leading, spacing: 2) {
-                            Text("⚙️ \(g.title)").bold()
-                            Text(PartCatalog.summary(JSONValue.from(g.trigger), family: .trigger, course: model.course))
-                                .font(PlayStyle.small).foregroundStyle(.secondary)
-                        }
-                    }
-                }
-                .onDelete { idx in model.update { $0.gimmicks.remove(atOffsets: idx) } }
-                Button("＋ 仕掛けを足す") { model.addGimmick() }
-            }
-
-            Section("置き場所") {
-                ForEach($model.course.places, id: \.id) { $p in
-                    HStack {
-                        TextField("名前", text: $p.label)
-                        Text(modeLabel(p.mode)).font(PlayStyle.small).foregroundStyle(.secondary)
-                        if ar.placedIDs.contains(p.id) || p.transform != Place.identity {
-                            Image(systemName: "mappin.circle.fill").foregroundStyle(PlayStyle.green)
-                        }
-                    }
-                }
-                .onDelete { idx in model.update { $0.places.remove(atOffsets: idx) } }
-                NavigationLink(value: EditRoute.placement(nil)) {
-                    Label("部屋に置く（AR）", systemImage: "arkit")
-                }
-            }
-
-            Section("アイテム") {
-                ForEach($model.course.items, id: \.id) { $item in
-                    HStack {
-                        TextField("絵", text: $item.icon).frame(width: 44)
-                        TextField("名前", text: $item.name)
-                        Picker("形", selection: Binding(get: { item.model ?? "" }, set: { item.model = $0.isEmpty ? nil : $0 })) {
-                            Text("なし").tag("")
-                            ForEach(PartCatalog.models, id: \.value) { Text($0.label).tag($0.value) }
-                        }
-                        .labelsHidden()
-                    }
-                }
-                .onDelete { idx in model.update { $0.items.remove(atOffsets: idx) } }
-                Button("＋ アイテムを足す") { model.addItem() }
-            }
-
-            Section("旗と数の記憶") {
-                ForEach(model.course.flags, id: \.self) { Text("🚩 \($0)") }
-                    .onDelete { idx in model.update { $0.flags.remove(atOffsets: idx) } }
-                HStack {
-                    TextField("新しい旗の名前（例 f_door）", text: $newFlag)
-                    Button("足す") { model.addFlag(newFlag); newFlag = "" }
-                }
-                ForEach(model.course.counters, id: \.self) { Text("🔢 \($0)") }
-                    .onDelete { idx in model.update { $0.counters.remove(atOffsets: idx) } }
-                HStack {
-                    TextField("新しい数の名前（例 c_knock）", text: $newCounter)
-                    Button("足す") { model.addCounter(newCounter); newCounter = "" }
-                }
-            }
-
-            Section {
-                NavigationLink(value: EditRoute.validation) {
-                    let r = report
-                    Label("検証：エラー \(r.errors.count)・注意 \(r.warnings.count)",
-                          systemImage: r.isPlayable ? "checkmark.seal" : "exclamationmark.triangle")
-                        .foregroundStyle(r.isPlayable ? PlayStyle.green : PlayStyle.red)
-                }
-                Button("▶︎ 試しに遊ぶ") { tryPlay() }
-                // AI のボタンは、AI を作る段階まで押せない表示にする（screens.md）
-                Button("✨ 文で書く（AI・準備中）") {}.disabled(true)
             }
         }
-        .navigationTitle(model.course.title)
+        .environment(\.editMode, $editMode)
+        .navigationTitle("コースを直す")
         .navigationBarTitleDisplayMode(.inline)
         .toolbar {
-            ToolbarItem(placement: .topBarTrailing) { Button("保存") { save(force: false) }.bold() }
-            ToolbarItem(placement: .topBarTrailing) { EditButton() }
+            ToolbarItem(placement: .topBarTrailing) {
+                Button(model.dirty ? "保存" : "保存ずみ") { save(force: false) }
+                    .bold()
+                    .disabled(!model.dirty)
+            }
         }
         .alert("エラーがあります", isPresented: Binding(get: { saveReport != nil }, set: { if !$0 { saveReport = nil } })) {
             Button("このまま保存") { save(force: true) }
@@ -189,18 +94,123 @@ struct CourseEditorView: View {
         .alert(savedMessage ?? "", isPresented: Binding(get: { savedMessage != nil }, set: { if !$0 { savedMessage = nil } })) {
             Button("OK") {}
         }
+        .alert("「\(deletingTurn?.title ?? "")」を消しますか？",
+               isPresented: Binding(get: { deletingTurn != nil }, set: { if !$0 { deletingTurn = nil } }),
+               presenting: deletingTurn) { t in
+            Button("消す", role: .destructive) { model.update { $0.turns.removeAll { $0.id == t.id } } }
+            Button("やめる", role: .cancel) {}
+        } message: { t in
+            Text("中の小問 \(t.questions.count) 問も消えます。")
+        }
         .fullScreenCover(item: $playing) { vm in
             PlayRootView(vm: vm, onExit: { playing = nil })
         }
         .onChange(of: model.course, initial: true) { report = Validator.validate(model.course) }
-
     }
 
-    private func modeLabel(_ m: PlaceMode) -> String {
-        switch m {
-        case .surface: "面"
-        case .forward: "前方"
-        case .hand: "手元"
+    // MARK: 上から順の部品
+
+    private var overviewSection: some View {
+        Section {
+            NavigationLink(value: EditRoute.courseInfo) {
+                VStack(alignment: .leading, spacing: 6) {
+                    Text(model.course.title).font(.title3.bold())
+                    Text(model.course.story.isEmpty ? "物語がまだないよ。タップして書こう" : model.course.story)
+                        .font(.subheadline).foregroundStyle(.secondary).lineLimit(2)
+                    Label(model.course.timeLimitSec.map { "\($0 / 60)分" } ?? "時間制限なし", systemImage: "timer")
+                        .font(.footnote).foregroundStyle(.secondary)
+                }
+                .padding(.vertical, 4)
+            }
+            VStack(spacing: 10) {
+                Label(report.isPlayable ? "遊べます" : "直す所が \(report.errors.count) つあります",
+                      systemImage: report.isPlayable ? "checkmark.seal.fill" : "exclamationmark.triangle.fill")
+                    .font(.subheadline.bold())
+                    .foregroundStyle(report.isPlayable ? PlayStyle.green : PlayStyle.red)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                Button { tryPlay() } label: { Label("試しに遊ぶ", systemImage: "play.fill") }
+                    .buttonStyle(PrimaryButtonStyle(color: report.isPlayable ? PlayStyle.blue : .gray))
+            }
+            .padding(.vertical, 6)
+            if report.isPlayable, !report.warnings.isEmpty {
+                NavigationLink(value: EditRoute.validation) {
+                    Label("気をつける所が \(report.warnings.count) つあります", systemImage: "info.circle").font(.subheadline)
+                }
+            }
+        }
+    }
+
+    /// エラーから、直す画面へそのまま行ける
+    private var fixSection: some View {
+        Section("先に直そう") {
+            ForEach(report.errors.prefix(3)) { issue in
+                NavigationLink(value: model.title(of: issue.location) ?? .validation) {
+                    Label(issue.message, systemImage: "wrench.and.screwdriver.fill")
+                        .font(.subheadline).foregroundStyle(PlayStyle.red)
+                }
+            }
+            if report.errors.count > 3 {
+                NavigationLink("ぜんぶ見る（\(report.errors.count) つ）", value: EditRoute.validation).font(.subheadline)
+            }
+        }
+    }
+
+    private var flowSection: some View {
+        Section {
+            ForEach(Array(model.course.turns.enumerated()), id: \.element.id) { i, t in
+                NavigationLink(value: EditRoute.turn(t.id)) {
+                    TurnBox(index: i, turn: t, course: model.course)
+                }
+            }
+            .onMove { from, to in model.update { $0.turns.move(fromOffsets: from, toOffset: to) } }
+            .onDelete { idx in deletingTurn = idx.first.map { model.course.turns[$0] } }
+            Button { model.addTurn() } label: { Label("ターンを足す", systemImage: "plus.circle.fill") }
+            NavigationLink(value: EditRoute.finale) {
+                let f = model.course.finale.asQuestion
+                VStack(alignment: .leading, spacing: 6) {
+                    Text("🏁 大謎").font(.headline)
+                    QuestionLine(question: f, title: nil, placed: CreationGuide.isPlaced(f.place, course: model.course, ar: ar))
+                }
+                .padding(.vertical, 4)
+            }
+        } header: {
+            HStack {
+                Text("謎の流れ（上から順に遊ぶ）")
+                Spacer()
+                if model.course.turns.count > 1 || editMode.isEditing {
+                    Button(editMode.isEditing ? "おわる" : "並べ替え") {
+                        withAnimation { editMode = editMode.isEditing ? .inactive : .active }
+                    }
+                    .font(.subheadline.bold())
+                }
+            }
+            .textCase(nil)
+        }
+    }
+
+    private var roomSection: some View {
+        let places = model.course.places
+        let placed = places.filter { CreationGuide.isPlaced($0.id, course: model.course, ar: ar) }.count
+        let hasMap = store.hasWorldMap(model.course.id)
+        return Section("部屋") {
+            NavigationLink(value: EditRoute.placement(nil)) {
+                EditorRow(icon: "arkit", color: PlayStyle.blue, title: "部屋に置く（AR）",
+                          detail: places.isEmpty ? "置き場所はまだないよ"
+                              : "\(places.count) か所のうち \(placed) か所 置いた・部屋の地図\(hasMap ? "あり" : "はまだ")")
+            }
+        }
+    }
+
+    private var gimmickSection: some View {
+        Section("仕掛け") {
+            ForEach(model.course.gimmicks, id: \.id) { g in
+                NavigationLink(value: EditRoute.gimmick(g.id)) {
+                    EditorRow(icon: "gearshape.fill", color: PlayStyle.gold, title: g.title,
+                              detail: PartCatalog.summary(JSONValue.from(g.trigger), family: .trigger, course: model.course))
+                }
+            }
+            .onDelete { idx in model.update { $0.gimmicks.remove(atOffsets: idx) } }
+            Button { model.addGimmick() } label: { Label("仕掛けを足す", systemImage: "plus.circle.fill") }
         }
     }
 
@@ -279,32 +289,72 @@ struct CourseInfoView: View {
     }
 }
 
-/// 流れ図のターンの箱
-struct TurnBox: View {
-    var index: Int
-    var turn: Turn
+/// 絵・名前・説明の 1 行
+struct EditorRow: View {
+    var icon: String
+    var color: Color
+    var title: String
+    var detail: String
 
     var body: some View {
-        let ok = Answers.joinMatchesOfficial(turn)
-        VStack(alignment: .leading, spacing: 4) {
-            HStack {
-                Text("\(index + 1). \(turn.title)").bold()
-                Spacer()
-                Text(turn.answers.first ?? "").font(.system(size: 14, weight: .bold)).foregroundStyle(PlayStyle.blue)
-                Image(systemName: ok ? "checkmark.circle.fill" : "xmark.circle.fill")
-                    .foregroundStyle(ok ? PlayStyle.green : PlayStyle.red)
-            }
-            HStack(spacing: 4) {
-                ForEach(turn.questions, id: \.id) { q in
-                    Text(q.title)
-                        .font(.system(size: 11, weight: .bold))
-                        .foregroundStyle(.white)
-                        .padding(.horizontal, 6)
-                        .padding(.vertical, 2)
-                        .background(q.kind == .gimmick ? PlayStyle.gold : PlayStyle.blue, in: Capsule())
-                }
+        HStack(spacing: 12) {
+            Image(systemName: icon)
+                .font(.system(size: 16, weight: .bold)).foregroundStyle(.white)
+                .frame(width: 34, height: 34)
+                .background(color, in: RoundedRectangle(cornerRadius: 9))
+                .accessibilityHidden(true)
+            VStack(alignment: .leading, spacing: 2) {
+                Text(title).font(.headline)
+                Text(detail).font(.footnote).foregroundStyle(.secondary)
             }
         }
         .padding(.vertical, 4)
+    }
+}
+
+/// 流れ図のターンの箱：中の小問と、まだ足りないものを見せる
+struct TurnBox: View {
+    @Environment(ARController.self) private var ar
+    var index: Int
+    var turn: Turn
+    var course: Course
+
+    var body: some View {
+        let ok = Answers.joinMatchesOfficial(turn)
+        VStack(alignment: .leading, spacing: 8) {
+            Text("\(index + 1). \(turn.title)").font(.headline)
+            ForEach(turn.questions, id: \.id) { q in
+                QuestionLine(question: q, title: q.title, placed: CreationGuide.isPlaced(q.place, course: course, ar: ar))
+            }
+            Label(ok ? "つなぐと「\(turn.answers.first ?? "")」" : "答えがつながっていないよ",
+                  systemImage: ok ? "link" : "exclamationmark.triangle.fill")
+                .font(.footnote.bold())
+                .foregroundStyle(ok ? Color.primary : PlayStyle.red)
+        }
+        .padding(.vertical, 6)
+    }
+}
+
+/// 小問 1 つ分の行：できていれば ✓、足りなければ何が足りないか
+struct QuestionLine: View {
+    var question: Question
+    var title: String?
+    var placed: Bool
+
+    var body: some View {
+        let missing = CreationGuide.missing(question)
+        let todo = missing.isEmpty ? (placed ? nil : "まだ部屋に置いていない") : "\(missing.joined(separator: "・"))がまだ"
+        HStack(alignment: .firstTextBaseline, spacing: 8) {
+            Image(systemName: todo == nil ? "checkmark.circle.fill" : "circle.dashed")
+                .foregroundStyle(todo == nil ? PlayStyle.green : .secondary)
+                .accessibilityLabel(todo == nil ? "できた" : "まだ")
+            VStack(alignment: .leading, spacing: 1) {
+                if let title { Text(title).font(.subheadline.bold()) }
+                if missing.contains("問題の文") == false {
+                    Text(question.prompt.text).font(.footnote).foregroundStyle(.secondary).lineLimit(1)
+                }
+                if let todo { Text(todo).font(.footnote).foregroundStyle(PlayStyle.red) }
+            }
+        }
     }
 }
