@@ -43,6 +43,8 @@ struct CourseEditorView: View {
     @Environment(ARController.self) private var ar
     var model: EditorModel
     @State private var saveReport: ValidationReport?
+    /// 試しに遊ぼうとしたが、エラーで遊べない
+    @State private var playBlocked: ValidationReport?
     @State private var playing: PlayViewModel?
     @State private var newFlag = ""
     @State private var newCounter = ""
@@ -179,11 +181,16 @@ struct CourseEditorView: View {
             Text("エラー \(saveReport?.errors.count ?? 0) 件。保存はできますが、直すまで遊べません。\n" +
                  (saveReport?.errors.prefix(3).map(\.message) ?? []).joined(separator: "\n"))
         }
+        .alert("このコースはまだ遊べません", isPresented: Binding(get: { playBlocked != nil }, set: { if !$0 { playBlocked = nil } })) {
+            Button("OK") {}
+        } message: {
+            Text("エラーを直してから遊んでね。\n" + (playBlocked?.errors.prefix(3).map(\.message) ?? []).joined(separator: "\n"))
+        }
         .alert(savedMessage ?? "", isPresented: Binding(get: { savedMessage != nil }, set: { if !$0 { savedMessage = nil } })) {
             Button("OK") {}
         }
         .fullScreenCover(item: $playing) { vm in
-            PlayRootView(vm: vm)
+            PlayRootView(vm: vm, onExit: { playing = nil })
         }
         .onChange(of: model.course, initial: true) { report = Validator.validate(model.course) }
 
@@ -214,9 +221,9 @@ struct CourseEditorView: View {
     }
 
     private func tryPlay() {
-        let r = Validator.validate(model.course)
+        let r = report
         guard r.isPlayable else {
-            saveReport = r
+            playBlocked = r
             return
         }
         try? store.save(model.course)

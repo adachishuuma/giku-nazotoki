@@ -48,6 +48,8 @@ final class ARController {
     private(set) var placedIDs: Set<String> = []
 
     var mode: Mode = .play
+    /// 開いている設置の画面の数（画面が入れ替わるとき、前の画面の後片付けで遊ぶモードに戻らないように）
+    @ObservationIgnored var makeScreens = 0
     /// 作るとき：今「ここに置く」を押したら置かれる位置に、半透明の目印を出す（nil なら出さない）
     @ObservationIgnored var placementPreview: (mode: PlaceMode, forwardMeters: Float)?
     /// 作るとき：今置ける（面が見つかっている）か

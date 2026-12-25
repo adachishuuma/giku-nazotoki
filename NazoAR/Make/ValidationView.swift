@@ -4,9 +4,11 @@ import SwiftUI
 /// 作る画面 E：検証結果。エラー・注意の一覧。タップで該当カードへ。
 struct ValidationView: View {
     var model: EditorModel
+    /// 呼ぶ側ですでに検証していれば渡す（重いので何度もしない）
+    var report: ValidationReport? = nil
 
     var body: some View {
-        let r = Validator.validate(model.course)
+        let r = report ?? Validator.validate(model.course)
         List {
             Section {
                 Label(r.isPlayable ? "遊べます（クリアまで届きます）" : "このままでは遊べません",

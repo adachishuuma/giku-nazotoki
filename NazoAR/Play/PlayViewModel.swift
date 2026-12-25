@@ -180,7 +180,11 @@ final class PlayViewModel {
         }
     }
 
+    /// 遊ぶ画面を閉じた（このあと、シートが閉じた知らせなどで遊びを再開しない）
+    private(set) var stopped = false
+
     func stop() {
+        stopped = true
         clockTask?.cancel()
         alignTask?.cancel()
         bannerTask?.cancel()
@@ -292,6 +296,7 @@ final class PlayViewModel {
     }
 
     func refreshAR() {
+        guard !stopped else { return }
         ar.render(questions: engine.availableQuestions(in: state), state: state)
         ar.eventsEnabled = phase == .playing && sheet == nil && correct == nil
     }
@@ -299,6 +304,8 @@ final class PlayViewModel {
     private func persist() {
         if !store.writeSave(save, for: course.id) {
             saveError = store.lastError
+            // シートが出ている間は知らせの窓が出ないので、お知らせでも伝える
+            if sheet != nil { enqueueBanner(store.lastError ?? "保存できませんでした") }
         }
     }
 
@@ -415,6 +422,7 @@ final class PlayViewModel {
 
     func resume() {
         sheet = nil
+        guard !stopped else { return }
         phase = .playing
         refreshAR()
     }

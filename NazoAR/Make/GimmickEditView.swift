@@ -16,7 +16,7 @@ struct GimmickEditView: View {
 }
 
 /// 部品を編集するシートの中身
-private struct PartEditing: Identifiable {
+struct PartEditing: Identifiable {
     let id = UUID()
     var family: PartFamily
     var object: [String: JSONValue]
@@ -168,11 +168,12 @@ private struct GimmickForm: View {
     }
 }
 
-/// 結果の並びを編集する（ターン・大謎の「解けたとき」）
+/// 結果の並びを編集する（ターン・大謎の「解けたとき」）。
+/// 編集のシートは、外側の Form に付ける（partEditorSheet）。Form の行に付けると、行が画面外に出たときに出なくなるため。
 struct ActionListEditor: View {
     @Binding var actions: [Action]
     var course: Course
-    @State private var editing: PartEditing?
+    @Binding var editing: PartEditing?
 
     var body: some View {
         ForEach(actions.indices, id: \.self) { i in
@@ -189,12 +190,18 @@ struct ActionListEditor: View {
                 if let o, let v = try? JSONValue.build(Action.self, from: o) { actions.append(v) }
             }
         }
-        .sheet(item: $editing) { e in
+    }
+}
+
+extension View {
+    /// 部品を編集するシート（ActionListEditor と組で使う）
+    func partEditorSheet(_ editing: Binding<PartEditing?>, course: Course) -> some View {
+        sheet(item: editing) { e in
             NavigationStack {
                 PartEditorView(family: e.family, object: e.object, course: course, isNew: e.isNew,
-                               cancel: { editing = nil }) { result in
+                               cancel: { editing.wrappedValue = nil }) { result in
                     e.save(result)
-                    editing = nil
+                    editing.wrappedValue = nil
                 }
             }
         }

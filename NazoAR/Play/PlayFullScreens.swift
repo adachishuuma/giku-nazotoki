@@ -188,6 +188,7 @@ struct ResultCard: View {
 
 struct TimeUpView: View {
     var vm: PlayViewModel
+    var onClose: () -> Void
     @State private var showAnswers = false
 
     var body: some View {
@@ -212,6 +213,7 @@ struct TimeUpView: View {
                 vm.showAnswer()
             }
             .frame(minHeight: PlayStyle.minTap)
+            Button("閉じる", action: onClose).frame(minHeight: PlayStyle.minTap)
         }
         .padding(24)
         .background(Color(.systemBackground))

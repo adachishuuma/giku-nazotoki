@@ -19,6 +19,7 @@ private struct TurnForm: View {
     var model: EditorModel
     @Binding var turn: Turn
     @Environment(ARController.self) private var ar
+    @State private var actionEditing: PartEditing?
 
     var body: some View {
         Form {
@@ -106,9 +107,10 @@ private struct TurnForm: View {
             }
 
             Section("解けたとき") {
-                ActionListEditor(actions: $turn.onSolved, course: model.course)
+                ActionListEditor(actions: $turn.onSolved, course: model.course, editing: $actionEditing)
             }
         }
+        .partEditorSheet($actionEditing, course: model.course)
         .navigationTitle(turn.title)
     }
 
@@ -179,6 +181,7 @@ struct QuestionEditView: View {
 struct FinaleEditView: View {
     var model: EditorModel
     @Environment(ARController.self) private var ar
+    @State private var actionEditing: PartEditing?
 
     var body: some View {
         let f = model.finale
@@ -204,9 +207,10 @@ struct FinaleEditView: View {
                 Text("置き場所が空なら、仕掛けの「謎カードを開く」で開くまで出ません。")
             }
             Section("解けたとき") {
-                ActionListEditor(actions: f.onSolved, course: model.course)
+                ActionListEditor(actions: f.onSolved, course: model.course, editing: $actionEditing)
             }
         }
+        .partEditorSheet($actionEditing, course: model.course)
         .navigationTitle("大謎")
     }
 

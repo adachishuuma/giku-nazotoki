@@ -44,6 +44,7 @@ struct PlacementView: View {
         .navigationTitle(locked || mapOnly ? "" : "設置")
         .navigationBarTitleDisplayMode(.inline)
         .onAppear {
+            ar.makeScreens += 1
             ar.mode = .make
             ar.eventsEnabled = false
             ar.onTapPlace = { id in selected = id }
@@ -68,6 +69,9 @@ struct PlacementView: View {
             if let id = selected, ar.placedIDs.contains(id), let p = model.course.place(id) { mode = p.mode }
         }
         .onDisappear {
+            ar.makeScreens = max(ar.makeScreens - 1, 0)
+            // 次の設置の画面がもう開いていれば、そちらの設定を残す
+            guard ar.makeScreens == 0 else { return }
             ar.placementPreview = nil
             ar.onTapPlace = nil
             ar.mode = .play

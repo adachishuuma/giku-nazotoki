@@ -134,6 +134,29 @@ final class EditorModel {
         return id
     }
 
+    /// 作り始める前に、コースの大きさ（ターンの数・1 ターンの小問の数）を決める。
+    /// まだ何も書いていないコースにだけ使う（中身は作り直す）。
+    func resize(turns turnCount: Int, questions perTurn: Int) {
+        let letters = Array("ABCDEFGHIJKLMNOPQRSTUVWXYZ")
+        var n = 0
+        var turns: [Turn] = []
+        for t in 0..<turnCount {
+            var qs: [Question] = []
+            for _ in 0..<perTurn {
+                let title = "小問\(n < letters.count ? String(letters[n]) : String(n + 1))"
+                n += 1
+                qs.append(Question(id: "q_\(n)", title: title, prompt: Prompt(text: ""), answers: [], hints: []))
+            }
+            turns.append(Turn(id: "t_\(t + 1)", title: "ターン\(t + 1)", questions: qs, join: JoinRule([]), answers: [],
+                              onSolved: [.nextTurn]))
+        }
+        let usedPlaces = Set(course.turns.flatMap { $0.questions.compactMap(\.place) })
+        update { c in
+            c.turns = turns
+            c.places.removeAll { usedPlaces.contains($0.id) }
+        }
+    }
+
     /// 小問・大謎用の置き場所を作って結び付ける（名前は謎の名前から）
     @discardableResult
     func addPlace(forQuestion questionID: String) -> String {

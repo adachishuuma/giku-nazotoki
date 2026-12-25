@@ -5,6 +5,8 @@ import SwiftUI
 struct PlayRootView: View {
     @Environment(\.dismiss) private var dismiss
     @Bindable var vm: PlayViewModel
+    /// 遊ぶ画面を閉じる（出した側が playing = nil にする）。dismiss だけに頼ると閉じないことがあるため
+    var onExit: (() -> Void)? = nil
 
     var body: some View {
         ZStack {
@@ -14,7 +16,7 @@ struct PlayRootView: View {
             case .cleared:
                 ClearView(vm: vm, onClose: close)
             case .timeUp:
-                TimeUpView(vm: vm)
+                TimeUpView(vm: vm, onClose: close)
             default:
                 playLayer
             }
@@ -48,7 +50,17 @@ struct PlayRootView: View {
 
     private func close() {
         vm.stop()
-        dismiss()
+        let exit = { if let onExit { onExit() } else { dismiss() } }
+        if vm.sheet != nil {
+            // シートが出ていたら、閉じ終わってから遊ぶ画面を閉じる（同時だと閉じないことがある）
+            vm.sheet = nil
+            Task { @MainActor in
+                try? await Task.sleep(for: .milliseconds(400))
+                exit()
+            }
+        } else {
+            exit()
+        }
     }
 
     // MARK: AR 画面（2・3・6〜9・11・14）

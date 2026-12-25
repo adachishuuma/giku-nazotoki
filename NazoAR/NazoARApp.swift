@@ -77,7 +77,7 @@ struct CourseListView: View {
                 }
             }
             .fullScreenCover(item: $playing) { vm in
-                PlayRootView(vm: vm)
+                PlayRootView(vm: vm, onExit: { playing = nil })
             }
             .alert("このコースはまだ遊べません", isPresented: Binding(get: { blocked != nil }, set: { if !$0 { blocked = nil } })) {
                 Button("OK") {}

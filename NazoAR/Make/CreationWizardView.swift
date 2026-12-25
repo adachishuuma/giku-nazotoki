@@ -3,6 +3,7 @@ import SwiftUI
 
 /// 作る手順の 1 ページ
 enum WizardPage: Hashable {
+    case intro
     case info
     case question(String)
     case place(String)
@@ -20,20 +21,32 @@ struct CreationWizardView: View {
     @Environment(CourseStore.self) private var store
     @Environment(ARController.self) private var ar
     @State private var current: WizardPage?
+    @State private var showGlossary = false
+    /// 検証は重いので、コースが変わったときだけ行う
+    @State private var report = ValidationReport(issues: [])
 
     var body: some View {
         let pages = Self.pages(model.course)
         let page = current.flatMap { pages.contains($0) ? $0 : nil } ?? firstUndone(pages)
         let index = pages.firstIndex(of: page) ?? 0
-        let done = isDone(page)
+        let done = isDone(page) || page == .intro
+        let reachable = pages.firstIndex(of: firstUndone(pages)) ?? 0
         VStack(spacing: 0) {
-            header(page: page, index: index, total: pages.count)
+            CourseMapBar(nodes: mapNodes(pages: pages), current: page, reachableIndex: reachable, pages: pages) { current = $0 }
+            header(page: page)
             content(page)
                 .frame(maxHeight: .infinity)
             bottomBar(pages: pages, index: index, done: done, page: page)
         }
-        .navigationTitle(model.course.title)
+        .navigationTitle(model.course.title == "新しいコース" ? "謎を作る" : model.course.title)
         .navigationBarTitleDisplayMode(.inline)
+        .toolbar {
+            ToolbarItem(placement: .topBarTrailing) {
+                Button { showGlossary = true } label: { Label("言葉の意味", systemImage: "questionmark.circle") }
+            }
+        }
+        .sheet(isPresented: $showGlossary) { GlossarySheet() }
+        .onChange(of: model.course, initial: true) { report = Validator.validate(model.course) }
         .onAppear { if current == nil { current = firstUndone(pages) } }
         .onChange(of: page) { ensurePlace(for: page) }
         .onAppear { ensurePlace(for: page) }
@@ -42,7 +55,7 @@ struct CreationWizardView: View {
     // MARK: ページの並び
 
     static func pages(_ c: Course) -> [WizardPage] {
-        var list: [WizardPage] = [.info]
+        var list: [WizardPage] = [.intro, .info]
         for t in c.turns {
             for q in t.questions { list += [.question(q.id), .place(q.id)] }
             list.append(.join(t.id))
@@ -55,11 +68,41 @@ struct CreationWizardView: View {
         pages.first { !isDone($0) } ?? .check
     }
 
+    /// まだ何も書いていない（大きさを選び直してよい）コースか
+    private var isUntouched: Bool {
+        let c = model.course
+        return (c.title.isEmpty || c.title == "新しいコース") && c.story.isEmpty
+            && !c.turns.flatMap(\.questions).contains { CreationGuide.isThought($0) }
+    }
+
+    /// 上の全体マップの丸
+    private func mapNodes(pages: [WizardPage]) -> [MapNode] {
+        let c = model.course
+        var nodes: [MapNode] = [MapNode(id: "info", label: "物語", icon: "book", group: nil, pages: [.intro, .info])]
+        for (ti, t) in c.turns.enumerated() {
+            for q in t.questions {
+                nodes.append(MapNode(id: q.id, label: q.title, icon: q.kind == .gimmick ? "gearshape" : "doc.text",
+                                     group: "ターン\(ti + 1)", pages: [.question(q.id), .place(q.id)]))
+            }
+            nodes.append(MapNode(id: "join:" + t.id, label: "つなぐ", icon: "link", group: "ターン\(ti + 1)", pages: [.join(t.id)]))
+        }
+        nodes.append(MapNode(id: "finale", label: "大謎", icon: "flag.checkered", group: nil, pages: [.finale, .finalePlace]))
+        nodes.append(MapNode(id: "map", label: "地図", icon: "map", group: nil, pages: [.map]))
+        nodes.append(MapNode(id: "check", label: "完成", icon: "checkmark.seal", group: nil, pages: [.check]))
+        return nodes.map { n in
+            var n = n
+            n.done = n.pages.allSatisfy { isDone($0) || $0 == .intro }
+            return n
+        }
+    }
+
     // MARK: 終わったか
 
     private func isDone(_ page: WizardPage) -> Bool {
         let c = model.course
         switch page {
+        case .intro:
+            return !isUntouched
         case .info:
             return !c.title.isEmpty && c.title != "新しいコース" && !c.story.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
         case .question(let id):
@@ -77,7 +120,7 @@ struct CreationWizardView: View {
         case .map:
             return !ar.isSupported || store.hasWorldMap(c.id)
         case .check:
-            return Validator.validate(c).isPlayable
+            return report.isPlayable
         }
     }
 
@@ -96,6 +139,8 @@ struct CreationWizardView: View {
     private func reason(_ page: WizardPage) -> String {
         let c = model.course
         switch page {
+        case .intro:
+            return ""
         case .info:
             return "コースの名前（「新しいコース」以外）と物語を書いてね"
         case .question(let id):
@@ -107,7 +152,7 @@ struct CreationWizardView: View {
             return "「ここに置く」を押して、部屋に置いてね"
         case .join(let id):
             guard let t = c.turn(id) else { return "" }
-            if t.answers.first.map({ ["こ", ""].contains($0) }) ?? true { return "ターンの答えを決めてね" }
+            if t.answers.first.map({ ["こ", ""].contains($0) }) ?? true { return "小問の答えの文字をタップして、ターンの答えを作ってね" }
             return "つないだ結果と、ターンの答えがちがいます"
         case .finale:
             var list = CreationGuide.missing(c.finale.asQuestion)
@@ -125,6 +170,7 @@ struct CreationWizardView: View {
     private func title(_ page: WizardPage) -> String {
         let c = model.course
         switch page {
+        case .intro: return "謎解きの形を知ろう"
         case .info: return "コースの名前と物語を決めよう"
         case .question(let id): return "\(c.question(id)?.title ?? "")の問題を考えよう"
         case .place(let id): return "\(c.question(id)?.title ?? "")を部屋に置こう"
@@ -136,33 +182,36 @@ struct CreationWizardView: View {
         }
     }
 
-    private func location(_ page: WizardPage) -> String? {
+    /// 今いる所を、全体の中の位置として言う（例：ターン1 の 2 問目（全 3 問）・2 つのうち 1 つ目：問題を考える）
+    private func subtitle(_ page: WizardPage) -> String {
         let c = model.course
         switch page {
+        case .intro: return "はじめに：全体の流れ"
+        case .info: return "はじめに：遊ぶ人が最初に読むもの"
         case .question(let id), .place(let id):
-            return CreationGuide.location(of: id, in: c)
+            guard let t = c.turn(containing: id) else { return "" }
+            let ti = (c.turns.firstIndex { $0.id == t.id } ?? 0) + 1
+            let qi = (t.questions.firstIndex { $0.id == id } ?? 0) + 1
+            let step: String
+            if case .question = page { step = "その1 問題を考える" } else { step = "その2 部屋に置く" }
+            return "ターン\(ti)（全\(c.turns.count)）の \(qi) 問目（全\(t.questions.count)問）・\(step)"
         case .join(let id):
-            let i = (c.turns.firstIndex { $0.id == id } ?? 0) + 1
-            return "ターン\(i)/\(c.turns.count)「\(c.turn(id)?.title ?? "")」"
-        case .finale, .finalePlace:
-            return "大謎（最後の謎）"
-        default:
-            return nil
+            let ti = (c.turns.firstIndex { $0.id == id } ?? 0) + 1
+            return "ターン\(ti)（全\(c.turns.count)）のしめくくり"
+        case .finale: return "最後の謎・その1 問題を考える"
+        case .finalePlace: return "最後の謎・その2 部屋に置く"
+        case .map: return "仕上げ"
+        case .check: return "仕上げ"
         }
     }
 
-    private func header(page: WizardPage, index: Int, total: Int) -> some View {
+    private func header(page: WizardPage) -> some View {
         VStack(alignment: .leading, spacing: 6) {
-            HStack {
-                Text("ステップ \(index + 1) / \(total)").font(.system(size: 12, weight: .bold)).foregroundStyle(PlayStyle.gold)
-                Spacer()
-                if let loc = location(page) {
-                    Text("いま：\(loc)").font(.system(size: 12, weight: .bold)).foregroundStyle(.secondary).lineLimit(1)
-                }
-            }
-            ProgressView(value: Double(index), total: Double(max(total - 1, 1))).tint(PlayStyle.gold)
+            Text(subtitle(page)).font(.system(size: 12, weight: .bold)).foregroundStyle(PlayStyle.gold)
             Text(title(page)).font(.system(size: 20, weight: .bold))
+            ExplainCard(page: page)
         }
+        .frame(maxWidth: .infinity, alignment: .leading)
         .padding(.horizontal, 16)
         .padding(.vertical, 10)
         .background(Color(.systemBackground))
@@ -187,7 +236,7 @@ struct CreationWizardView: View {
                         .buttonStyle(PrimaryButtonStyle(color: done ? PlayStyle.green : .gray))
                         .disabled(!done)
                 } else {
-                    Button("次へ →") {
+                    Button(page == .intro ? "はじめる →" : "次へ →") {
                         try? store.save(model.course)
                         model.dirty = false
                         if index + 1 < pages.count { current = pages[index + 1] }
@@ -205,6 +254,8 @@ struct CreationWizardView: View {
     @ViewBuilder
     private func content(_ page: WizardPage) -> some View {
         switch page {
+        case .intro:
+            IntroPage(model: model, canResize: isUntouched)
         case .info:
             CourseInfoView(model: model)
         case .question(let id):
@@ -228,7 +279,7 @@ struct CreationWizardView: View {
                 simulatorNote("部屋の地図は実機で保存します。ここでは次へ進めます。")
             }
         case .check:
-            ValidationView(model: model)
+            ValidationView(model: model, report: report)
         }
     }
 
@@ -384,6 +435,7 @@ private struct WizardPlaceNameSection: View {
 
 // MARK: - 答えをつなぐ
 
+/// 小問の答えを文字のタイルで並べ、タップで取り出す。並べた文字がそのままターンの答えになる。
 private struct WizardJoinForm: View {
     var model: EditorModel
     @Binding var turn: Turn
@@ -394,47 +446,56 @@ private struct WizardJoinForm: View {
         Form {
             Section {
                 ForEach(turn.questions, id: \.id) { q in
-                    LabeledContent(q.title, value: q.answers.first ?? "")
+                    VStack(alignment: .leading, spacing: 6) {
+                        Text(q.title).font(.system(size: 13, weight: .bold)).foregroundStyle(.secondary)
+                        if let a = q.answers.first, Answers.isHiragana(a) {
+                            HStack(spacing: 6) {
+                                ForEach(Array(Answers.letters(of: a).enumerated()), id: \.offset) { i, ch in
+                                    Button {
+                                        turn.join.picks.append(JoinPick(question: q.id, index: i + 1))
+                                        sync()
+                                    } label: {
+                                        LetterTile(text: String(ch), picked: isPicked(q.id, i + 1))
+                                    }
+                                    .buttonStyle(.borderless)
+                                }
+                            }
+                        } else {
+                            Text("ひらがなの答えだけ使えます（今の答え：\(q.answers.first ?? "なし")）")
+                                .font(PlayStyle.small).foregroundStyle(.secondary)
+                        }
+                    }
+                    .padding(.vertical, 2)
                 }
             } header: {
-                Text("このターンの小問の正解")
+                Text("① 文字をタップして取り出す")
+            } footer: {
+                Text("タップした順に下に並びます。同じ小問から何文字取ってもかまいません。")
             }
             Section {
-                ForEach(turn.join.picks.indices, id: \.self) { i in
-                    HStack {
-                        Picker("", selection: $turn.join.picks[i].question) {
-                            ForEach(turn.questions, id: \.id) { Text($0.title).tag($0.id) }
+                if turn.join.picks.isEmpty {
+                    Text("まだ並んでいません").foregroundStyle(.secondary)
+                } else {
+                    HStack(spacing: 6) {
+                        ForEach(Array(turn.join.picks.enumerated()), id: \.offset) { i, p in
+                            Button {
+                                turn.join.picks.remove(at: i)
+                                sync()
+                            } label: {
+                                LetterTile(text: letter(p), picked: true, removable: true)
+                            }
+                            .buttonStyle(.borderless)
                         }
-                        .labelsHidden()
-                        Stepper("\(turn.join.picks[i].index) 文字目", value: $turn.join.picks[i].index, in: 1...20)
-                        Text(letter(turn.join.picks[i]))
-                            .font(.system(size: 20, weight: .bold)).frame(width: 30).foregroundStyle(PlayStyle.gold)
+                    }
+                    Button("全部消す", role: .destructive) {
+                        turn.join.picks.removeAll()
+                        sync()
                     }
                 }
-                .onDelete { turn.join.picks.remove(atOffsets: $0) }
-                Button("＋ 文字を足す") {
-                    if let q = turn.questions.first { turn.join.picks.append(JoinPick(question: q.id, index: 1)) }
-                }
-                HStack {
-                    Text("つないだ結果")
-                    Spacer()
-                    Text(joined ?? "—").font(.system(size: 20, weight: .bold)).kerning(3)
-                }
             } header: {
-                Text("① 正解から文字を取り出す")
+                Text("② ならべた文字 ＝ ターンの答え")
             } footer: {
-                Text("例：小問A の 1 文字目＋小問B の 2 文字目 … のように並べると、ターンの答えになります。")
-            }
-            Section {
-                TextField("ターンの答え", text: Binding(
-                    get: { turn.answers.filter { $0 != "こ" }.joined(separator: "、") },
-                    set: { turn.answers = EditorModel.split($0) }
-                ))
-                if let j = joined {
-                    Button("つないだ結果「\(j)」を答えにする") { turn.answers = [j] }
-                }
-            } header: {
-                Text("② ターンの答え")
+                Text("タップすると 1 文字消えます。遊ぶ人は、この文字を順に並べてターンの答えを入力します。")
             }
             Section {
                 Button {
@@ -456,12 +517,43 @@ private struct WizardJoinForm: View {
         }
     }
 
+    private func isPicked(_ q: String, _ index: Int) -> Bool {
+        turn.join.picks.contains { $0.question == q && $0.index == index }
+    }
+
     private func letter(_ p: JoinPick) -> String {
         guard let q = turn.questions.first(where: { $0.id == p.question }) else { return "？" }
         do { return String(try Answers.pick(from: q, index: p.index)) } catch { return "✗" }
     }
 
-    private var joined: String? { try? Answers.joined(turn) }
+    /// 並べた文字をそのままターンの答えにする
+    private func sync() {
+        if let j = try? Answers.joined(turn), !j.isEmpty {
+            turn.answers = [j]
+        } else {
+            turn.answers = []
+        }
+    }
+}
+
+private struct LetterTile: View {
+    var text: String
+    var picked: Bool
+    var removable = false
+
+    var body: some View {
+        Text(text)
+            .font(.system(size: 20, weight: .bold))
+            .frame(width: 40, height: 44)
+            .foregroundStyle(picked ? .white : .primary)
+            .background(picked ? PlayStyle.gold : Color(.tertiarySystemFill), in: RoundedRectangle(cornerRadius: 8))
+            .overlay(alignment: .topTrailing) {
+                if removable {
+                    Image(systemName: "xmark.circle.fill").font(.system(size: 12)).foregroundStyle(.white, .black.opacity(0.5))
+                        .offset(x: 4, y: -4)
+                }
+            }
+    }
 }
 
 // MARK: - 大謎
