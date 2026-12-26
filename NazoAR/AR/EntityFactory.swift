@@ -84,10 +84,59 @@ enum EntityFactory {
         }
     }
 
+    // MARK: 仕掛けの場所に出すことば
+
+    /// 古い紙の立て札。仕掛けの場所と、何をすればよいかを伝える。大きさは ★仮（横 28cm）
+    static func guide(_ string: String) -> Entity {
+        let root = Entity()
+        let image = guideImage(string)
+        let width: Float = 0.28, height = width * Float(image.size.height / image.size.width)
+        var material = UnlitMaterial(color: UIColor(hex: 0xF3E2B8))
+        if let cg = image.cgImage, let texture = try? TextureResource.generate(from: cg, options: .init(semantic: .color)) {
+            material.color = .init(tint: .white, texture: .init(texture))
+            material.blending = .transparent(opacity: .init(floatLiteral: 1))
+        }
+        root.addChild(ModelEntity(mesh: .generatePlane(width: width, height: height), materials: [material]))
+        root.components.set(CollisionComponent(shapes: [.generateBox(size: [width, height, 0.02])]))
+        return root
+    }
+
+    private static func guideImage(_ string: String) -> UIImage {
+        let width: CGFloat = 640, pad: CGFloat = 44
+        let style = NSMutableParagraphStyle()
+        style.alignment = .center
+        style.lineSpacing = 6
+        // 言葉の途中で行が変わらないように、空白で区切ったかたまりの中は「折らない印」でつなぐ（1 行に入る長さだけ）
+        let joined = string.split(separator: " ").map { $0.count <= 10 ? $0.map(String.init).joined(separator: "\u{2060}") : String($0) }
+            .joined(separator: " ")
+        let text = NSAttributedString(string: "✦\n" + joined, attributes: [
+            .font: UIFont(name: "HiraMaruProN-W4", size: 54) ?? .systemFont(ofSize: 54, weight: .bold),
+            .foregroundColor: UIColor(hex: 0x4A3115), .paragraphStyle: style,
+        ])
+        let bounds = text.boundingRect(with: CGSize(width: width - pad * 2, height: 1200), options: [.usesLineFragmentOrigin, .usesFontLeading], context: nil)
+        let size = CGSize(width: width, height: ceil(bounds.height) + pad * 2)
+        let format = UIGraphicsImageRendererFormat()
+        format.scale = 1
+        format.opaque = false
+        return UIGraphicsImageRenderer(size: size, format: format).image { _ in
+            let paper = UIBezierPath(roundedRect: CGRect(origin: .zero, size: size).insetBy(dx: 8, dy: 8), cornerRadius: 28)
+            UIColor(hex: 0xF3E2B8).setFill()
+            paper.fill()
+            UIColor(hex: 0x8B5A2B).setStroke()
+            paper.lineWidth = 10
+            paper.stroke()
+            text.draw(with: CGRect(x: pad, y: pad, width: width - pad * 2, height: size.height - pad * 2),
+                      options: [.usesLineFragmentOrigin, .usesFontLeading], context: nil)
+        }
+    }
+
     // MARK: 形
 
+    /// 宝箱のふたが開いた向き
+    static let lidOpen = simd_quatf(angle: -.pi * 0.6, axis: [1, 0, 0])
+
     /// アプリが用意した形（箱・封筒・鍵・カード・宝箱）
-    static func model(_ name: String) -> Entity {
+    static func model(_ name: String, open: Bool = false) -> Entity {
         let root = Entity()
         switch name {
         case "chest":
@@ -97,6 +146,7 @@ enum EntityFactory {
             let lidPivot = Entity()
             lidPivot.name = "lid"
             lidPivot.position = [0, 0.16, -0.1]
+            if open { lidPivot.orientation = lidOpen }
             let lid = ModelEntity(mesh: .generateBox(width: 0.31, height: 0.05, depth: 0.21, cornerRadius: 0.01),
                                   materials: [SimpleMaterial(color: UIColor(hex: 0xA0522D), isMetallic: false)])
             lid.position = [0, 0.025, 0.105]

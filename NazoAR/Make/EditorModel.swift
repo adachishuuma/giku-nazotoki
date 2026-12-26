@@ -30,7 +30,10 @@ final class EditorModel {
     }
 
     func update(_ change: (inout Course) -> Void) {
-        change(&course)
+        var c = course
+        change(&c)
+        c.refreshReveals()  // 「謎の出し方」の仕掛けを、いつも今の形に合わせておく
+        course = c
     }
 
     // MARK: ID
@@ -85,6 +88,24 @@ final class EditorModel {
         Binding(get: { self.course.finale }, set: { v in self.update { $0.finale = v } })
     }
 
+    // MARK: 作り始め
+
+    /// 宝さがしのもとで始める（中身は全部入れかわる）
+    func startHunt(_ size: TreasureHunt) {
+        course = size.course(id: course.id)
+    }
+
+    /// 選んだ宝さがしを、まだ何も直していないか（直す前なら選び直せる）
+    var untouchedHunt: TreasureHunt? {
+        TreasureHunt.allCases.first { $0.course(id: course.id) == course }
+    }
+
+    /// 自分で考える：空のコースにする
+    func startBlank(turns: Int, questions: Int) {
+        course = CourseStore.newCourse(id: course.id)
+        resize(turns: turns, questions: questions)
+    }
+
     // MARK: 足す・消す
 
     @discardableResult
@@ -112,12 +133,7 @@ final class EditorModel {
     }
 
     func deleteQuestion(_ id: String) {
-        update { c in
-            for i in c.turns.indices {
-                c.turns[i].questions.removeAll { $0.id == id }
-                c.turns[i].join.picks.removeAll { $0.question == id }
-            }
-        }
+        update { $0.removeQuestion(id) }
     }
 
     @discardableResult
@@ -209,7 +225,7 @@ final class EditorModel {
         case .turn(let id): .turn(id)
         case .question(let id): .question(id)
         case .finale: .finale
-        case .gimmick(let id): .gimmick(id)
+        case .gimmick(let id): course.question(ofTemplate: id).map { $0.id == course.finale.id ? .finale : .question($0.id) } ?? .gimmick(id)
         case .place(let id): .placement(id)
         case .course, .item: nil
         }

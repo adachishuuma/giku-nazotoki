@@ -31,7 +31,9 @@ struct CourseDetailsView: View {
 
             Section {
                 ForEach($model.course.items, id: \.id) { $item in
-                    HStack {
+                    if Reveal.isTemplateItem(item.id) {
+                        Text("\(item.icon) \(item.name)（自動）").foregroundStyle(.secondary).deleteDisabled(true)
+                    } else { HStack {
                         TextField("絵", text: $item.icon).frame(width: 44)
                         TextField("名前", text: $item.name)
                         Picker("形", selection: Binding(get: { item.model ?? "" }, set: { item.model = $0.isEmpty ? nil : $0 })) {
@@ -39,7 +41,7 @@ struct CourseDetailsView: View {
                             ForEach(PartCatalog.models, id: \.value) { Text($0.label).tag($0.value) }
                         }
                         .labelsHidden()
-                    }
+                    } }
                 }
                 .onDelete { idx in model.update { $0.items.remove(atOffsets: idx) } }
                 Button { model.addItem() } label: { Label("アイテムを足す", systemImage: "plus.circle.fill") }
@@ -50,8 +52,9 @@ struct CourseDetailsView: View {
             }
 
             Section {
-                ForEach(model.course.flags, id: \.self) { Text("🚩 \($0)") }
-                    .onDelete { idx in model.update { $0.flags.remove(atOffsets: idx) } }
+                let flags = model.course.flags.filter { !Reveal.isTemplateFlag($0) }
+                ForEach(flags, id: \.self) { Text("🚩 \($0)") }
+                    .onDelete { idx in model.update { c in c.flags.removeAll { f in idx.contains { flags[$0] == f } } } }
                 HStack {
                     TextField("新しい旗の名前（例 f_door）", text: $newFlag)
                     Button("足す") { model.addFlag(newFlag); newFlag = "" }.disabled(isBlank(newFlag))

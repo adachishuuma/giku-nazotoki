@@ -54,6 +54,7 @@ struct CourseEditorView: View {
     @State private var editMode: EditMode = .inactive
     /// 消してよいか聞いているターン（中の小問も消えるので、必ず聞く）
     @State private var deletingTurn: Turn?
+    @State private var deletingGimmick: Gimmick?
 
     var body: some View {
         List {
@@ -97,10 +98,18 @@ struct CourseEditorView: View {
         .alert("「\(deletingTurn?.title ?? "")」を消しますか？",
                isPresented: Binding(get: { deletingTurn != nil }, set: { if !$0 { deletingTurn = nil } }),
                presenting: deletingTurn) { t in
-            Button("消す", role: .destructive) { model.update { $0.turns.removeAll { $0.id == t.id } } }
+            Button("消す", role: .destructive) { model.update { $0.removeTurn(t.id) } }
             Button("やめる", role: .cancel) {}
         } message: { t in
             Text("中の小問 \(t.questions.count) 問も消えます。")
+        }
+        .alert("「\(deletingGimmick?.title ?? "")」を消しますか？",
+               isPresented: Binding(get: { deletingGimmick != nil }, set: { if !$0 { deletingGimmick = nil } }),
+               presenting: deletingGimmick) { g in
+            Button("消す", role: .destructive) { model.update { $0.gimmicks.removeAll { $0.id == g.id } } }
+            Button("やめる", role: .cancel) {}
+        } message: { _ in
+            Text("元に戻せません。")
         }
         .fullScreenCover(item: $playing) { vm in
             PlayRootView(vm: vm, onExit: { playing = nil })
@@ -126,7 +135,7 @@ struct CourseEditorView: View {
                 Label(report.isPlayable ? "遊べます" : "直す所が \(report.errors.count) つあります",
                       systemImage: report.isPlayable ? "checkmark.seal.fill" : "exclamationmark.triangle.fill")
                     .font(.subheadline.bold())
-                    .foregroundStyle(report.isPlayable ? PlayStyle.green : PlayStyle.red)
+                    .foregroundStyle(report.isPlayable ? PlayStyle.greenText : PlayStyle.redText)
                     .frame(maxWidth: .infinity, alignment: .leading)
                 Button { tryPlay() } label: { Label("試しに遊ぶ", systemImage: "play.fill") }
                     .buttonStyle(PrimaryButtonStyle(color: report.isPlayable ? PlayStyle.blue : .gray))
@@ -146,7 +155,7 @@ struct CourseEditorView: View {
             ForEach(report.errors.prefix(3)) { issue in
                 NavigationLink(value: model.title(of: issue.location) ?? .validation) {
                     Label(issue.message, systemImage: "wrench.and.screwdriver.fill")
-                        .font(.subheadline).foregroundStyle(PlayStyle.red)
+                        .font(.subheadline).foregroundStyle(PlayStyle.redText)
                 }
             }
             if report.errors.count > 3 {
@@ -182,6 +191,7 @@ struct CourseEditorView: View {
                         withAnimation { editMode = editMode.isEditing ? .inactive : .active }
                     }
                     .font(.subheadline.bold())
+                    .buttonStyle(TextButtonStyle())
                 }
             }
             .textCase(nil)
@@ -202,15 +212,27 @@ struct CourseEditorView: View {
     }
 
     private var gimmickSection: some View {
-        Section("仕掛け") {
-            ForEach(model.course.gimmicks, id: \.id) { g in
+        let handMade = model.course.gimmicks.filter { !Reveal.isTemplateGimmick($0.id) }
+        return Section {
+            ForEach(model.course.allQuestions.filter { model.course.reveal(of: $0.id) != nil }, id: \.id) { q in
+                if let r = model.course.reveal(of: q.id) {
+                    NavigationLink(value: q.id == model.course.finale.id ? EditRoute.finale : .question(q.id)) {
+                        EditorRow(icon: r.style.icon, color: PlayStyle.gold, title: q.title, detail: r.style.label)
+                    }
+                }
+            }
+            ForEach(handMade, id: \.id) { g in
                 NavigationLink(value: EditRoute.gimmick(g.id)) {
                     EditorRow(icon: "gearshape.fill", color: PlayStyle.gold, title: g.title,
                               detail: PartCatalog.summary(JSONValue.from(g.trigger), family: .trigger, course: model.course))
                 }
             }
-            .onDelete { idx in model.update { $0.gimmicks.remove(atOffsets: idx) } }
-            Button { model.addGimmick() } label: { Label("仕掛けを足す", systemImage: "plus.circle.fill") }
+            .onDelete { idx in deletingGimmick = idx.first.map { handMade[$0] } }
+            Button { model.addGimmick() } label: { Label("仕掛けを自分で組み立てる", systemImage: "plus.circle.fill") }
+        } header: {
+            Text("仕掛け")
+        } footer: {
+            Text("かんたんに付けるなら、謎を開いて「謎の出し方」から選ぼう。")
         }
     }
 
@@ -236,8 +258,8 @@ struct CourseEditorView: View {
             playBlocked = r
             return
         }
-        try? store.save(model.course)
-        model.dirty = false
+        // 保存できなかったときは「保存ずみ」にしない（試しに遊ぶことはできる）
+        if (try? store.save(model.course)) != nil { model.dirty = false }
         playing = PlayViewModel(course: model.course, store: store, ar: ar)
     }
 }
@@ -329,7 +351,7 @@ struct TurnBox: View {
             Label(ok ? "つなぐと「\(turn.answers.first ?? "")」" : "答えがつながっていないよ",
                   systemImage: ok ? "link" : "exclamationmark.triangle.fill")
                 .font(.footnote.bold())
-                .foregroundStyle(ok ? Color.primary : PlayStyle.red)
+                .foregroundStyle(ok ? Color.primary : PlayStyle.redText)
         }
         .padding(.vertical, 6)
     }
@@ -353,7 +375,7 @@ struct QuestionLine: View {
                 if missing.contains("問題の文") == false {
                     Text(question.prompt.text).font(.footnote).foregroundStyle(.secondary).lineLimit(1)
                 }
-                if let todo { Text(todo).font(.footnote).foregroundStyle(PlayStyle.red) }
+                if let todo { Text(todo).font(.footnote).foregroundStyle(PlayStyle.redText) }
             }
         }
     }

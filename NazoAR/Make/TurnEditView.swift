@@ -1,7 +1,7 @@
 import NazoCore
 import SwiftUI
 
-/// 作る画面 B：ターンの中身。小問カードの格子、つなぎ方の選択、計算結果 ✓
+/// 作る画面 B：ターンの中身。小問カードの一覧、つなぎ方の選択、計算結果 ✓
 struct TurnEditView: View {
     var model: EditorModel
     var turnID: String
@@ -31,37 +31,16 @@ private struct TurnForm: View {
                 Text("手順：① 小問を考えて置く → ② 下の「つなぎ方」で答えから文字を取り出す → ③ ターンの答えにする")
             }
             Section("小問カード") {
-                LazyVGrid(columns: [GridItem(.flexible()), GridItem(.flexible())], spacing: 10) {
-                    ForEach(turn.questions, id: \.id) { q in
-                        NavigationLink(value: EditRoute.question(q.id)) {
-                            VStack(alignment: .leading, spacing: 4) {
-                                Text(q.kind == .gimmick ? "仕掛け" : "解く謎")
-                                    .font(.system(size: 10, weight: .bold))
-                                    .foregroundStyle(.white)
-                                    .padding(.horizontal, 6).padding(.vertical, 2)
-                                    .background(q.kind == .gimmick ? PlayStyle.gold : PlayStyle.blue, in: Capsule())
-                                Text(q.title).bold().foregroundStyle(.primary)
-                                Text(q.answers.first ?? "").font(PlayStyle.small).foregroundStyle(.secondary)
-                                Text(q.place.flatMap { model.course.place($0)?.label } ?? "置き場所なし")
-                                    .font(.system(size: 10)).foregroundStyle(.secondary)
-                                HStack(spacing: 3) {
-                                    StatusChip(text: "考えた", on: CreationGuide.isThought(q))
-                                    StatusChip(text: "置いた", on: CreationGuide.isPlaced(q.place, course: model.course, ar: ar))
-                                }
-                            }
-                            .frame(maxWidth: .infinity, alignment: .leading)
-                            .padding(10)
-                            .background(Color(.secondarySystemBackground), in: RoundedRectangle(cornerRadius: 10))
-                        }
-                        .buttonStyle(.plain)
-                    }
+                // 1 問を 1 行にする。1 行に何枚も並べると、どれを押しても全部のリンクが動き、ちがう小問が開いてしまう
+                ForEach(turn.questions, id: \.id) { q in
+                    NavigationLink(value: EditRoute.question(q.id)) { questionRow(q) }
                 }
                 HStack {
                     Button("＋ 解く謎") { model.addQuestion(to: turn.id, kind: .solve) }
                     Spacer()
                     Button("＋ 仕掛けの小問") { model.addQuestion(to: turn.id, kind: .gimmick) }
                 }
-                .buttonStyle(.borderless)
+                .buttonStyle(TextButtonStyle())
             }
 
             Section {
@@ -75,7 +54,7 @@ private struct TurnForm: View {
                         Text(letter(turn.join.picks[i]))
                             .font(.system(size: 20, weight: .bold))
                             .frame(width: 30)
-                            .foregroundStyle(PlayStyle.gold)
+                            .foregroundStyle(PlayStyle.goldText)
                     }
                 }
                 .onDelete { turn.join.picks.remove(atOffsets: $0) }
@@ -114,6 +93,29 @@ private struct TurnForm: View {
         .navigationTitle(turn.title)
     }
 
+    private func questionRow(_ q: Question) -> some View {
+        VStack(alignment: .leading, spacing: 6) {
+            HStack(spacing: 8) {
+                Text(q.title).font(.headline)
+                Text(q.kind == .gimmick ? "仕掛け" : "解く謎")
+                    .font(.caption2.bold())
+                    .foregroundStyle(q.kind == .gimmick ? .black : .white)
+                    .padding(.horizontal, 6).padding(.vertical, 2)
+                    .background(q.kind == .gimmick ? PlayStyle.gold : PlayStyle.blue, in: Capsule())
+            }
+            Text("答え：\(q.answers.first ?? "まだ")　📍 \(q.place.flatMap { model.course.place($0)?.label } ?? "置き場所なし")")
+                .font(.footnote).foregroundStyle(.secondary)
+            if let r = model.course.reveal(of: q.id) {
+                Label(r.style.label, systemImage: r.style.icon).font(.footnote).foregroundStyle(PlayStyle.goldText)
+            }
+            FlowLayout(spacing: 4) {
+                StatusChip(text: "考えた", on: CreationGuide.isThought(q))
+                StatusChip(text: "置いた", on: CreationGuide.isPlaced(q.place, course: model.course, ar: ar))
+            }
+        }
+        .padding(.vertical, 2)
+    }
+
     private func letter(_ p: JoinPick) -> String {
         guard let q = turn.questions.first(where: { $0.id == p.question }) else { return "？" }
         do { return String(try Answers.pick(from: q, index: p.index)) } catch { return "✗" }
@@ -134,6 +136,7 @@ struct QuestionEditView: View {
     var model: EditorModel
     var questionID: String
     @Environment(\.dismiss) private var dismiss
+    @State private var confirmDelete = false
     @Environment(ARController.self) private var ar
 
     var body: some View {
@@ -164,13 +167,19 @@ struct QuestionEditView: View {
                     }
                 }
                 Section {
-                    Button("この小問を消す", role: .destructive) {
-                        dismiss()
-                        model.deleteQuestion(questionID)
-                    }
+                    Button("この小問を消す", role: .destructive) { confirmDelete = true }
                 }
             }
             .navigationTitle(q.wrappedValue.title)
+            .alert("「\(q.wrappedValue.title)」を消しますか？", isPresented: $confirmDelete) {
+                Button("消す", role: .destructive) {
+                    dismiss()
+                    model.deleteQuestion(questionID)
+                }
+                Button("やめる", role: .cancel) {}
+            } message: {
+                Text("問題・正解・ヒントも消えて、元に戻せません。")
+            }
         } else {
             ContentUnavailableView("この小問はありません", systemImage: "questionmark")
         }
@@ -277,7 +286,7 @@ private struct QuestionFields: View {
             }
             if let place {
                 NavigationLink(value: EditRoute.placement(place)) {
-                    Label("この謎を部屋に置く（AR）", systemImage: "arkit").bold().foregroundStyle(PlayStyle.blue)
+                    Label("この謎を部屋に置く（AR）", systemImage: "arkit").bold().foregroundStyle(PlayStyle.blueText)
                 }
             } else {
                 Button {
@@ -291,15 +300,22 @@ private struct QuestionFields: View {
         } footer: {
             Text("置き場所を作ったら「この謎を部屋に置く」で、実際の部屋に置こう。")
         }
-        Section("出し方") {
-            Picker("出る条件の旗", selection: $appearsWhen) {
-                Text("最初から").tag(String?.none)
-                ForEach(model.course.flags, id: \.self) { Text($0).tag(Optional($0)) }
-            }
-            if kind == .gimmick {
-                Picker("答えを出す仕掛け", selection: $gimmick) {
-                    Text("なし").tag(String?.none)
-                    ForEach(model.course.gimmicks, id: \.id) { Text($0.title).tag(Optional($0.id)) }
+        RevealSection(model: model, questionID: questionID)
+        let flags = model.course.flags.filter { !Reveal.isTemplateFlag($0) }
+        // 自分で組み立てた仕掛けを使う人だけに出す
+        if kind == .gimmick || (!flags.isEmpty && model.course.reveal(of: questionID) == nil) {
+            Section("自分で組み立てた仕掛け") {
+                if !flags.isEmpty, model.course.reveal(of: questionID) == nil {
+                    Picker("出る条件の旗", selection: $appearsWhen) {
+                        Text("最初から").tag(String?.none)
+                        ForEach(flags, id: \.self) { Text($0).tag(Optional($0)) }
+                    }
+                }
+                if kind == .gimmick {
+                    Picker("答えを出す仕掛け", selection: $gimmick) {
+                        Text("なし").tag(String?.none)
+                        ForEach(model.course.gimmicks.filter { !Reveal.isTemplateGimmick($0.id) }, id: \.id) { Text($0.title).tag(Optional($0.id)) }
+                    }
                 }
             }
         }

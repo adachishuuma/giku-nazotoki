@@ -1,0 +1,135 @@
+import Foundation
+
+// MARK: - 仕掛けの場所に出すことば
+
+/// いま部屋に出しておく、遊ぶ人へのことば
+public struct GimmickGuide: Equatable, Sendable {
+    public var gimmick: String
+    public var place: String
+    public var text: String
+}
+
+extension Engine {
+    /// まだ動いていない仕掛けのうち、もう動かせる段階のもの。持ち物が足りない・見ていないだけなら出す（何をすればよいかを伝えるため）
+    public func guides(in state: GameState) -> [GimmickGuide] {
+        guard !state.cleared else { return [] }
+        return course.gimmicks.compactMap { g in
+            guard let text = g.guide?.trimmingCharacters(in: .whitespacesAndNewlines), !text.isEmpty,
+                  let place = guidePlace(of: g), !state.fired.contains(g.id) else { return nil }
+            // 「何度でも動く」仕掛けは動いた印が残らないので、出す物がもう出ていれば動いたとみなす
+            if g.repeat == .always, state.visible.contains(where: { g.actions.contains($0.action) }) { return nil }
+            // 答えを出す仕掛けなら、その謎が出ている間だけ
+            let linked = course.allQuestions.filter { $0.gimmick == g.id || g.actions.contains(.solve(question: $0.id)) }
+            if !linked.isEmpty, !linked.contains(where: { isAvailable($0.id, in: state) && !state.isSolved($0.id) }) { return nil }
+            if g.conditions.contains(where: { isTooEarly($0, state) }) { return nil }
+            return GimmickGuide(gimmick: g.id, place: place, text: text)
+        }
+    }
+
+    /// 仕掛けの場所：きっかけの対象。なければ、結果を出す場所
+    func guidePlace(of g: Gimmick) -> String? {
+        ([g.trigger.target] + g.actions.map(\.place)).compactMap { $0 }.first { course.place($0) != nil }
+    }
+
+    /// 話の進みがまだ足りない条件か（持ち物・見る向きなど、その場でどうにかする条件は数えない）
+    private func isTooEarly(_ c: Condition, _ state: GameState) -> Bool {
+        switch c {
+        case .flag, .solved, .inTurn, .counter:
+            !Run(course: course, state: state, sensors: Sensors()).check(c, sensors: Sensors())
+        case .anyOf(let list): !list.isEmpty && list.allSatisfy { isTooEarly($0, state) }
+        case .not(let inner):
+            switch inner {
+            case .flag, .solved, .inTurn, .counter: !Run(course: course, state: state, sensors: Sensors()).check(c, sensors: Sensors())
+            default: false
+            }
+        default: false
+        }
+    }
+}
+
+// MARK: - 宝の地図
+
+/// 地図の印 1 つ。解くほど霧が晴れていく
+public struct MapSpot: Equatable, Sendable, Identifiable {
+    public enum Kind: Equatable, Sendable { case question, gate, finale }
+    public enum Status: Equatable, Sendable {
+        /// まだ霧の中（前のターンが終わっていない）
+        case fog
+        /// 仕掛けの場所だけ分かる（仕掛けを動かすと謎が出る）
+        case gimmick
+        /// 謎が部屋に出ている（場所は自分で探す）・合言葉を入れられる
+        case open
+        case solved
+    }
+
+    public var id: String
+    public var kind: Kind
+    public var status: Status
+    public var title: String
+    /// 場所の名前。仕掛けの場所と、解き終わった場所だけ見せる（探す楽しみを残すため）
+    public var placeLabel: String?
+    public var guide: String?
+}
+
+extension Engine {
+    /// 地図の印（遊ぶ順）：小問 → ターンの合言葉 → … → 大謎
+    public func mapSpots(in state: GameState) -> [MapSpot] {
+        let current = state.currentTurn.flatMap { cur in course.turns.firstIndex { $0.id == cur } } ?? course.turns.count
+        let guides = guides(in: state)
+        func spot(_ q: Question, kind: MapSpot.Kind, reached: Bool) -> MapSpot {
+            if state.isSolved(q.id) {
+                return MapSpot(id: q.id, kind: kind, status: .solved, title: q.title, placeLabel: label(q.place))
+            }
+            if isAvailable(q.id, in: state) { return MapSpot(id: q.id, kind: kind, status: .open, title: q.title) }
+            guard reached else { return MapSpot(id: q.id, kind: kind, status: .fog, title: "？？？") }
+            let g = course.gimmicks.first { g in
+                g.actions.contains(.openQuestion(question: q.id)) || q.appearsWhen.map { g.actions.contains(.setFlag(flag: $0, value: true)) } ?? false
+            }
+            return MapSpot(id: q.id, kind: kind, status: .gimmick, title: q.title, placeLabel: label(g.flatMap(guidePlace) ?? q.place),
+                           guide: guides.first { $0.gimmick == g?.id }?.text)
+        }
+        var list: [MapSpot] = []
+        for (i, t) in course.turns.enumerated() {
+            list += t.questions.map { spot($0, kind: .question, reached: i <= current) }
+            list.append(MapSpot(id: t.id, kind: .gate, status: state.isSolved(t.id) ? .solved : i == current ? .open : .fog,
+                                title: i <= current ? "\(t.title)の合言葉" : "？？？"))
+        }
+        list.append(spot(course.finale.asQuestion, kind: .finale, reached: state.currentTurn == nil))
+        return list
+    }
+
+    private func label(_ place: String?) -> String? { place.flatMap { course.place($0)?.label } }
+}
+
+// MARK: - 宝石
+
+/// 謎を解くともらえる宝石。下ほど豪華
+public enum Gem: Int, CaseIterable, Sendable {
+    case crystal, amethyst, sapphire, emerald, ruby, diamond
+
+    /// total 問のうち、solved 問目に解いた謎でもらえる宝石（★仮：数に合わせて水晶〜ルビー、最後の 1 つはダイヤモンド）
+    public static func reward(solved: Int, of total: Int) -> Gem {
+        guard solved < total else { return .diamond }
+        return Gem(rawValue: max(solved - 1, 0) * 5 / max(total - 1, 1)) ?? .crystal
+    }
+}
+
+public struct EarnedGem: Equatable, Sendable, Identifiable {
+    /// 解いた謎の ID
+    public var id: String
+    public var gem: Gem
+}
+
+extension Engine {
+    /// もらった宝石（解いた順）。大謎はいつもダイヤモンド
+    public func gems(in state: GameState) -> [EarnedGem] {
+        let ids = Set(course.allQuestions.map(\.id))
+        return state.solved.filter { ids.contains($0) }.enumerated().map { i, id in
+            EarnedGem(id: id, gem: id == course.finale.id ? .diamond : min(.reward(solved: i + 1, of: ids.count), .ruby))
+        }
+    }
+}
+
+extension Gem: Comparable {
+    public static func < (a: Gem, b: Gem) -> Bool { a.rawValue < b.rawValue }
+}

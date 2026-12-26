@@ -13,7 +13,7 @@ struct CourseCodingTests {
         #expect(c.places.count == 7)
         #expect(c.items.count == 4)
         #expect(c.turns.count == 2)
-        #expect(c.gimmicks.count == 4)
+        #expect(c.gimmicks.count == 5)
         #expect(c.question("q_d")?.kind == .gimmick)
         #expect(c.question("q_final")?.answers == ["7", "なな"])
         #expect(c.place("p_under_desk")?.view?.maxAngleDeg == 40)

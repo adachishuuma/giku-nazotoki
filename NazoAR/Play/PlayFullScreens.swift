@@ -13,12 +13,9 @@ struct StartView: View {
 
     var body: some View {
         let c = vm.course
-        VStack(spacing: 16) {
-            HStack {
-                Button("閉じる", action: onClose).frame(minHeight: PlayStyle.minTap)
-                Spacer()
-            }
-            Text(c.title).font(PlayStyle.title).foregroundStyle(PlayStyle.blue)
+        ScrollView {
+            VStack(spacing: 16) {
+            Text(c.title).font(PlayStyle.title).foregroundStyle(PlayStyle.blueText).multilineTextAlignment(.center)
             Group {
                 if let photo = vm.snapshot {
                     Image(uiImage: photo).resizable().scaledToFill()
@@ -32,22 +29,31 @@ struct StartView: View {
             .frame(height: 120)
             .frame(maxWidth: .infinity)
             .clipShape(RoundedRectangle(cornerRadius: 12))
-            ScrollView {
-                Text(c.story).font(PlayStyle.body).frame(maxWidth: .infinity, alignment: .leading)
-            }
-            HStack {
+            Text(c.story).font(PlayStyle.body).frame(maxWidth: .infinity, alignment: .leading)
+            HStack(alignment: .top) {
                 number("\(c.turns.count)", "ターン")
                 number(c.timeLimitSec.map { "\($0 / 60)分" } ?? "なし", "制限時間")
                 number("\(c.turns.reduce(0) { $0 + $1.questions.count } + 1)", "謎の数")
             }
-            Spacer()
-            Text("部屋の電気をつけてから始めてね")
-                .font(PlayStyle.small)
-                .foregroundStyle(.secondary)
-            Button("スタート") { tapStart() }
-                .buttonStyle(PrimaryButtonStyle())
+            }
+            .padding(20)
         }
-        .padding(20)
+        .safeAreaInset(edge: .top) {
+            Button("閉じる", action: onClose).buttonStyle(TextButtonStyle())
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .padding(.horizontal, 8)
+                .background(Color(.systemBackground))
+        }
+        .safeAreaInset(edge: .bottom) {
+            VStack(spacing: 10) {
+                Label("部屋の電気をつけてから始めてね", systemImage: "lightbulb")
+                    .font(PlayStyle.body)
+                Button("スタート") { tapStart() }
+                    .buttonStyle(PrimaryButtonStyle())
+            }
+            .padding(20)
+            .background(Color(.systemBackground))
+        }
         .background(Color(.systemBackground))
         .confirmationDialog("続きから遊びますか？", isPresented: $askResume, titleVisibility: .visible) {
             Button("続きから") { vm.begin(resume: true) }
@@ -65,7 +71,7 @@ struct StartView: View {
 
     private func number(_ value: String, _ label: String) -> some View {
         VStack(spacing: 2) {
-            Text(value).font(.system(size: 18, weight: .bold)).foregroundStyle(PlayStyle.blue)
+            Text(value).font(.system(size: 18, weight: .bold)).foregroundStyle(PlayStyle.blueText)
             Text(label).font(PlayStyle.small).foregroundStyle(.secondary)
         }
         .frame(maxWidth: .infinity)
@@ -104,7 +110,7 @@ struct CameraDeniedView: View {
                 if let url = URL(string: UIApplication.openSettingsURLString) { UIApplication.shared.open(url) }
             }
             .buttonStyle(PrimaryButtonStyle())
-            Button("戻る", action: onClose).frame(minHeight: PlayStyle.minTap)
+            Button("戻る", action: onClose).buttonStyle(TextButtonStyle())
             Spacer()
         }
         .padding(24)
@@ -119,10 +125,9 @@ struct ClearView: View {
     @State private var confirmRetry = false
 
     var body: some View {
-        VStack(spacing: 18) {
-            Spacer()
-            Text("🎉").font(.system(size: 60))
-            Text("脱出成功！").font(.system(size: 28, weight: .bold)).foregroundStyle(PlayStyle.green)
+        ResultLayout {
+            GemView(gem: vm.gems.map(\.gem).max() ?? .crystal, size: 120)
+            Text("脱出成功！").font(.system(size: 28, weight: .bold)).foregroundStyle(PlayStyle.greenText)
             ResultCard(vm: vm)
             if !hiddenFlags.isEmpty {
                 let found = hiddenFlags.filter { vm.state.flag($0) }.count
@@ -131,17 +136,16 @@ struct ClearView: View {
                     .padding(12)
                     .background(PlayStyle.gold.opacity(0.15), in: RoundedRectangle(cornerRadius: 12))
             }
-            Spacer()
-            ShareLink(item: shareImage, preview: SharePreview("脱出成功！", image: shareImage)) {
+        } buttons: {
+            let image = shareImage
+            ShareLink(item: image, preview: SharePreview("脱出成功！", image: image)) {
                 Text("結果を共有").frame(maxWidth: .infinity)
             }
             .buttonStyle(PrimaryButtonStyle())
             Button("もう一度遊ぶ") { confirmRetry = true }
-                .frame(minHeight: PlayStyle.minTap)
-            Button("閉じる", action: onClose).frame(minHeight: PlayStyle.minTap)
+                .buttonStyle(TextButtonStyle())
+            Button("閉じる", action: onClose).buttonStyle(TextButtonStyle())
         }
-        .padding(24)
-        .background(Color(.systemBackground))
         .confirmationDialog("最初から遊びますか？", isPresented: $confirmRetry, titleVisibility: .visible) {
             Button("もう一度遊ぶ") { vm.restart() }
             Button("やめる", role: .cancel) {}
@@ -155,6 +159,29 @@ struct ClearView: View {
         let renderer = ImageRenderer(content: ResultCard(vm: vm, forShare: true).frame(width: 360).padding().background(.white))
         renderer.scale = 3
         return renderer.uiImage.map { Image(uiImage: $0) } ?? Image(systemName: "star")
+    }
+}
+
+/// クリアと時間切れの共通の並び：中身は真ん中（長ければスクロール）、ボタンはいつも下
+struct ResultLayout<Content: View, Buttons: View>: View {
+    @ViewBuilder var content: Content
+    @ViewBuilder var buttons: Buttons
+
+    var body: some View {
+        GeometryReader { geo in
+            ScrollView {
+                VStack(spacing: 18) { content }
+                    .padding(24)
+                    .frame(maxWidth: .infinity, minHeight: geo.size.height)
+            }
+        }
+        .safeAreaInset(edge: .bottom) {
+            VStack(spacing: 10) { buttons }
+                .padding(.horizontal, 24)
+                .padding(.vertical, 12)
+                .background(Color(.systemBackground))
+        }
+        .background(Color(.systemBackground))
     }
 }
 
@@ -172,12 +199,17 @@ struct ResultCard: View {
                 stat("\(vm.state.hintsUsed)", "ヒント")
                 stat("\(vm.state.mistakes)", "ミス")
             }
+            if !vm.gems.isEmpty {
+                Text("宝石 \(vm.gems.count)こ").font(.subheadline.bold()).foregroundStyle(forShare ? .black : .primary)
+                GemRows(gems: vm.gems)
+            }
         }
     }
 
     private func stat(_ value: String, _ label: String) -> some View {
         VStack(spacing: 2) {
-            Text(value).font(.system(size: 22, weight: .bold)).foregroundStyle(PlayStyle.blue).minimumScaleFactor(0.5)
+            Text(value).font(.system(size: 22, weight: .bold)).foregroundStyle(forShare ? PlayStyle.blue : PlayStyle.blueText)
+                .lineLimit(1).minimumScaleFactor(0.5)
             Text(label).font(PlayStyle.small).foregroundStyle(.secondary)
         }
         .frame(maxWidth: .infinity)
@@ -192,9 +224,8 @@ struct TimeUpView: View {
     @State private var showAnswers = false
 
     var body: some View {
-        VStack(spacing: 18) {
-            Spacer()
-            Text("時間切れ！").font(.system(size: 30, weight: .bold)).foregroundStyle(PlayStyle.red)
+        ResultLayout {
+            Text("時間切れ！").font(.system(size: 30, weight: .bold)).foregroundStyle(PlayStyle.redText)
             ResultCard(vm: vm)
             if showAnswers {
                 VStack(alignment: .leading, spacing: 6) {
@@ -206,17 +237,17 @@ struct TimeUpView: View {
                 .padding(12)
                 .background(Color(.secondarySystemBackground), in: RoundedRectangle(cornerRadius: 12))
             }
-            Spacer()
+        } buttons: {
             Button("続けて遊ぶ") { vm.continueAfterTimeUp() }.buttonStyle(PrimaryButtonStyle())
             Button("答えを見る") {
                 showAnswers = true
                 vm.showAnswer()
             }
-            .frame(minHeight: PlayStyle.minTap)
-            Button("閉じる", action: onClose).frame(minHeight: PlayStyle.minTap)
+            .buttonStyle(TextButtonStyle())
+            // もう出ているのに押すたび「答えを見た数」が増えないように
+            .disabled(showAnswers)
+            Button("閉じる", action: onClose).buttonStyle(TextButtonStyle())
         }
-        .padding(24)
-        .background(Color(.systemBackground))
     }
 
     private var unsolved: [Question] {

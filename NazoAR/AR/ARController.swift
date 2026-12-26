@@ -91,7 +91,7 @@ final class ARController {
     @ObservationIgnored private var phoneHeight: Double?
 
     // 描く物の覚え
-    @ObservationIgnored private var renderInput: (questions: [Question], state: GameState)?
+    @ObservationIgnored private var renderInput: (questions: [Question], guides: [GimmickGuide], state: GameState)?
     @ObservationIgnored private var markerSelection: String?
     @ObservationIgnored private var drawnLineKeys: Set<String> = []
 
@@ -628,8 +628,8 @@ final class ARController {
     // MARK: 遊ぶときに出す物
 
     /// 遊びの状態から、AR の中の物をそろえる（何度呼んでもよい）
-    func render(questions: [Question], state: GameState) {
-        renderInput = (questions, state)
+    func render(questions: [Question], guides: [GimmickGuide], state: GameState) {
+        renderInput = (questions, guides, state)
         redraw()
     }
 
@@ -642,6 +642,8 @@ final class ARController {
     private func redraw() {
         guard let course else { return }
         var desired: [String: (place: String?, make: () -> Entity, billboard: Bool)] = [:]
+        /// 置き場所からの高さ（書いてなければ 6cm）
+        var heights: [String: Float] = [:]
 
         if mode == .make {
             for p in course.places {
@@ -653,10 +655,21 @@ final class ARController {
                 desired["m:\(p.id):\(label):\(sel)"] = (p.id, { EntityFactory.marker(label: label, selected: sel) }, true)
             }
         } else if let input = renderInput {
+            // 宝箱などの形がある場所では、光とことばをその上に出す（中にめりこまないように）
+            let shaped = Set(input.state.visible.compactMap { if case .show(let p, .model) = $0.action { p } else { nil } })
+            let opened = Set(course.gimmicks.filter { input.state.fired.contains($0.id) }.flatMap(\.actions)
+                .compactMap { if case .effect(.open, let p) = $0 { p } else { nil } })
+            for g in input.guides {
+                let key = "g:\(g.gimmick):\(g.text)"
+                desired[key] = (g.place, { EntityFactory.guide(g.text) }, true)
+                heights[key] = shaped.contains(g.place) ? 0.42 : 0.2
+            }
             for q in input.questions {
                 guard let place = q.place else { continue }
                 let solved = input.state.isSolved(q.id)
-                desired["q:\(q.id):\(solved)"] = (place, { EntityFactory.light(solved: solved) }, true)
+                let key = "q:\(q.id):\(solved)"
+                desired[key] = (place, { EntityFactory.light(solved: solved) }, true)
+                if shaped.contains(place) { heights[key] = 0.34 }
             }
             for entry in input.state.visible {
                 let key = "v:\(Self.key(entry))"
@@ -666,7 +679,7 @@ final class ARController {
                         switch what {
                         case .item(let i): EntityFactory.item(course.item(i))
                         case .question(let q): EntityFactory.light(solved: input.state.isSolved(q))
-                        case .model(let m): EntityFactory.model(m)
+                        case .model(let m): EntityFactory.model(m, open: opened.contains(place))
                         }
                     }, { if case .model = what { false } else { true } }())
                 case .showText(let text, let place, let style):
@@ -703,7 +716,13 @@ final class ARController {
             let e = d.make()
             if d.place != nil {
                 // 面に半分埋まらないよう少し持ち上げる（作るときの目印は、置いた点そのものに出す）
-                if mode == .play { e.position.y += 0.06 }
+                if let height = heights[key], let id = d.place {
+                    // 壁に置くと上の向きが変わるので、部屋の上の向きに直してから持ち上げる
+                    let turn = (sessionAnchor(id)?.transform).map { simd_quatf($0) } ?? simd_quatf(angle: 0, axis: [0, 1, 0])
+                    e.position += turn.inverse.act([0, height, 0]) + [0, 0.03, 0]
+                } else if mode == .play {
+                    e.position.y += 0.06
+                }
                 e.generateCollisionShapes(recursive: false)
             }
             parent.addChild(e)
@@ -759,7 +778,7 @@ final class ARController {
             case .open:
                 if let lid = e.findEntity(named: "lid") {
                     var t = lid.transform
-                    t.rotation = simd_quatf(angle: -.pi * 0.6, axis: [1, 0, 0])
+                    t.rotation = EntityFactory.lidOpen
                     lid.move(to: t, relativeTo: lid.parent, duration: 0.8, timingFunction: .easeOut)
                 } else {
                     pulse(e, scale: 1.3)

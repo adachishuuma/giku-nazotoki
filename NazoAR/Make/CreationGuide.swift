@@ -117,7 +117,10 @@ enum CreationGuide {
             }
         }
         if course.finale.place == placeID { list.append("🏁 大謎") }
-        for g in course.gimmicks where g.actions.contains(where: { $0.placeID == placeID }) || g.trigger.target == placeID {
+        for q in course.allQuestions where q.place == placeID {
+            if let r = course.reveal(of: q.id) { list.append("⚙️ \(r.style.label)") }
+        }
+        for g in course.gimmicks where !Reveal.isTemplateGimmick(g.id) && (g.actions.contains(where: { $0.placeID == placeID }) || g.trigger.target == placeID) {
             list.append("⚙️ 仕掛け「\(g.title)」")
         }
         return list
@@ -194,6 +197,7 @@ struct StatusChip: View {
     var body: some View {
         Text((on ? "✓ " : "") + text)
             .font(.system(size: 10, weight: .bold))
+            .lineLimit(1)
             .foregroundStyle(on ? .white : .secondary)
             .padding(.horizontal, 6).padding(.vertical, 2)
             .background(on ? PlayStyle.green : Color(.systemGray5), in: Capsule())
@@ -209,9 +213,9 @@ struct QuestionProgressHeader: View {
     var body: some View {
         let missing = CreationGuide.missing(question)
         VStack(alignment: .leading, spacing: 8) {
-            Text("いま作っている謎").font(.system(size: 11, weight: .bold)).foregroundStyle(PlayStyle.gold)
+            Text("いま作っている謎").font(.caption2.bold()).foregroundStyle(PlayStyle.goldText)
             Text(location).font(.system(size: 16, weight: .bold))
-            HStack(spacing: 6) {
+            FlowLayout(spacing: 6) {
                 StepPill(n: 1, text: "問題", done: !missing.contains("問題の文"))
                 StepPill(n: 2, text: "正解", done: !missing.contains("正解"))
                 if question.kind == .gimmick {
@@ -235,7 +239,8 @@ private struct StepPill: View {
             Text(text)
         }
         .font(.system(size: 12, weight: .bold))
-        .foregroundStyle(done ? PlayStyle.green : .primary)
+        .foregroundStyle(done ? PlayStyle.greenText : .primary)
+        .lineLimit(1)
         .padding(.horizontal, 8).padding(.vertical, 4)
         .background(Color(.secondarySystemBackground), in: Capsule())
     }
