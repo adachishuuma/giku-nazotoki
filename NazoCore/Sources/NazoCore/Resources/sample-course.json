@@ -104,6 +104,7 @@
         { "kind": "showText", "text": "きいろ", "place": "p_wall", "style": "glow" },
         { "kind": "message", "text": "壁に何か浮かび上がった…" }
       ],
+      "guide": "この壁を じーっと 見つめてみよう",
       "repeat": "always" },
     { "id": "g_ceiling", "title": "天井をズーム",
       "trigger": { "kind": "pinch", "target": "p_ceiling" },
@@ -112,6 +113,7 @@
         { "kind": "magnify", "text": "くつばこのなかをみよ", "place": "p_ceiling" },
         { "kind": "solve", "question": "q_e" }
       ],
+      "guide": "天井を見ながら 2本の指で 広げてみよう",
       "repeat": "once" },
     { "id": "g_combine_key", "title": "かけらを合わせて鍵",
       "trigger": { "kind": "combine", "items": ["i_star", "i_moon", "i_sun"], "ordered": false },
@@ -132,6 +134,12 @@
         { "kind": "drawLines", "places": ["p_desk", "p_shelf", "p_clock", "p_wall"], "close": false },
         { "kind": "openQuestion", "question": "q_final" }
       ],
+      "guide": "カギが かかっている。カギを作って 使おう",
+      "repeat": "once" },
+    { "id": "g_show_chest", "title": "宝箱を置いておく",
+      "trigger": { "kind": "start" },
+      "conditions": [],
+      "actions": [ { "kind": "show", "place": "p_chest", "what": { "model": "chest" } } ],
       "repeat": "once" }
   ]
 }

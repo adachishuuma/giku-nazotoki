@@ -92,10 +92,21 @@ private struct GimmickForm: View {
             }
 
             Section {
+                TextField("例：この壁を じーっと 見つめてみよう", text: Binding(
+                    get: { gimmick.guide ?? "" }, set: { gimmick.guide = $0.isEmpty ? nil : $0 }
+                ), axis: .vertical)
+                .lineLimit(1...3)
+            } header: {
+                Text("仕掛けの場所に出すことば")
+            } footer: {
+                Text("遊ぶ人に、場所と、やることを伝えます。空なら何も出ません。")
+            }
+
+            Section {
                 Button("▶︎ 試す") { trial = GimmickTester.run(gimmick, in: model.course) }
                 if let t = trial {
                     Label(t.fired ? "動いた！" : "動かなかった", systemImage: t.fired ? "checkmark.circle.fill" : "xmark.circle.fill")
-                        .foregroundStyle(t.fired ? PlayStyle.green : PlayStyle.red)
+                        .foregroundStyle(t.fired ? PlayStyle.greenText : PlayStyle.redText)
                     ForEach(Array(lines(t).enumerated()), id: \.offset) { _, line in
                         Text(line).font(PlayStyle.small)
                     }
@@ -141,9 +152,11 @@ private struct GimmickForm: View {
         Button(action: action) {
             Text("〔\(text)▾〕")
                 .font(.system(size: 14, weight: .bold))
-                .foregroundStyle(.white)
-                .padding(.horizontal, 8)
-                .padding(.vertical, 6)
+                .foregroundStyle(color == PlayStyle.gold ? .black : .white)
+                .multilineTextAlignment(.leading)
+                .padding(.horizontal, 10)
+                .padding(.vertical, 8)
+                .frame(minHeight: PlayStyle.minTap)
                 .background(color, in: RoundedRectangle(cornerRadius: 8))
         }
         .buttonStyle(.borderless)
@@ -151,7 +164,7 @@ private struct GimmickForm: View {
 
     private func addChip(action: @escaping () -> Void) -> some View {
         Button(action: action) {
-            Text("＋").font(.system(size: 16, weight: .bold)).frame(minWidth: 36, minHeight: 32)
+            Text("＋").font(.system(size: 16, weight: .bold)).frame(minWidth: PlayStyle.minTap, minHeight: PlayStyle.minTap)
                 .background(Color(.tertiarySystemFill), in: RoundedRectangle(cornerRadius: 8))
         }
         .buttonStyle(.borderless)
@@ -253,7 +266,7 @@ struct PartEditorView: View {
                 }
             }
             if let error = buildError {
-                Section { Text(error).foregroundStyle(PlayStyle.red).font(PlayStyle.small) }
+                Section { Text(error).foregroundStyle(PlayStyle.redText).font(PlayStyle.small) }
             }
             if !isNew {
                 Section { Button("この部品を消す", role: .destructive) { done(nil) } }
@@ -336,7 +349,7 @@ struct PartEditorView: View {
         case .turn:
             idPicker(f.label, string(f.key), course.turns.map { ($0.id, $0.title) })
         case .flag:
-            idPicker(f.label, string(f.key), course.flags.map { ($0, $0) })
+            idPicker(f.label, string(f.key), course.flags.map { name in (name, course.question(ofTemplate: name).map { "「\($0.title)」が出た" } ?? name) })
             addButton(.flag) { object[f.key] = .string($0) }
         case .counter:
             idPicker(f.label, string(f.key), course.counters.map { ($0, $0) })

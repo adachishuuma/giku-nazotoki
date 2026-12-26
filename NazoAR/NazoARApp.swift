@@ -25,6 +25,8 @@ struct CourseListView: View {
     /// 作る画面の中の行き先（EditRoute）も積めるよう、型を問わない並びにする
     @State private var path = NavigationPath()
     @State private var blocked: ValidationReport?
+    /// 遊べなかったコース（知らせの窓から、そのまま直す画面へ行くため）
+    @State private var blockedCourse: Course?
     @State private var deleting: Course?
     /// 作っているコース。行き先（navigationDestination）は一番外側にまとめて置き、ここから中身を渡す
     @State private var editor: EditorModel?
@@ -49,6 +51,7 @@ struct CourseListView: View {
                                     .buttonStyle(.bordered)
                             }
                         }
+                        .controlSize(.large)
                         .padding(.vertical, 4)
                         .swipeActions {
                             Button("消す", role: .destructive) { deleting = c }
@@ -58,13 +61,24 @@ struct CourseListView: View {
                     Text("作る人が部屋に謎を置き、アプリを閉じずにスマホを渡して遊ぶのが基本です。")
                 }
             }
+            .overlay {
+                if store.courses.isEmpty {
+                    ContentUnavailableView {
+                        Label("コースがまだないよ", systemImage: "puzzlepiece")
+                    } description: {
+                        Text("部屋に謎を置いて、自分だけの脱出ゲームを作ろう。")
+                    } actions: {
+                        Button("新しいコースを作る", action: makeNew)
+                            .buttonStyle(.borderedProminent)
+                            .controlSize(.large)
+                            .tint(PlayStyle.blue)
+                    }
+                    .background(Color(.systemGroupedBackground))
+                }
+            }
             .navigationTitle("NazoAR")
             .toolbar {
-                Button {
-                    let c = CourseStore.newCourse()
-                    try? store.save(c)
-                    openEditor(c)
-                } label: {
+                Button(action: makeNew) {
                     Label("新しいコース", systemImage: "plus")
                 }
             }
@@ -82,7 +96,8 @@ struct CourseListView: View {
                 PlayRootView(vm: vm, onExit: { playing = nil })
             }
             .alert("このコースはまだ遊べません", isPresented: Binding(get: { blocked != nil }, set: { if !$0 { blocked = nil } })) {
-                Button("OK") {}
+                Button("直す") { if let c = blockedCourse { openEditor(c) } }
+                Button("やめる", role: .cancel) {}
             } message: {
                 Text((blocked?.errors.prefix(3).map(\.message) ?? []).joined(separator: "\n"))
             }
@@ -92,6 +107,12 @@ struct CourseListView: View {
                 Button("消す", role: .destructive) { if let d = deleting { store.delete(d.id) } }
             }
         }
+    }
+
+    private func makeNew() {
+        let c = CourseStore.newCourse()
+        try? store.save(c)
+        openEditor(c)
     }
 
     private func openEditor(_ c: Course) {
@@ -154,6 +175,7 @@ struct CourseListView: View {
     private func play(_ c: Course) {
         let report = Validator.validate(c)
         guard report.isPlayable else {
+            blockedCourse = c
             blocked = report
             return
         }

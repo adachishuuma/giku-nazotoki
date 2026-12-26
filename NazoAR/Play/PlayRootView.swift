@@ -24,6 +24,7 @@ struct PlayRootView: View {
         .sheet(item: $vm.sheet, onDismiss: {
             if vm.phase == .paused { vm.resume() } else { vm.sheetClosed() }
         }) { sheet in
+            Group {
             switch sheet {
             case .question(let id):
                 QuestionSheet(vm: vm, questionID: id)
@@ -37,10 +38,17 @@ struct PlayRootView: View {
             case .memo:
                 MemoSheet(vm: vm)
                     .presentationDetents([.large])
+                    // ノートに書く指の動きで、シートが閉じないように
+                    .interactiveDismissDisabled(vm.memoTab == .note)
             case .pause:
                 PauseSheet(vm: vm, onQuit: close)
-                    .presentationDetents([.medium])
+                    .presentationDetents([.medium, .large])
             }
+            }
+            // 後ろのカメラ映像が透けると文字が読みにくいので、透けない背景にする
+            .presentationBackground(Color(.systemBackground))
+            // 後ろの画面とそろえる。違うままだと、ホームボタンのある iPhone でシートを引き上げたときに画面が固まる
+            .statusBarHidden()
         }
         .alert("保存できませんでした。もう一度試してね", isPresented: Binding(
             get: { vm.saveError != nil }, set: { if !$0 { vm.saveError = nil } }
@@ -91,7 +99,7 @@ struct PlayRootView: View {
                     Spacer()
                     if let msg = vm.trackingMessage {
                         Badge(text: msg)
-                            .padding(.bottom, vm.memoCallout == nil ? 8 : 48) // メモの吹き出しと重ねない
+                            .padding(.bottom, vm.memoCallout == nil ? 8 : 48) // 地図の吹き出しと重ねない
                     }
                     if vm.heldItem != nil {
                         HeldItemBar(vm: vm)
@@ -136,6 +144,8 @@ struct PlayHUD: View {
                             .overlay { if solved { Text("✓").font(.system(size: 6, weight: .bold)).foregroundStyle(.white) } }
                     }
                 }
+                .accessibilityElement(children: .ignore)
+                .accessibilityLabel("\(turn.questions.count) 問のうち \(turn.questions.filter { vm.state.isSolved($0.id) }.count) 問 解けた")
                 Spacer(minLength: 4)
             }
             timeBadge
@@ -148,7 +158,8 @@ struct PlayHUD: View {
             let color: Color = left <= 180 ? PlayStyle.red : PlayStyle.gold
             TimelineView(.periodic(from: .now, by: 0.5)) { ctx in
                 let blink = left <= 60 && Int(ctx.date.timeIntervalSince1970 * 2) % 2 == 0
-                Badge(text: "⏱ \(vm.remainingText)", color: color.opacity(blink ? 0.4 : 1))
+                Badge(text: "⏱ \(vm.remainingText)", color: color.opacity(blink ? 0.4 : 1),
+                      textColor: left <= 180 ? .white : .black)
             }
         } else {
             Badge(text: "⏱ \(vm.remainingText)")
@@ -171,11 +182,17 @@ struct PlayActionBar: View {
                 vm.open(.inventory)
             }
             barButton("💡", "ヒント") { vm.open(.hint(nil)) }
-            barButton("📜", "メモ") { vm.open(.memo) }
+            barButton("🗺️", "地図") {
+                vm.memoTab = .map
+                vm.open(.memo)
+            }
                 .overlay(alignment: .top) {
                     ZStack {
                         if let text = vm.memoCallout {
-                            MemoCallout(text: text) { vm.open(.memo) }
+                            MemoCallout(text: text) {
+                                vm.memoTab = .answers
+                                vm.open(.memo)
+                            }
                                 .transition(.scale(scale: 0.6, anchor: .bottom).combined(with: .opacity))
                         }
                     }
@@ -195,9 +212,12 @@ struct PlayActionBar: View {
         Button(action: action) {
             VStack(spacing: 2) {
                 Text(icon).font(.system(size: 20))
-                Text(label).font(.system(size: 11)).foregroundStyle(.white)
+                Text(label).font(.caption2).lineLimit(1).minimumScaleFactor(0.8)
             }
+            .dynamicTypeSize(...DynamicTypeSize.xxLarge)
+            .foregroundStyle(.white)
             .frame(maxWidth: .infinity, minHeight: PlayStyle.minTap)
+            .contentShape(Rectangle())
             .overlay(alignment: .topTrailing) {
                 if dot { Circle().fill(PlayStyle.gold).frame(width: 9, height: 9).offset(x: -18, y: 2) }
             }
@@ -206,7 +226,7 @@ struct PlayActionBar: View {
     }
 }
 
-/// メモのボタンを指す小さな吹き出し。タップしてもメモが開く
+/// 地図のボタンを指す小さな吹き出し。タップすると「こたえ」のページが開く
 struct MemoCallout: View {
     var text: String
     var action: () -> Void
@@ -267,8 +287,7 @@ struct HeldItemBar: View {
                 Spacer()
                 Button("やめる") { vm.heldItem = nil }
                     .font(.system(size: 14, weight: .bold))
-                    .frame(minWidth: 64, minHeight: PlayStyle.minTap)
-                    .foregroundStyle(PlayStyle.gold)
+                    .buttonStyle(TextButtonStyle(color: PlayStyle.gold))
             }
             .padding(.horizontal, 14)
             .background(PlayStyle.barBackground, in: RoundedRectangle(cornerRadius: PlayStyle.barRadius))
@@ -285,10 +304,11 @@ struct BannerView: View {
     var text: String
     var body: some View {
         Text(text)
-            .font(.system(size: 13))
+            .font(.footnote)
             .foregroundStyle(.white)
             .multilineTextAlignment(.center)
             .lineLimit(2)
+            .minimumScaleFactor(0.7)
             .padding(.horizontal, 14)
             .padding(.vertical, 8)
             .background(PlayStyle.barBackground, in: RoundedRectangle(cornerRadius: 12))
@@ -345,6 +365,13 @@ struct CorrectOverlay: View {
                 Text("正解！")
                     .font(.system(size: 30, weight: .bold))
                     .foregroundStyle(PlayStyle.green)
+                if let gem = vm.gems.first(where: { $0.id == questionID })?.gem {
+                    VStack(spacing: 2) {
+                        GemView(gem: gem, size: 88)
+                        Text("\(gem.name)をゲット！").font(.headline)
+                    }
+                    .accessibilityElement(children: .combine)
+                }
                 HStack(spacing: 6) {
                     ForEach(Array(letters.enumerated()), id: \.offset) { _, ch in
                         Text(String(ch))
@@ -393,12 +420,12 @@ struct AlignOverlay: View {
                         .buttonStyle(PrimaryButtonStyle())
                     if vm.snapshot != nil {
                         Button("写真を見る") { bigPhoto = true }
-                            .frame(minHeight: PlayStyle.minTap)
+                            .buttonStyle(TextButtonStyle())
                     }
-                    Button("やめる", action: onClose).foregroundStyle(.secondary)
+                    Button("やめる", action: onClose).buttonStyle(TextButtonStyle(color: .secondary))
                 }
                 .padding(20)
-                .background(.white, in: RoundedRectangle(cornerRadius: PlayStyle.cardRadius))
+                .background(Color(.systemBackground), in: RoundedRectangle(cornerRadius: PlayStyle.cardRadius))
                 .padding(22)
                 Spacer()
             } else {
@@ -480,6 +507,7 @@ struct TrialBoardView: View {
         let questions = vm.engine.availableQuestions(in: vm.state).filter { $0.place == place.id }
         let visible = vm.state.visible.filter { $0.action.placeID == place.id }
         let hidden = place.view != nil && vm.trialPeeking != place.id
+        let guides = vm.engine.guides(in: vm.state).filter { $0.place == place.id }
         return VStack(alignment: .leading, spacing: 6) {
             HStack {
                 Text("📍 \(place.label)").font(.system(size: 15, weight: .bold))
@@ -488,6 +516,9 @@ struct TrialBoardView: View {
                 if vm.trialLookingAt == place.id { Text("👁").font(.caption) }
             }
             if !hidden {
+                ForEach(guides, id: \.gimmick) { g in
+                    Text("📜 \(g.text)").font(.system(size: 14, weight: .bold)).foregroundStyle(Color(hex: 0xF3E2B8))
+                }
                 ForEach(questions, id: \.id) { q in
                     Label(q.title, systemImage: vm.state.isSolved(q.id) ? "checkmark.seal.fill" : "questionmark.square.fill")
                         .foregroundStyle(vm.state.isSolved(q.id) ? .gray : PlayStyle.glow)

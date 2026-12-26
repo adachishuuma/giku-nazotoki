@@ -29,7 +29,7 @@ struct CourseMapBar: View {
                     ForEach(groups, id: \.key) { g in
                         if let name = g.name {
                             VStack(spacing: 2) {
-                                Text(name).font(.system(size: 10, weight: .bold)).foregroundStyle(PlayStyle.blue)
+                                Text(name).font(.system(size: 10, weight: .bold)).foregroundStyle(PlayStyle.blueText)
                                 HStack(spacing: 4) { ForEach(g.nodes) { node($0) } }
                                     .padding(.horizontal, 6).padding(.vertical, 4)
                                     .background(PlayStyle.blue.opacity(0.08), in: RoundedRectangle(cornerRadius: 10))
@@ -88,7 +88,7 @@ struct CourseMapBar: View {
                         .overlay(Circle().stroke(isCurrent ? PlayStyle.gold : Color(.systemGray4), lineWidth: isCurrent ? 3 : 1))
                     Image(systemName: n.done && !isCurrent ? "checkmark" : n.icon)
                         .font(.system(size: 14, weight: .bold))
-                        .foregroundStyle(isCurrent || n.done ? .white : .secondary)
+                        .foregroundStyle(isCurrent ? .black : n.done ? .white : .secondary)
                 }
                 Text(n.label)
                     .font(.system(size: 10, weight: isCurrent ? .bold : .regular))
@@ -96,6 +96,8 @@ struct CourseMapBar: View {
                     .lineLimit(1)
                     .frame(maxWidth: 56)
             }
+            .frame(minWidth: PlayStyle.minTap)
+            .contentShape(Rectangle())
             .opacity(canGo || isCurrent ? 1 : 0.45)
         }
         .buttonStyle(.plain)
@@ -115,7 +117,13 @@ struct CourseMapBar: View {
 
 struct ExplainCard: View {
     var page: WizardPage
-    @State private var open = true
+    @State private var open: Bool
+
+    /// AR で置くページは、カメラを広く見せたいので、はじめはたたんでおく
+    init(page: WizardPage) {
+        self.page = page
+        _open = State(initialValue: !page.usesCamera)
+    }
 
     var body: some View {
         let e = Self.text(page)
@@ -124,21 +132,25 @@ struct ExplainCard: View {
                 withAnimation(.easeOut(duration: 0.2)) { open.toggle() }
             } label: {
                 HStack {
-                    Label("このページでやること", systemImage: "lightbulb").font(.system(size: 12, weight: .bold))
+                    Label("このページでやること", systemImage: "lightbulb").font(.caption.bold())
                     Spacer()
                     Image(systemName: open ? "chevron.up" : "chevron.down").font(.system(size: 11))
                 }
-                .foregroundStyle(PlayStyle.blue)
+                .foregroundStyle(PlayStyle.blueText)
+                .frame(minHeight: 36)
+                .contentShape(Rectangle())
             }
             .buttonStyle(.plain)
+            .accessibilityValue(open ? "開いている" : "とじている")
             if open {
-                Text(e.what).font(.system(size: 13))
+                Text(e.what).font(.footnote).fixedSize(horizontal: false, vertical: true)
                 if let example = e.example {
-                    Text("例）\(example)").font(.system(size: 12)).foregroundStyle(.secondary)
+                    Text("例）\(example)").font(.caption).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
                 }
             }
         }
-        .padding(10)
+        .padding(.horizontal, 10)
+        .padding(.bottom, open ? 10 : 0)
         .frame(maxWidth: .infinity, alignment: .leading)
         .background(PlayStyle.blue.opacity(0.07), in: RoundedRectangle(cornerRadius: 10))
     }
@@ -146,7 +158,7 @@ struct ExplainCard: View {
     static func text(_ page: WizardPage) -> (what: String, example: String?) {
         switch page {
         case .intro:
-            return ("謎解きの全体の流れを見て、作る大きさを選びます。上の丸は、これから作るものの地図です。", nil)
+            return ("作り方を選びます。はじめてなら「宝さがし」がおすすめ。上の丸は、これから作るものの地図です。", nil)
         case .info:
             return ("遊ぶ人が最初に読む「物語」を書きます。何が起きて、何をすれば脱出できるのかを短く。",
                     "おじいちゃんが部屋のどこかに宝箱の鍵を隠した。謎を解き、仕掛けを見つけて、宝箱を開けよう。")
@@ -179,13 +191,32 @@ struct IntroPage: View {
     var canResize: Bool
     @State private var turns = 1
     @State private var questions = 3
+    /// 選んでいる宝さがしのもと。nil なら自分で考える
+    @State private var hunt: TreasureHunt?
 
     var body: some View {
         Form {
+            if canResize {
+                Section {
+                    choice("ちいさな宝さがし", "謎 3つ＋海賊の宝箱（15 分くらい）", selected: hunt == .small) { choose(.small) }
+                    choice("大きな宝さがし", "謎 6つ＋海賊の宝箱（30 分くらい）", selected: hunt == .large) { choose(.large) }
+                    choice("自分で考える", "問題も物語も、はじめから作る", selected: hunt == nil) { choose(nil) }
+                } header: {
+                    Text("どうやって作る？")
+                } footer: {
+                    Text(hunt == nil ? "下で大きさを選んでね。"
+                         : "物語・謎・仕掛けが もう入っているよ。部屋に置くだけで遊べて、問題や場所は あとから変えられます。")
+                }
+                .onAppear {
+                    hunt = model.untouchedHunt
+                    // 作ったばかりのコースは、おすすめの宝さがしを選んでおく
+                    if hunt == nil, model.course.turns.first?.questions.first?.prompt.text == "問題を書いてね" { choose(.small) }
+                }
+            }
             Section("謎解きの流れ") {
                 CourseShapeDiagram()
             }
-            if canResize {
+            if canResize, hunt == nil {
                 Section {
                     preset("かんたん", "ターン 1・小問 3（15 分くらい）", 1, 3)
                     preset("ふつう", "ターン 2・小問 3 ずつ（30 分くらい）", 2, 3)
@@ -202,8 +233,6 @@ struct IntroPage: View {
                 .onAppear {
                     turns = max(model.course.turns.count, 1)
                     questions = max(model.course.turns.first?.questions.count ?? 3, 1)
-                    if model.course.turns.flatMap(\.questions).count == 1 { questions = 3 }
-                    apply()
                 }
             } else {
                 Section {
@@ -214,22 +243,38 @@ struct IntroPage: View {
         }
     }
 
+    private func choose(_ size: TreasureHunt?) {
+        if let size {
+            model.startHunt(size)
+        } else if hunt != nil {
+            model.startBlank(turns: 1, questions: 3)
+        }
+        hunt = size
+    }
+
     private func preset(_ name: String, _ detail: String, _ t: Int, _ q: Int) -> some View {
-        Button {
+        choice(name, detail, selected: turns == t && questions == q) {
             turns = t
             questions = q
-        } label: {
+        }
+    }
+
+    private func choice(_ name: String, _ detail: String, selected: Bool, action: @escaping () -> Void) -> some View {
+        Button(action: action) {
             HStack {
                 VStack(alignment: .leading, spacing: 2) {
                     Text(name).bold().foregroundStyle(.primary)
                     Text(detail).font(PlayStyle.small).foregroundStyle(.secondary)
                 }
                 Spacer()
-                if turns == t && questions == q {
+                if selected {
                     Image(systemName: "checkmark.circle.fill").foregroundStyle(PlayStyle.green)
                 }
             }
+            .contentShape(Rectangle())
         }
+        .buttonStyle(.plain)
+        .accessibilityAddTraits(selected ? .isSelected : [])
     }
 
     private func apply() {
@@ -289,6 +334,7 @@ struct GlossarySheet: View {
                     term("大謎", "最後の謎。解くと脱出成功。")
                     term("置き場所", "部屋の中の、謎カードを置く所（机の上・壁など）。")
                     term("仕掛け", "「いつ（何をしたら）」「どうなる（何が起きる）」の組み合わせ。例：壁を見つめたら、文字が出る。")
+                    term("謎の出し方", "謎をそのまま置くか、見つめる・こする・宝箱を開けるなどをしたら出るようにするか。")
                     term("部屋の地図", "部屋を映して保存したもの。遊ぶときに、同じ場所に謎を出すために使う。")
                 }
             }

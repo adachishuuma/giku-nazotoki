@@ -31,7 +31,7 @@ struct QuickAddView: View {
                     Text("名前")
                 } footer: {
                     if isDuplicate {
-                        Text("同じ名前がもうあります").foregroundStyle(PlayStyle.red)
+                        Text("同じ名前がもうあります").foregroundStyle(PlayStyle.redText)
                     } else {
                         Text(help)
                     }

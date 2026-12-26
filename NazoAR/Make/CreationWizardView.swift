@@ -12,6 +12,14 @@ enum WizardPage: Hashable {
     case finalePlace
     case map
     case check
+
+    /// カメラの映像を出すページか
+    var usesCamera: Bool {
+        switch self {
+        case .place, .finalePlace, .map: true
+        default: false
+        }
+    }
 }
 
 /// 作る手順の画面。1 ページずつ進み、そのページのこと（問題を考える・部屋に置く…）が終わるまで「次へ」を押せない。
@@ -22,6 +30,9 @@ struct CreationWizardView: View {
     @Environment(ARController.self) private var ar
     @State private var current: WizardPage?
     @State private var showGlossary = false
+    /// キーボードが出ている間は、入力欄が隠れないように上の案内をしまう
+    @State private var typing = false
+    @State private var saveFailed = false
     /// 検証は重いので、コースが変わったときだけ行う
     @State private var report = ValidationReport(issues: [])
 
@@ -32,11 +43,15 @@ struct CreationWizardView: View {
         let done = isDone(page) || page == .intro
         let reachable = pages.firstIndex(of: firstUndone(pages)) ?? 0
         VStack(spacing: 0) {
-            CourseMapBar(nodes: mapNodes(pages: pages), current: page, reachableIndex: reachable, pages: pages) { current = $0 }
+            if !typing {
+                CourseMapBar(nodes: mapNodes(pages: pages), current: page, reachableIndex: reachable, pages: pages) { current = $0 }
+            }
             header(page: page)
+                .dynamicTypeSize(...DynamicTypeSize.xLarge)  // 案内が大きくなりすぎて、入力欄が隠れないように
             content(page)
                 .frame(maxHeight: .infinity)
             bottomBar(pages: pages, index: index, done: done, page: page)
+                .dynamicTypeSize(...DynamicTypeSize.xLarge)  // 案内が大きくなりすぎて、入力欄が隠れないように
         }
         .navigationTitle(model.course.title == "新しいコース" ? "謎を作る" : model.course.title)
         .navigationBarTitleDisplayMode(.inline)
@@ -46,6 +61,17 @@ struct CreationWizardView: View {
             }
         }
         .sheet(isPresented: $showGlossary) { GlossarySheet() }
+        .alert("保存できませんでした", isPresented: $saveFailed) {
+            Button("OK") {}
+        } message: {
+            Text("書いた内容は画面に残っています。iPhone の空き容量を確かめて、もう一度押してね。")
+        }
+        .onReceive(NotificationCenter.default.publisher(for: UIResponder.keyboardWillShowNotification)) { _ in
+            withAnimation(.easeOut(duration: 0.2)) { typing = true }
+        }
+        .onReceive(NotificationCenter.default.publisher(for: UIResponder.keyboardWillHideNotification)) { _ in
+            withAnimation(.easeOut(duration: 0.2)) { typing = false }
+        }
         .onChange(of: model.course, initial: true) { report = Validator.validate(model.course) }
         .onAppear { if current == nil { current = firstUndone(pages) } }
         .onChange(of: page) { ensurePlace(for: page) }
@@ -170,7 +196,7 @@ struct CreationWizardView: View {
     private func title(_ page: WizardPage) -> String {
         let c = model.course
         switch page {
-        case .intro: return "謎解きの形を知ろう"
+        case .intro: return "作り方を選ぼう"
         case .info: return "コースの名前と物語を決めよう"
         case .question(let id): return "\(c.question(id)?.title ?? "")の問題を考えよう"
         case .place(let id): return "\(c.question(id)?.title ?? "")を部屋に置こう"
@@ -207,9 +233,14 @@ struct CreationWizardView: View {
 
     private func header(page: WizardPage) -> some View {
         VStack(alignment: .leading, spacing: 6) {
-            Text(subtitle(page)).font(.system(size: 12, weight: .bold)).foregroundStyle(PlayStyle.gold)
-            Text(title(page)).font(.system(size: 20, weight: .bold))
-            ExplainCard(page: page)
+            if !typing {
+                Text(subtitle(page)).font(.caption.bold()).foregroundStyle(PlayStyle.goldText)
+            }
+            Text(title(page)).font(typing ? .subheadline.bold() : .title3.bold())
+            if !typing {
+                // ページごとに、開く・たたむを決め直す
+                ExplainCard(page: page).id(page)
+            }
         }
         .frame(maxWidth: .infinity, alignment: .leading)
         .padding(.horizontal, 16)
@@ -219,8 +250,8 @@ struct CreationWizardView: View {
 
     private func bottomBar(pages: [WizardPage], index: Int, done: Bool, page: WizardPage) -> some View {
         VStack(spacing: 6) {
-            if !done {
-                Text(reason(page)).font(PlayStyle.small).foregroundStyle(PlayStyle.red)
+            if !done, !typing {
+                Text(reason(page)).font(PlayStyle.small).foregroundStyle(PlayStyle.redText)
                     .frame(maxWidth: .infinity, alignment: .leading)
             }
             HStack(spacing: 10) {
@@ -237,8 +268,7 @@ struct CreationWizardView: View {
                         .disabled(!done)
                 } else {
                     Button(page == .intro ? "はじめる →" : "次へ →") {
-                        try? store.save(model.course)
-                        model.dirty = false
+                        guard saveCourse() else { return }
                         if index + 1 < pages.count { current = pages[index + 1] }
                     }
                     .buttonStyle(PrimaryButtonStyle(color: done ? PlayStyle.blue : .gray))
@@ -255,7 +285,7 @@ struct CreationWizardView: View {
     private func content(_ page: WizardPage) -> some View {
         switch page {
         case .intro:
-            IntroPage(model: model, canResize: isUntouched)
+            IntroPage(model: model, canResize: isUntouched || model.untouchedHunt != nil)
         case .info:
             CourseInfoView(model: model)
         case .question(let id):
@@ -314,9 +344,20 @@ struct CreationWizardView: View {
         }
     }
 
+    /// 保存する。できなかったら知らせて、次へ進まない
+    private func saveCourse() -> Bool {
+        do {
+            try store.save(model.course)
+            model.dirty = false
+            return true
+        } catch {
+            saveFailed = true
+            return false
+        }
+    }
+
     private func finish() {
-        try? store.save(model.course)
-        model.dirty = false
+        guard saveCourse() else { return }
         store.markSetupDone(model.course.id)
     }
 }
@@ -331,15 +372,8 @@ private struct WizardQuestionForm: View {
         Form {
             Section {
                 TextField("名前（例 小問A）", text: $question.title)
-                Picker("種類", selection: $question.kind) {
-                    Text("解く謎").tag(QuestionKind.solve)
-                    Text("仕掛け").tag(QuestionKind.gimmick)
-                }
-                .pickerStyle(.segmented)
             } header: {
                 Text("① カード")
-            } footer: {
-                Text(question.kind == .solve ? "解く謎：カードを読んで答える謎" : "仕掛け：部屋で何かすると答えが出る謎")
             }
             Section("② 問題") {
                 TextField("問題の文", text: Binding(
@@ -353,6 +387,7 @@ private struct WizardQuestionForm: View {
                 WizardGimmickSection(model: model, gimmick: $question.gimmick)
             }
             WizardPlaceNameSection(model: model, placeID: question.place)
+            RevealSection(model: model, questionID: question.id)
         }
     }
 }
@@ -393,7 +428,7 @@ private struct WizardGimmickSection: View {
         Section {
             Picker("答えを出す仕掛け", selection: $gimmick) {
                 Text("まだない").tag(String?.none)
-                ForEach(model.course.gimmicks, id: \.id) { Text($0.title).tag(Optional($0.id)) }
+                ForEach(model.course.gimmicks.filter { !Reveal.isTemplateGimmick($0.id) }, id: \.id) { Text($0.title).tag(Optional($0.id)) }
             }
             if let gimmick {
                 NavigationLink(value: EditRoute.gimmick(gimmick)) {
@@ -545,7 +580,7 @@ private struct LetterTile: View {
         Text(text)
             .font(.system(size: 20, weight: .bold))
             .frame(width: 40, height: 44)
-            .foregroundStyle(picked ? .white : .primary)
+            .foregroundStyle(picked ? .black : .primary)
             .background(picked ? PlayStyle.gold : Color(.tertiarySystemFill), in: RoundedRectangle(cornerRadius: 8))
             .overlay(alignment: .topTrailing) {
                 if removable {
@@ -587,6 +622,7 @@ private struct WizardFinaleForm: View {
                 }
             }
             WizardPlaceNameSection(model: model, placeID: f.wrappedValue.place)
+            RevealSection(model: model, questionID: model.course.finale.id)
         }
     }
 

@@ -23,7 +23,7 @@ struct AnswerSheetView: View {
             grid
             inputRow
             if tooLong {
-                Text("マスに入りきらないよ。ひらがなで書いてね").font(PlayStyle.small).foregroundStyle(PlayStyle.red)
+                Text("マスに入りきらないよ。ひらがなで書いてね").font(PlayStyle.small).foregroundStyle(PlayStyle.redText)
             }
             Button("答える") { if let row { onSubmit(row) } }
                 .buttonStyle(PrimaryButtonStyle(color: row == nil ? .gray : PlayStyle.blue))
@@ -70,7 +70,7 @@ struct AnswerSheetView: View {
                     Text(title(c.question)).font(.system(size: 10)).lineLimit(1).minimumScaleFactor(0.7)
                 }
                 .frame(width: cell, height: headerHeight, alignment: .top)
-                .foregroundStyle(active ? PlayStyle.blue : .primary)
+                .foregroundStyle(active ? PlayStyle.blueText : .primary)
                 VStack(spacing: 0) {
                     ForEach(0..<c.length, id: \.self) { i in
                         Text(i < letters.count ? String(letters[i]) : "")

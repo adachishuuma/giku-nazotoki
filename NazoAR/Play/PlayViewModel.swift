@@ -37,6 +37,13 @@ final class PlayViewModel {
         }
     }
 
+    enum MemoTab: String, CaseIterable, Identifiable {
+        case map = "地図"
+        case answers = "こたえ"
+        case note = "ノート"
+        var id: String { rawValue }
+    }
+
     struct Banner: Identifiable, Equatable {
         let id = UUID()
         let text: String
@@ -67,6 +74,12 @@ final class PlayViewModel {
     /// 解答用紙に書いた文字（ターン → 小問 → 文字）。シートを閉じても残す。途中保存には入れない
     var sheetEntries: [String: [String: String]] = [:]
     var newItemDot = false
+    /// 地図のシートで開いているページ
+    var memoTab: MemoTab = .map
+    /// ノートの上に出しておく謎
+    var noteQuestion: String?
+    /// 仕掛けで謎が出た時刻。出したタップで、そのままカードまで開いてしまわないように
+    @ObservationIgnored private var revealedAt = Date.distantPast
     /// まちがえるたびに増える（謎カードを揺らす）
     private(set) var wrongCount = 0
     private(set) var progressBadges: [String: ProgressBadge] = [:]
@@ -103,8 +116,7 @@ final class PlayViewModel {
             save = s
         } else {
             if resume { enqueueBanner("続きが読めなかったので最初から始めます") }
-            store.deleteSave(course.id)
-            save = SaveFile(state: .initial(for: course, startedAt: Date()))
+            clearRecords()
         }
         correct = nil
         heldItem = nil
@@ -115,6 +127,15 @@ final class PlayViewModel {
         ar.onTapPlace = { [weak self] place in self?.tapped(place) }
         startAlign(useMap: !ar.isRunning || ar.placedIDs.isEmpty)
         startClock()
+    }
+
+    /// 途中保存とノートを消して、最初の状態にする
+    private func clearRecords() {
+        store.deleteSave(course.id)
+        store.deleteNote(course.id)
+        noteQuestion = nil
+        memoTab = .map
+        save = SaveFile(state: .initial(for: course, startedAt: Date()))
     }
 
     /// 位置合わせ（画面2）。同じ状態のまま渡されたときは 1 秒だけ出してすぐ始める
@@ -162,6 +183,7 @@ final class PlayViewModel {
             save.started = true
             if !isTrial { enqueueBanner("部屋のどこかに小さな光がかくれているよ。見つけたらタップ！") }
             send(.start)
+            if !engine.guides(in: state).isEmpty { enqueueBanner("古い紙の立て札は、仕掛けの場所。書いてあることを やってみよう") }
         }
         refreshAR()
     }
@@ -209,7 +231,11 @@ final class PlayViewModel {
         if s.lookingAt == nil { s.lookingAt = isTrial ? trialLookingAt : ar.lookingAt }
         // 1. エンジンに渡す 2. 新しい状態に置き換える 3. 結果を反映する 4. 途中保存
         let result = engine.process(event, state: save.state, sensors: s)
+        let before = Set(engine.availableQuestions(in: save.state).map(\.id))
         save.state = result.state
+        if engine.availableQuestions(in: save.state).contains(where: { !before.contains($0.id) }) { revealedAt = Date() }
+        // 先に AR へ出してから、開く・きらきらなどの効果をかける（出てきた謎の光にも効くように）
+        renderAR()
         reflect(result.outputs)
         if phase != .cleared { persist() }
         refreshAR()
@@ -303,8 +329,12 @@ final class PlayViewModel {
 
     func refreshAR() {
         guard !stopped else { return }
-        ar.render(questions: engine.availableQuestions(in: state), state: state)
+        renderAR()
         ar.eventsEnabled = phase == .playing && sheet == nil && correct == nil
+    }
+
+    private func renderAR() {
+        ar.render(questions: engine.availableQuestions(in: state), guides: engine.guides(in: state), state: state)
     }
 
     private func persist() {
@@ -367,11 +397,35 @@ final class PlayViewModel {
 
     /// 仮想の物をタップした。謎カードなら開く
     func tapped(_ place: String) {
-        guard phase == .playing, sheet == nil, correct == nil else { return }
+        guard phase == .playing, sheet == nil, correct == nil, Date().timeIntervalSince(revealedAt) > 1 else { return }
         let here = engine.availableQuestions(in: state).filter { $0.place == place }
         if let q = here.first(where: { !state.isSolved($0.id) }) ?? here.first {
             open(.question(q.id))
+        } else if banner == nil {
+            // 仕掛けの場所：何をすればよいかをもう一度伝える
+            if let g = engine.guides(in: state).first(where: { $0.place == place }) {
+                enqueueBanner(g.text)
+            } else if state.visible.contains(where: { $0.action == .show(place: place, what: .model("chest")) }) {
+                enqueueBanner("まだ 開かないみたい")
+            }
         }
+    }
+
+    // MARK: 宝石とノート
+
+    var gems: [EarnedGem] { engine.gems(in: state) }
+
+    var noteData: Data? { store.note(course.id) }
+
+    func saveNote(_ data: Data) {
+        if !store.writeNote(data, for: course.id), banner == nil { enqueueBanner("ノートを保存できませんでした") }
+    }
+
+    /// 謎カードから、問題を見ながら書けるノートを開く
+    func openNote(for question: String) {
+        noteQuestion = question
+        memoTab = .note
+        open(.memo)
     }
 
     func answer(_ id: String, text: String) {
@@ -440,8 +494,7 @@ final class PlayViewModel {
 
     func restart() {
         sheet = nil
-        store.deleteSave(course.id)
-        save = SaveFile(state: .initial(for: course, startedAt: Date()))
+        clearRecords()
         correct = nil
         heldItem = nil
         progressBadges = [:]
@@ -491,7 +544,7 @@ final class PlayViewModel {
         course.turn(id).flatMap { AnswerSheet(turn: $0) }
     }
 
-    /// メモを指す吹き出しの文。今のターンの小問が全部解けて、ターンの答えがまだのときだけ出す
+    /// 地図を指す吹き出しの文。今のターンの小問が全部解けて、ターンの答えがまだのときだけ出す
     var memoCallout: String? {
         guard correct == nil, let turn = currentTurn, !turn.questions.isEmpty, !state.isSolved(turn.id),
               turn.questions.allSatisfy({ state.isSolved($0.id) }) else { return nil }

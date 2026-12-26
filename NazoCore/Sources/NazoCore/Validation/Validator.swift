@@ -457,7 +457,8 @@ private struct Checker {
 
 // MARK: - 通れるかの確かめ
 
-/// 「遊ぶ人はどのきっかけでも起こせる」とみなして、幅優先で状態を広げる。
+/// 「遊ぶ人はどのきっかけでも起こせる」とみなして、状態を広げる。
+/// 新しい状態から先に調べる（通れる 1 本が見つかれば終わりなので、遊べるコースはすぐ終わる）。
 struct Reachability {
     let course: Course
     let engine: Engine
@@ -485,13 +486,10 @@ struct Reachability {
     func search() -> Result {
         var start = GameState.initial(for: course)
         start = engine.process(.start, state: start).state
-        var queue = [start]
+        var stack = [start]
         var seen: Set<String> = [key(start)]
-        var head = 0
         var best = start
-        while head < queue.count {
-            let s = queue[head]
-            head += 1
+        while let s = stack.popLast() {
             if s.cleared { return .cleared }
             if s.solved.count > best.solved.count || s.fired.count > best.fired.count && s.solved.count == best.solved.count { best = s }
             for macro in moves(in: s) {
@@ -504,7 +502,7 @@ struct Reachability {
                 let k = key(t)
                 if seen.insert(k).inserted {
                     if seen.count > Validator.maxStates { return .gaveUp }
-                    queue.append(t)
+                    stack.append(t)
                 }
             }
         }

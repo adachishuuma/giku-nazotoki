@@ -22,25 +22,35 @@ struct PlacementView: View {
     @State private var saving = false
 
     var body: some View {
-        ZStack {
-            if ar.isSupported {
-                ARContainerView(controller: ar).ignoresSafeArea()
-                Crosshair(active: false)
-            } else {
-                Color(.secondarySystemBackground).ignoresSafeArea()
-                Text("AR は実機で動きます。\nここでは置き場所の名前と置き方だけ決められます。")
-                    .multilineTextAlignment(.center)
-                    .foregroundStyle(.secondary)
+        // カメラとパネルを重ねずに上下に分ける。照準（カメラの真ん中）がいつも見え、置かれる場所とも合う（朝陽）
+        VStack(spacing: 0) {
+            ZStack {
+                if ar.isSupported {
+                    ARContainerView(controller: ar)
+                    Crosshair(active: false)
+                } else {
+                    Color(.secondarySystemBackground)
+                    Text("AR は実機で動きます。\nここでは置き場所の名前と置き方だけ決められます。")
+                        .multilineTextAlignment(.center)
+                        .foregroundStyle(.secondary)
+                }
+                VStack(spacing: 6) {
+                    status
+                    // 手順の画面では、上の見出しに謎の名前が出ているので重ねて出さない
+                    if !locked { current }
+                    if let message { BannerView(text: message) }
+                    Spacer(minLength: 0)
+                }
+                .padding(10)
             }
-            VStack {
-                status
-                current
-                if let message { BannerView(text: message).padding(.top, 4) }
-                Spacer()
-                panel
-            }
-            .padding(12)
+            .frame(maxWidth: .infinity, maxHeight: .infinity)
+            .clipped()
+            panel
+                .padding(.horizontal, 14)
+                .padding(.vertical, 10)
+                .background(Color(.systemBackground))
         }
+        .dynamicTypeSize(...DynamicTypeSize.xLarge)  // カメラを見る広さを残す
         .navigationTitle(locked || mapOnly ? "" : "設置")
         .navigationBarTitleDisplayMode(.inline)
         .onAppear {
@@ -92,7 +102,7 @@ struct PlacementView: View {
         HStack {
             switch ar.tracking {
             case .normal: Badge(text: "追跡 ふつう", color: PlayStyle.green)
-            case .limited(let r): Badge(text: "追跡 \(r)", color: PlayStyle.gold)
+            case .limited(let r): Badge(text: "追跡 \(r)", color: PlayStyle.gold, textColor: .black)
             case .unavailable: Badge(text: "追跡なし")
             }
             Badge(text: mapText)
@@ -130,12 +140,10 @@ struct PlacementView: View {
                 .buttonStyle(PrimaryButtonStyle())
                 .disabled(saving || !ar.isSupported)
         }
-        .padding(14)
-        .background(.regularMaterial, in: RoundedRectangle(cornerRadius: PlayStyle.sheetRadius))
     }
 
     private var placePanel: some View {
-        VStack(spacing: 10) {
+        VStack(spacing: 8) {
             if !locked {
             HStack {
                 Menu {
@@ -173,11 +181,14 @@ struct PlacementView: View {
                 EmptyView()
             } else if selectedIsPlaced, let next = nextUnplaced {
                 Button("次へ：「\(next.label)」を置く ›") { selected = next.id }
-                    .font(.system(size: 15, weight: .bold))
+                    .font(PlayStyle.body.bold())
+                    .buttonStyle(TextButtonStyle())
             } else if selectedIsPlaced, ar.isSupported {
                 Text("全部置けたら、下の「部屋の地図を保存」を押そう")
-                    .font(PlayStyle.small).foregroundStyle(PlayStyle.gold)
+                    .font(PlayStyle.small).foregroundStyle(PlayStyle.goldText)
             }
+            // 微調整は、置いたあとにだけ使える
+            if selectedIsPlaced {
             HStack(spacing: 6) {
                 nudge("↑", "上") { ar.nudge(id: $0, up: 0.01) }
                 nudge("↓", "下") { ar.nudge(id: $0, up: -0.01) }
@@ -186,14 +197,13 @@ struct PlacementView: View {
                 nudge("←", "左") { ar.nudge(id: $0, right: -0.01) }
                 nudge("→", "右") { ar.nudge(id: $0, right: 0.01) }
             }
+            }
             if !locked {
                 Button(saving ? "保存中…" : "部屋の地図を保存") { saveMap() }
                     .buttonStyle(.bordered)
                     .disabled(saving || !ar.isSupported)
             }
         }
-        .padding(14)
-        .background(.regularMaterial, in: RoundedRectangle(cornerRadius: PlayStyle.sheetRadius))
     }
 
     /// 今どの置き場所に、何を置いているか（画面の上に大きく出す）
@@ -202,8 +212,8 @@ struct PlacementView: View {
         if !mapOnly, let id = selected, let p = model.course.place(id) {
             let items = CreationGuide.contents(of: id, in: model.course)
             VStack(alignment: .leading, spacing: 4) {
-                Text("いま置いている場所").font(.system(size: 11, weight: .bold)).foregroundStyle(PlayStyle.gold)
-                Text("📍 \(p.label)").font(.system(size: 18, weight: .bold))
+                Text("いま置いている場所").font(.caption2.bold()).foregroundStyle(PlayStyle.goldText)
+                Text("📍 \(p.label)").font(.headline)
                 if items.isEmpty {
                     Text("まだ何も結び付いていません（小問の画面で、この置き場所を選んでね）")
                         .font(PlayStyle.small).foregroundStyle(.secondary)
@@ -212,7 +222,7 @@ struct PlacementView: View {
                 }
             }
             .frame(maxWidth: .infinity, alignment: .leading)
-            .padding(12)
+            .padding(10)
             .background(.regularMaterial, in: RoundedRectangle(cornerRadius: 12))
         }
     }
@@ -236,7 +246,7 @@ struct PlacementView: View {
         HStack(spacing: 6) {
             if selectedIsPlaced {
                 Label("置いてあります（青い玉が目印）", systemImage: "checkmark.circle.fill")
-                    .foregroundStyle(PlayStyle.green)
+                    .foregroundStyle(PlayStyle.greenText)
             } else {
                 Label("まだ置いていません", systemImage: "circle.dashed")
                     .foregroundStyle(.secondary)
@@ -244,7 +254,7 @@ struct PlacementView: View {
             Spacer()
             if ar.isSupported {
                 if ar.canPlaceNow {
-                    Text(mode == .hand ? "置けます" : "黄色の輪の所に置きます").foregroundStyle(PlayStyle.gold)
+                    Text(mode == .hand ? "置けます" : "黄色の輪の所に置きます").foregroundStyle(PlayStyle.goldText)
                 } else {
                     Text(mode == .surface ? "面を探しています…" : "ゆっくり映してね").foregroundStyle(.secondary)
                 }

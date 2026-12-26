@@ -34,6 +34,7 @@ final class CourseStore {
         try? FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
         reload()
         replaceOutdatedSample()
+        upgradeSample()
         if courses.isEmpty, let sample = try? CourseIO.loadSampleCourse() {
             try? save(sample)
         }
@@ -70,6 +71,22 @@ final class CourseStore {
             }
         }
         try? FileManager.default.removeItem(at: file(sample.id, "save.json"))
+        try? save(sample)
+    }
+
+    /// 宝箱も「仕掛けの場所のことば」もない前の見本を、新しい見本にする。
+    /// 作る人が直した見本はそのままにする（置いた位置のほかが、前の見本と同じときだけ）。
+    private func upgradeSample() {
+        guard var sample = try? CourseIO.loadSampleCourse(), let old = course(sample.id), old != sample else { return }
+        for i in sample.places.indices {
+            if let p = old.place(sample.places[i].id) { sample.places[i].transform = p.transform }
+        }
+        var previous = sample
+        previous.gimmicks.removeAll { $0.id == "g_show_chest" }
+        for i in previous.gimmicks.indices { previous.gimmicks[i].guide = nil }
+        guard old == previous else { return }
+        // 宝箱は始めるときに出るので、前の途中保存から続けると出ない
+        deleteSave(sample.id)
         try? save(sample)
     }
 
@@ -129,6 +146,20 @@ final class CourseStore {
         try? FileManager.default.removeItem(at: file(id, "save.json"))
     }
 
+    // MARK: 暗号ノート
+
+    func note(_ id: String) -> Data? { try? Data(contentsOf: file(id, "note.drawing")) }
+
+    @discardableResult
+    func writeNote(_ data: Data, for id: String) -> Bool {
+        (try? FileManager.default.createDirectory(at: folder(id), withIntermediateDirectories: true)) != nil
+            && (try? data.write(to: file(id, "note.drawing"), options: .atomic)) != nil
+    }
+
+    func deleteNote(_ id: String) {
+        try? FileManager.default.removeItem(at: file(id, "note.drawing"))
+    }
+
     // MARK: 部屋の地図と写真
 
     func worldMap(_ id: String) -> Data? { try? Data(contentsOf: file(id, "room.worldmap")) }
@@ -150,8 +181,7 @@ final class CourseStore {
     }
 
     /// 新しいコースのひな形
-    static func newCourse() -> Course {
-        let id = "course-\(UUID().uuidString.prefix(8).lowercased())"
+    static func newCourse(id: String = "course-\(UUID().uuidString.prefix(8).lowercased())") -> Course {
         let q = Question(id: "q_1", title: "小問1", prompt: Prompt(text: "問題を書いてね"), answers: ["こたえ"], hints: ["ヒント1"])
         return Course(
             id: id, title: "新しいコース", story: "", timeLimitSec: 1200,

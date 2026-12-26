@@ -13,7 +13,7 @@ struct ValidationView: View {
             Section {
                 Label(r.isPlayable ? "遊べます（クリアまで届きます）" : "このままでは遊べません",
                       systemImage: r.isPlayable ? "checkmark.seal.fill" : "xmark.octagon.fill")
-                    .foregroundStyle(r.isPlayable ? PlayStyle.green : PlayStyle.red)
+                    .foregroundStyle(r.isPlayable ? PlayStyle.greenText : PlayStyle.redText)
             }
             if !r.errors.isEmpty {
                 Section("エラー（遊べない）") {
@@ -32,7 +32,7 @@ struct ValidationView: View {
     @ViewBuilder
     private func row(_ issue: ValidationIssue) -> some View {
         let icon = issue.severity == .error ? "xmark.circle.fill" : "exclamationmark.triangle.fill"
-        let color = issue.severity == .error ? PlayStyle.red : PlayStyle.gold
+        let color = issue.severity == .error ? PlayStyle.redText : PlayStyle.goldText
         if let route = model.title(of: issue.location) {
             NavigationLink(value: route) {
                 Label(issue.message, systemImage: icon).foregroundStyle(color)
