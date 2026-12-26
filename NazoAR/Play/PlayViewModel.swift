@@ -74,6 +74,8 @@ final class PlayViewModel {
     /// 解答用紙に書いた文字（ターン → 小問 → 文字）。シートを閉じても残す。途中保存には入れない
     var sheetEntries: [String: [String: String]] = [:]
     var newItemDot = false
+    /// 手に入れたことをまだ見せていないアイテム（正解の表示やシートを閉じてから見せる）
+    private(set) var gotItems: [String] = []
     /// 地図のシートで開いているページ
     var memoTab: MemoTab = .map
     /// ノートの上に出しておく謎
@@ -120,6 +122,7 @@ final class PlayViewModel {
         }
         correct = nil
         heldItem = nil
+        gotItems = []
         sheetEntries = [:]
         progressBadges = [:]
         ar.mode = .play
@@ -232,17 +235,18 @@ final class PlayViewModel {
         // 1. エンジンに渡す 2. 新しい状態に置き換える 3. 結果を反映する 4. 途中保存
         let result = engine.process(event, state: save.state, sensors: s)
         let before = Set(engine.availableQuestions(in: save.state).map(\.id))
+        let had = Set(save.state.inventory)
         save.state = result.state
         if engine.availableQuestions(in: save.state).contains(where: { !before.contains($0.id) }) { revealedAt = Date() }
         // 先に AR へ出してから、開く・きらきらなどの効果をかける（出てきた謎の光にも効くように）
         renderAR()
-        reflect(result.outputs)
+        reflect(result.outputs, had: had)
         if phase != .cleared { persist() }
         refreshAR()
     }
 
     /// 結果ごとの反映（play-screens.md 3 章の表）
-    private func reflect(_ outputs: [Output]) {
+    private func reflect(_ outputs: [Output], had: Set<String>) {
         let lineDelay = outputs.reduce(0.0) { acc, o in
             if case .action(.drawLines(let ps, let close), _, _) = o { return max(acc, ARController.lineDuration(ps, close: close)) }
             return acc
@@ -254,8 +258,10 @@ final class PlayViewModel {
                 case .message(let text):
                     enqueueBanner(text)
                 case .give(let item):
-                    enqueueBanner("\(course.item(item)?.name ?? item)を手に入れた")
+                    if had.contains(item) { break }
                     newItemDot = true
+                    // 持ち物で合わせたときは、その画面にできた物が出る
+                    if sheet != .inventory, !gotItems.contains(item) { gotItems.append(item) }
                 case .openQuestion(let q):
                     // 線を描き終わってから開く
                     Task { @MainActor [weak self] in
@@ -330,7 +336,7 @@ final class PlayViewModel {
     func refreshAR() {
         guard !stopped else { return }
         renderAR()
-        ar.eventsEnabled = phase == .playing && sheet == nil && correct == nil
+        ar.eventsEnabled = phase == .playing && sheet == nil && correct == nil && gotItems.isEmpty
     }
 
     private func renderAR() {
@@ -393,11 +399,32 @@ final class PlayViewModel {
         refreshAR()
     }
 
+    /// 今見せるアイテム。正解の表示やシートが出ている間は待つ
+    var itemsToShow: [ItemDef] {
+        guard correct == nil, sheet == nil else { return [] }
+        return gotItems.compactMap { course.item($0) }
+    }
+
+    /// カギのかけらが全部そろったときの案内。途中では、あといくつかを言わない
+    var gotItemsNote: String? {
+        guard let pieces = gotItems.lazy.compactMap({ self.course.keyPieces(with: $0) }).first else { return nil }
+        return pieces.allSatisfy { state.has($0) } ? "かけらが全部そろった！\n持ち物で合わせてみよう" : nil
+    }
+
+    func closeGotItems(openInventory: Bool = false) {
+        gotItems = []
+        refreshAR()
+        if openInventory {
+            newItemDot = false
+            open(.inventory)
+        }
+    }
+
     // MARK: 操作
 
     /// 仮想の物をタップした。謎カードなら開く
     func tapped(_ place: String) {
-        guard phase == .playing, sheet == nil, correct == nil, Date().timeIntervalSince(revealedAt) > 1 else { return }
+        guard phase == .playing, sheet == nil, correct == nil, gotItems.isEmpty, Date().timeIntervalSince(revealedAt) > 1 else { return }
         let here = engine.availableQuestions(in: state).filter { $0.place == place }
         if let q = here.first(where: { !state.isSolved($0.id) }) ?? here.first {
             open(.question(q.id))
@@ -497,6 +524,7 @@ final class PlayViewModel {
         clearRecords()
         correct = nil
         heldItem = nil
+        gotItems = []
         progressBadges = [:]
         ar.eventsEnabled = false
         phase = .start
@@ -546,7 +574,7 @@ final class PlayViewModel {
 
     /// 地図を指す吹き出しの文。今のターンの小問が全部解けて、ターンの答えがまだのときだけ出す
     var memoCallout: String? {
-        guard correct == nil, let turn = currentTurn, !turn.questions.isEmpty, !state.isSolved(turn.id),
+        guard correct == nil, gotItems.isEmpty, let turn = currentTurn, !turn.questions.isEmpty, !state.isSolved(turn.id),
               turn.questions.allSatisfy({ state.isSolved($0.id) }) else { return nil }
         return answerSheet(turn.id) == nil ? "ターンの答えを入れよう！" : "解答用紙を埋めよう！"
     }

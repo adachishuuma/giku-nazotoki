@@ -118,6 +118,11 @@ struct PlayRootView: View {
                 if let id = vm.correct {
                     CorrectOverlay(vm: vm, questionID: id)
                 }
+                // 7. 手に入れたアイテム（正解の表示を閉じたあとに出る）
+                if !vm.itemsToShow.isEmpty {
+                    ItemGetOverlay(course: vm.course, owned: Set(vm.state.inventory), items: vm.itemsToShow, note: vm.gotItemsNote,
+                                   onInventory: { vm.closeGotItems(openInventory: true) }, onClose: { vm.closeGotItems() })
+                }
             }
         }
     }
@@ -265,8 +270,7 @@ struct HeldItemBar: View {
         let item = vm.heldItem.flatMap { vm.course.item($0) }
         VStack(alignment: .trailing, spacing: 10) {
             if !vm.isTrial {
-                Text(item?.icon ?? "📦")
-                    .font(.system(size: 40))
+                ItemIconView(course: vm.course, id: vm.heldItem ?? "", size: 38)
                     .frame(width: 56, height: 56)
                     .background(.white.opacity(0.9), in: RoundedRectangle(cornerRadius: 14))
                     .offset(drag)

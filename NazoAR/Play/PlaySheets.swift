@@ -346,21 +346,21 @@ struct InventorySheet: View {
                     ForEach(0..<max(8, items.count), id: \.self) { i in
                         let id = i < items.count ? items[i] : nil
                         let def = id.flatMap { vm.course.item($0) }
-                        Text(def?.icon ?? "")
-                            .font(.system(size: 22))
+                        ItemIconView(course: vm.course, id: id ?? "", size: 28)
                             .frame(maxWidth: .infinity, minHeight: 68)
                             .background(id != nil && selected == id ? PlayStyle.gold.opacity(0.2) : Color(.systemGray5),
                                         in: RoundedRectangle(cornerRadius: 10))
                             .overlay(RoundedRectangle(cornerRadius: 10).stroke(id != nil && selected == id ? PlayStyle.gold : .clear, lineWidth: 2))
                             .onTapGesture { if let id { selected = id } }
-                            .draggable(id ?? "") { Text(def?.icon ?? "").font(.largeTitle) }
+                            .draggable(id ?? "") { ItemIconView(course: vm.course, id: id ?? "", size: 34) }
                             .accessibilityLabel(def?.name ?? "空き")
                             .accessibilityAddTraits(id == nil ? [] : .isButton)
                     }
                 }
                 if let s = selected, let def = vm.course.item(s), items.contains(s) {
                     HStack {
-                        Text("\(def.icon) \(def.name)").font(.system(size: 17, weight: .bold))
+                        ItemIconView(course: vm.course, id: s, size: 22)
+                        Text(def.name).font(.system(size: 17, weight: .bold))
                         Spacer()
                         Button("台に置く") { if table.count < 4 && !table.contains(s) { table.append(s) } }
                             .buttonStyle(.bordered)
@@ -379,10 +379,7 @@ struct InventorySheet: View {
                         if table.isEmpty {
                             Text("合わせる台（ドラッグか「台に置く」）").foregroundStyle(.secondary)
                         }
-                        ForEach(Array(table.enumerated()), id: \.offset) { i, id in
-                            if i > 0 { Text("＋").bold() }
-                            Text(vm.course.item(id)?.icon ?? "").font(.system(size: 28))
-                        }
+                        CombineTableView(course: vm.course, ids: table)
                     }
                     .frame(maxWidth: .infinity, minHeight: 70)
                     .overlay(RoundedRectangle(cornerRadius: 12).stroke(PlayStyle.gold, style: StrokeStyle(lineWidth: 2, dash: [6])))
@@ -403,7 +400,7 @@ struct InventorySheet: View {
                     }
                     if let r = result, let def = vm.course.item(r) {
                         VStack(spacing: 4) {
-                            Text(def.icon).font(.system(size: 44))
+                            ItemIconView(course: vm.course, id: r, size: 60)
                             Text(def.name).bold()
                             if let b = vm.banner { Text(b.text).font(PlayStyle.small) }
                         }

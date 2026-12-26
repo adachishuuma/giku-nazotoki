@@ -83,6 +83,23 @@ extension Course {
         return allQuestions.first { rest == $0.id || rest.hasPrefix($0.id + ":") }
     }
 
+    /// アイテムがカギのかけらなら、同じカギになるかけら全部の ID。ちがえば nil
+    public func keyPieces(with itemID: String) -> [String]? {
+        guard itemID.hasPrefix("piece:"), let end = itemID.lastIndex(of: ":") else { return nil }
+        return pieces(startingWith: String(itemID[...end]))
+    }
+
+    /// かけらを合わせて作るカギなら、そのかけら全部の ID。ちがえば nil
+    public func keyPieces(forKey itemID: String) -> [String]? {
+        guard itemID.hasPrefix("key:") else { return nil }
+        let list = pieces(startingWith: "piece:\(itemID.dropFirst("key:".count)):")
+        return list.isEmpty ? nil : list
+    }
+
+    private func pieces(startingWith head: String) -> [String] {
+        items.map(\.id).filter { $0.hasPrefix(head) && !$0.dropFirst(head.count).contains(":") }
+    }
+
     /// カギをくれる謎に選べるもの：この謎より前に解く謎（あとの謎を選ぶと詰むため）
     public func keySources(for questionID: String) -> [Question] {
         Array(allQuestions.prefix { $0.id != questionID })

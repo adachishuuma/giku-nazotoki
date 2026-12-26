@@ -158,6 +158,7 @@ struct CourseListView: View {
                 case "answer": vm.answer(parts[1], text: parts[2])
                 case "write": vm.sheetEntries[parts[1], default: [:]][parts[2]] = parts[3]
                 case "close": vm.closeCorrect()
+                case "got": vm.closeGotItems()
                 case "pinch": vm.trialPinch(parts[1])
                 case "combine": _ = vm.combine(Array(parts.dropFirst()))
                 case "hold": vm.heldItem = parts[1]

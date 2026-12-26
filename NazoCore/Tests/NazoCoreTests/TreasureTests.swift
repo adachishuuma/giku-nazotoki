@@ -55,6 +55,22 @@ struct TreasureTests {
         #expect(!Validator.validate(c).isPlayable)
     }
 
+    @Test("かけらから、同じカギになるかけら全部が分かる")
+    func keyPieces() {
+        var c = TreasureHunt.large.course(id: "x")
+        c.setReveal(Reveal(.keyChest, keyFrom: ["q_1", "q_2"]), for: "q_final")
+        c.items.append(ItemDef(id: "i_1", name: "手で作った物", icon: "📦"))
+        #expect(c.keyPieces(with: "piece:q_final:1") == ["piece:q_final:1", "piece:q_final:2"])
+        #expect(c.keyPieces(with: "key:q_final") == nil)
+        #expect(c.keyPieces(forKey: "key:q_final") == ["piece:q_final:1", "piece:q_final:2"])
+        #expect(c.keyPieces(forKey: "i_1") == nil)
+        #expect(c.keyPieces(with: "i_1") == nil)
+        var p = Player(c)
+        p.send(.start)
+        p.send(.answer(id: "q_1", text: c.question("q_1")!.answers[0]))
+        #expect(p.state.inventory == ["piece:q_final:1"])
+    }
+
     @Test("あとの謎・自分はカギに選べない")
     func keyOrder() {
         var c = TreasureHunt.large.course(id: "x")
