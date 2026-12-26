@@ -180,7 +180,7 @@ final class PlayViewModel {
             save.started = true
             if !isTrial { enqueueBanner("部屋のどこかに小さな光がかくれているよ。見つけたらタップ！") }
             send(.start)
-            if !engine.guides(in: state).isEmpty { enqueueBanner("古い紙の立て札は、仕掛けの場所。書いてあることを やってみよう") }
+            if !engine.guides(in: state).isEmpty { enqueueBanner("地図に、あやしい うわさが 書いてあるよ。見てみよう") }
         }
         refreshAR()
     }
@@ -399,12 +399,30 @@ final class PlayViewModel {
         if let q = here.first(where: { !state.isSolved($0.id) }) ?? here.first {
             open(.question(q.id))
         } else if banner == nil {
-            // 仕掛けの場所：何をすればよいかをもう一度伝える
+            // 仕掛けの場所：なぞめいたことばだけ伝える（やり方はヒントで）
             if let g = engine.guides(in: state).first(where: { $0.place == place }) {
                 enqueueBanner(g.text)
             } else if state.visible.contains(where: { $0.action == .show(place: place, what: .model("chest")) }) {
                 enqueueBanner("まだ 開かないみたい")
             }
+        }
+    }
+
+    // MARK: 仕掛けのヒントと、まっくらな部屋
+
+    /// 仕掛けでかくれている謎のヒント（場所 → やり方の順）。かくれていなければ nil
+    func gimmickHints(_ question: String) -> [String]? {
+        guard let s = engine.mapSpots(in: state).first(where: { $0.id == question }), s.status == .gimmick else { return nil }
+        let hint = s.hint.flatMap { $0.trimmingCharacters(in: .whitespaces).isEmpty ? nil : $0 }
+        return [s.placeLabel.map { "場所は「\($0)」。小さな吹き出しを さがそう" }, hint].compactMap { $0 }
+    }
+
+    /// 画面を暗くするか（スイッチを押すまで、その近くだけ）
+    var inDark: Bool {
+        guard phase == .playing else { return false }
+        guard isTrial else { return ar.inDark }
+        return engine.guides(in: state).contains { g in
+            g.place == trialLookingAt && state.visible.contains { $0.action == .show(place: g.place, what: .model("switch")) }
         }
     }
 

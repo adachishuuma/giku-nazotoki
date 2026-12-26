@@ -44,6 +44,8 @@ final class ARController {
     private(set) var lookingAt: String?
     private(set) var peeking: Set<String> = []
     private(set) var isPinching = false
+    /// まっくらな部屋（まだあかりをつけていないスイッチの近く）にいる
+    private(set) var inDark = false
     /// 置き場所 ID → アンカーがある
     private(set) var placedIDs: Set<String> = []
 
@@ -92,6 +94,9 @@ final class ARController {
 
     // 描く物の覚え
     @ObservationIgnored private var renderInput: (questions: [Question], guides: [GimmickGuide], state: GameState)?
+    @ObservationIgnored private var darkPlaces: Set<String> = []
+    /// この距離まで近づくと暗くなる（★仮、m）
+    static let darkDistance = 1.3
     @ObservationIgnored private var markerSelection: String?
     @ObservationIgnored private var drawnLineKeys: Set<String> = []
 
@@ -259,6 +264,10 @@ final class ARController {
                 best = (id, angle)
             }
         }
+
+        // 境目でちらつかないように、出るときは少し遠くまで暗いままにする
+        let dark = mode == .play && darkPlaces.contains { (distances[$0] ?? .infinity) < Self.darkDistance + (inDark ? 0.3 : 0) }
+        if inDark != dark { inDark = dark }
 
         updatePreview(frame)
         guard mode == .play else { return }
@@ -594,6 +603,8 @@ final class ARController {
     private func countRub(_ target: String) {
         rubCount += 1
         UIImpactFeedbackGenerator(style: .light).impactOccurred()
+        // みがくほど、ほこりが小さくなって中の宝が見えてくる
+        anchorEntities[target]?.findEntity(named: "dust")?.scale = SIMD3(repeating: max(0.4, 1 - Float(rubCount) * 0.2))
         emit(.rub(target: target, count: rubCount))
     }
 
@@ -656,20 +667,23 @@ final class ARController {
             }
         } else if let input = renderInput {
             // 宝箱などの形がある場所では、光とことばをその上に出す（中にめりこまないように）
-            let shaped = Set(input.state.visible.compactMap { if case .show(let p, .model) = $0.action { p } else { nil } })
+            let shaped = Dictionary(input.state.visible.compactMap { e -> (String, String)? in
+                if case .show(let p, .model(let m)) = e.action { (p, m) } else { nil }
+            }, uniquingKeysWith: { a, _ in a })
+            darkPlaces = Set(input.guides.map(\.place).filter { shaped[$0] == "switch" })
             let opened = Set(course.gimmicks.filter { input.state.fired.contains($0.id) }.flatMap(\.actions)
-                .compactMap { if case .effect(.open, let p) = $0 { p } else { nil } })
+                .compactMap { if case .effect(_, let p) = $0 { p } else { nil } })
             for g in input.guides {
-                let key = "g:\(g.gimmick):\(g.text)"
-                desired[key] = (g.place, { EntityFactory.guide(g.text) }, true)
-                heights[key] = shaped.contains(g.place) ? 0.42 : 0.2
+                let key = "g:\(g.gimmick)"
+                desired[key] = (g.place, { EntityFactory.bubble() }, true)
+                heights[key] = shaped[g.place].map { $0 == "chest" ? 0.32 : 0.17 } ?? 0.07
             }
             for q in input.questions {
                 guard let place = q.place else { continue }
                 let solved = input.state.isSolved(q.id)
                 let key = "q:\(q.id):\(solved)"
                 desired[key] = (place, { EntityFactory.light(solved: solved) }, true)
-                if shaped.contains(place) { heights[key] = 0.34 }
+                if let m = shaped[place] { heights[key] = m == "chest" ? 0.34 : 0.18 }
             }
             for entry in input.state.visible {
                 let key = "v:\(Self.key(entry))"
@@ -681,7 +695,8 @@ final class ARController {
                         case .question(let q): EntityFactory.light(solved: input.state.isSolved(q))
                         case .model(let m): EntityFactory.model(m, open: opened.contains(place))
                         }
-                    }, { if case .model = what { false } else { true } }())
+                    }, { if case .model(let m) = what { m == "switch" } else { true } }())
+                    if case .model("switch") = what { heights[key] = 0.05 }
                 case .showText(let text, let place, let style):
                     desired[key] = (place, { EntityFactory.spaceText(text, style: style) }, true)
                 case .reveal(let text, let place):
@@ -784,6 +799,8 @@ final class ARController {
                     pulse(e, scale: 1.3)
                 }
             case .glow, .sparkle:
+                e.findEntity(named: "dust")?.removeFromParent()
+                (e.findEntity(named: "lamp") as? ModelEntity)?.model?.materials = [EntityFactory.lampMaterial(on: true)]
                 pulse(e, scale: 1.25)
             case .shake:
                 var t = e.transform

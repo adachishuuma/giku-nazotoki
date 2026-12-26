@@ -2,10 +2,10 @@ import NazoCore
 import SwiftUI
 
 /// 宝の地図：解くほど霧が晴れて、道が先へのびる。
-/// 見せるのは、解いた場所と「仕掛けの場所」だけ。ほかの謎は部屋の光を自分で探す。
+/// 仕掛けの謎は、なぞめいたことばだけ見せる。場所とやり方は、ヒントを開いたときだけ。
 struct TreasureMapView: View {
     var vm: PlayViewModel
-    @ScaledMetric(relativeTo: .subheadline) private var rowHeight: CGFloat = 96
+    @ScaledMetric(relativeTo: .subheadline) private var rowHeight: CGFloat = 118
 
     private static let ink = Color(hex: 0x4A3115)
     private static let paper = Color(hex: 0xF3E2B8)
@@ -64,6 +64,15 @@ struct TreasureMapView: View {
                 Text(detail(s, gem: gem)).font(.caption)
                     .lineLimit(3)
                     .minimumScaleFactor(0.8)
+                if s.status == .gimmick {
+                    Button { vm.open(.hint(s.id)) } label: {
+                        Text("💡ヒント").font(.caption.bold()).padding(.horizontal, 10).frame(minHeight: 34)
+                            .background(.white.opacity(0.7), in: Capsule())
+                            .contentShape(Rectangle())
+                    }
+                    .buttonStyle(.plain)
+                    .accessibilityLabel("\(s.title)のヒント")
+                }
                 if s.kind == .gate, s.status == .open {
                     Button { vm.open(.question(s.id)) } label: { Text("合言葉を入れる").font(.caption.bold()).foregroundStyle(.white) }
                         .buttonStyle(.borderedProminent)
@@ -74,24 +83,24 @@ struct TreasureMapView: View {
             .padding(.horizontal, 8)
             .padding(.vertical, 4)
             .background(Self.paper.opacity(0.85), in: RoundedRectangle(cornerRadius: 8))
+            .opacity(s.status == .fog ? 0.45 : 1)
             .frame(maxWidth: .infinity, alignment: left ? .leading : .trailing)
             if !left { mark(s, gem: gem) }
         }
         .foregroundStyle(Self.ink)
-        .opacity(s.status == .fog ? 0.45 : 1)
         .padding(.horizontal, Self.inset - 30)
-        .accessibilityElement(children: s.kind == .gate ? .contain : .combine)
+        .accessibilityElement(children: s.kind == .gate || s.status == .gimmick ? .contain : .combine)
     }
 
     @ViewBuilder
     private func mark(_ s: MapSpot, gem: Gem?) -> some View {
         ZStack {
-            Circle().fill(s.status == .solved ? Color.white : s.status == .fog ? Color(hex: 0xD9CBA6) : PlayStyle.gold)
-            Circle().strokeBorder(Self.ink.opacity(0.6), lineWidth: 2)
+            Circle().fill(s.status == .solved ? Color.white : s.status == .fog ? Color(hex: 0xE5D6AE) : PlayStyle.gold)
+            Circle().strokeBorder(Self.ink.opacity(s.status == .fog ? 0.25 : 0.6), lineWidth: 2)
             if let gem {
                 GemView(gem: gem, size: 42)
             } else {
-                Image(systemName: icon(s)).font(.system(size: 22, weight: .bold))
+                Image(systemName: icon(s)).font(.system(size: 22, weight: .bold)).opacity(s.status == .fog ? 0.45 : 1)
             }
         }
         .frame(width: 60, height: 60)
@@ -103,7 +112,7 @@ struct TreasureMapView: View {
         case (.fog, _): "cloud.fill"
         case (.solved, .gate): "lock.open.fill"
         case (_, .gate): "lock.fill"
-        case (.gimmick, _): "mappin.and.ellipse"
+        case (.gimmick, _): "questionmark"
         case (_, .finale): "xmark"
         default: "sparkle.magnifyingglass"
         }
@@ -113,7 +122,7 @@ struct TreasureMapView: View {
         let place = s.placeLabel.map { "📍\($0)" }
         switch s.status {
         case .fog: return "まだ霧の中"
-        case .gimmick: return [place, s.guide ?? "何かが かくれているみたい"].compactMap { $0 }.joined(separator: "\n")
+        case .gimmick: return s.guide ?? "何かが かくれているみたい…"
         case .open: return s.kind == .gate ? "「こたえ」の印の文字を つなごう" : "部屋のどこかで 光っているよ"
         case .solved: return [place, gem.map { "\($0.name)をゲット！" } ?? "先へ進んだ！"].compactMap { $0 }.joined(separator: "\n")
         }

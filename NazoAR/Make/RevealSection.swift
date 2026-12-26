@@ -9,6 +9,7 @@ extension RevealStyle {
         case .approach: "figure.walk"
         case .chest: "shippingbox.fill"
         case .keyChest: "key.fill"
+        case .dark: "lightbulb.fill"
         }
     }
 
@@ -19,6 +20,7 @@ extension RevealStyle {
         case .approach: "近づくと出る"
         case .chest: "宝箱をタップすると出る"
         case .keyChest: "カギで宝箱を開けると出る"
+        case .dark: "まっくらな部屋で あかりをつけると出る"
         }
     }
 }
@@ -54,17 +56,28 @@ struct RevealSection: View {
         }
         if let reveal {
             Section {
-                TextField("例：ここを じーっと 見つめてみよう", text: Binding(
+                TextField("例：\(reveal.style.defaultGuide)", text: Binding(
                     get: { reveal.guide },
-                    set: { set(Reveal(reveal.style, guide: $0, keyFrom: reveal.keyFrom)) }
+                    set: { set(Reveal(reveal.style, guide: $0, hint: reveal.hint, keyFrom: reveal.keyFrom)) }
                 ), axis: .vertical)
                 .lineLimit(1...3)
             } header: {
-                Text("仕掛けの場所に出すことば")
+                Text("地図に書く なぞめいたことば")
             } footer: {
                 Text(reveal.guide.isEmpty
-                     ? "空なので、部屋には何も出ません。地図に場所だけ出ます（むずかしい仕掛けになるよ）。"
-                     : "部屋の「\(course.question(questionID)?.place.flatMap { course.place($0)?.label } ?? "その場所")」に出て、動かすと謎に変わります。")
+                     ? "空なので、部屋に吹き出しも出ません（むずかしい仕掛けになるよ）。"
+                     : "やり方は書かずに、「ためしてみたい！」と思わせよう。部屋の「\(course.question(questionID)?.place.flatMap { course.place($0)?.label } ?? "その場所")」には、小さな吹き出しだけ出ます。")
+            }
+            Section {
+                TextField("例：\(reveal.style.defaultHint)", text: Binding(
+                    get: { reveal.hint },
+                    set: { set(Reveal(reveal.style, guide: reveal.guide, hint: $0, keyFrom: reveal.keyFrom)) }
+                ), axis: .vertical)
+                .lineLimit(1...3)
+            } header: {
+                Text("こまったときの ヒント")
+            } footer: {
+                Text("ヒントを開いたときだけ見えます。1つ目は場所の名前、2つ目がこのことばです。")
             }
             if reveal.style == .keyChest {
                 Section {
@@ -72,7 +85,7 @@ struct RevealSection: View {
                         let on = reveal.keyFrom.contains(q.id)
                         row(icon: "puzzlepiece.fill", title: CreationGuide.location(of: q.id, in: course), selected: on) {
                             let picked = sources.map(\.id).filter { $0 == q.id ? !on : reveal.keyFrom.contains($0) }
-                            set(Reveal(.keyChest, guide: reveal.guide, keyFrom: picked))
+                            set(Reveal(.keyChest, guide: reveal.guide, hint: reveal.hint, keyFrom: picked))
                         }
                         .disabled(!on && reveal.keyFrom.count >= Reveal.maxKeySources)
                     }

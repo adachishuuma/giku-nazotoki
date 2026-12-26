@@ -27,7 +27,7 @@ public enum TreasureHunt: String, CaseIterable, Sendable {
         }
         c.places.append(Place(id: "p_final", label: "部屋のすみ", mode: .surface))
         // 仕掛けは全部の謎には付けない
-        c.setReveal(Reveal(.look), for: "q_2")
+        c.setReveal(Reveal(.dark), for: "q_2")
         c.setReveal(Reveal(.rub), for: "q_3")
         if self == .large {
             c.setReveal(Reveal(.approach), for: "q_5")

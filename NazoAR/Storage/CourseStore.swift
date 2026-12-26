@@ -74,17 +74,22 @@ final class CourseStore {
         try? save(sample)
     }
 
-    /// 宝箱も「仕掛けの場所のことば」もない前の見本を、新しい見本にする。
+    /// 宝箱や「地図のことば」が今と違う前の見本を、新しい見本にする。
     /// 作る人が直した見本はそのままにする（置いた位置のほかが、前の見本と同じときだけ）。
     private func upgradeSample() {
         guard var sample = try? CourseIO.loadSampleCourse(), let old = course(sample.id), old != sample else { return }
         for i in sample.places.indices {
             if let p = old.place(sample.places[i].id) { sample.places[i].transform = p.transform }
         }
-        var previous = sample
-        previous.gimmicks.removeAll { $0.id == "g_show_chest" }
-        for i in previous.gimmicks.indices { previous.gimmicks[i].guide = nil }
-        guard old == previous else { return }
+        // 前の版で入っていたことば。これ以外のことばがあれば、作る人が直したもの
+        let oldGuides = ["この壁を じーっと 見つめてみよう", "天井を見ながら 2本の指で 広げてみよう", "カギが かかっている。カギを作って 使おう"]
+        func plain(_ c: Course) -> Course {
+            var c = c
+            c.gimmicks.removeAll { $0.id == "g_show_chest" }
+            for i in c.gimmicks.indices { c.gimmicks[i].guide = nil; c.gimmicks[i].hint = nil }
+            return c
+        }
+        guard plain(old) == plain(sample), old.gimmicks.allSatisfy({ $0.hint == nil && ($0.guide.map(oldGuides.contains) ?? true) }) else { return }
         // 宝箱は始めるときに出るので、前の途中保存から続けると出ない
         deleteSave(sample.id)
         try? save(sample)
@@ -102,7 +107,10 @@ final class CourseStore {
         let dirs = (try? FileManager.default.contentsOfDirectory(at: root, includingPropertiesForKeys: nil)) ?? []
         courses = dirs.compactMap { dir in
             guard let data = try? Data(contentsOf: dir.appendingPathComponent("course.json")) else { return nil }
-            return try? CourseIO.decodeCourse(data)
+            // 前の版で作った「謎の出し方」も、今の形（ことば・置いてある形）にそろえる
+            var course = try? CourseIO.decodeCourse(data)
+            course?.refreshReveals()
+            return course
         }.sorted { $0.title < $1.title }
     }
 

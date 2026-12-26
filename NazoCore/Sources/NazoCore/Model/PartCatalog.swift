@@ -175,6 +175,7 @@ public enum PartCatalog {
     /// アプリが用意した形
     public static let models: [FieldType.Choice] = [
         .init("box", "箱"), .init("envelope", "封筒"), .init("key", "鍵"), .init("card", "カード"), .init("chest", "宝箱"),
+        .init("dusty", "ほこりをかぶった宝"), .init("switch", "あかりのスイッチ"),
     ]
 
     public static let triggers: [PartSpec] = [

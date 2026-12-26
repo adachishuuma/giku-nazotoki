@@ -92,14 +92,18 @@ private struct GimmickForm: View {
             }
 
             Section {
-                TextField("例：この壁を じーっと 見つめてみよう", text: Binding(
+                TextField("例：だれかの 視線を 待っている 壁が ある…", text: Binding(
                     get: { gimmick.guide ?? "" }, set: { gimmick.guide = $0.isEmpty ? nil : $0 }
                 ), axis: .vertical)
                 .lineLimit(1...3)
+                TextField("ヒント（やり方。開いたときだけ見える）", text: Binding(
+                    get: { gimmick.hint ?? "" }, set: { gimmick.hint = $0.isEmpty ? nil : $0 }
+                ), axis: .vertical)
+                .lineLimit(1...3)
             } header: {
-                Text("仕掛けの場所に出すことば")
+                Text("なぞめいたことばと ヒント")
             } footer: {
-                Text("遊ぶ人に、場所と、やることを伝えます。空なら何も出ません。")
+                Text("ことばは地図に出て、場所には小さな吹き出しが出ます。空なら出ません。")
             }
 
             Section {

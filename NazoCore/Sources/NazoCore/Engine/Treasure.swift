@@ -2,7 +2,7 @@ import Foundation
 
 // MARK: - 仕掛けの場所に出すことば
 
-/// いま部屋に出しておく、遊ぶ人へのことば
+/// いま場所に吹き出しを出しておく仕掛けと、そのなぞめいたことば
 public struct GimmickGuide: Equatable, Sendable {
     public var gimmick: String
     public var place: String
@@ -68,14 +68,15 @@ public struct MapSpot: Equatable, Sendable, Identifiable {
     public var title: String
     /// 場所の名前。仕掛けの場所と、解き終わった場所だけ見せる（探す楽しみを残すため）
     public var placeLabel: String?
+    /// 仕掛けのなぞめいたことばと、ヒントを開いたときだけ見せるやり方
     public var guide: String?
+    public var hint: String?
 }
 
 extension Engine {
     /// 地図の印（遊ぶ順）：小問 → ターンの合言葉 → … → 大謎
     public func mapSpots(in state: GameState) -> [MapSpot] {
         let current = state.currentTurn.flatMap { cur in course.turns.firstIndex { $0.id == cur } } ?? course.turns.count
-        let guides = guides(in: state)
         func spot(_ q: Question, kind: MapSpot.Kind, reached: Bool) -> MapSpot {
             if state.isSolved(q.id) {
                 return MapSpot(id: q.id, kind: kind, status: .solved, title: q.title, placeLabel: label(q.place))
@@ -86,7 +87,7 @@ extension Engine {
                 g.actions.contains(.openQuestion(question: q.id)) || q.appearsWhen.map { g.actions.contains(.setFlag(flag: $0, value: true)) } ?? false
             }
             return MapSpot(id: q.id, kind: kind, status: .gimmick, title: q.title, placeLabel: label(g.flatMap(guidePlace) ?? q.place),
-                           guide: guides.first { $0.gimmick == g?.id }?.text)
+                           guide: g?.guide, hint: g?.hint)
         }
         var list: [MapSpot] = []
         for (i, t) in course.turns.enumerated() {

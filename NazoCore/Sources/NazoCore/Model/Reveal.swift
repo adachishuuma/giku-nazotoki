@@ -13,31 +13,78 @@ public enum RevealStyle: String, CaseIterable, Sendable {
     case chest
     /// カギで宝箱を開ける（カギは前の謎を解くともらえる）
     case keyChest
+    /// まっくらな部屋のスイッチを押す
+    case dark
 
-    /// 仕掛けの場所に出す、はじめのことば
+    /// 地図に出す、はじめのことば。何をすればよいかは言わず、ためしたくなるように書く
     public var defaultGuide: String {
         switch self {
-        case .look: "ここを じーっと 見つめてみよう"
-        case .rub: "ここを 指で こすってみよう"
-        case .approach: "もっと 近づいてみよう"
-        case .chest: "宝箱だ！ タップしてみよう"
-        case .keyChest: "カギが かかっている。カギを あつめて 使おう"
+        case .look: "だれかの 視線を ずっと 待っている場所が ある…"
+        case .rub: "ほこりを かぶった お宝が ある。このままでは 使えない…"
+        case .approach: "小さな 小さな 声が する。ここからでは 聞きとれない…"
+        case .chest: "古い宝箱が ねむっている。カギは かかっていないようだ…"
+        case .keyChest: "かたく 閉ざされた 宝箱。ぴったり合う カギは どこに…"
+        case .dark: "まっくらな 部屋が ある。あかりさえ つけば、何か 見えそうだ…"
         }
     }
 
-    public var usesChest: Bool { self == .chest || self == .keyChest }
+    /// ヒントを開いたときだけ見せる、やり方
+    public var defaultHint: String {
+        switch self {
+        case .look: "2秒くらい、じーっと 見つめてみよう"
+        case .rub: "指で ゴシゴシ こすって、みがいてみよう"
+        case .approach: "もっと 近づいてみよう"
+        case .chest: "宝箱を タップしてみよう"
+        case .keyChest: "謎を解くと カギが もらえるよ（かけらは 持ち物の台で 合わせる）。カギは「部屋で使う」で 宝箱へ"
+        case .dark: "近づいて、スイッチを タップしてみよう"
+        }
+    }
+
+    /// 前の版の、やり方まで言ってしまうことば。残っていたら新しいことばに替える
+    static let oldGuides: Set<String> = ["ここを じーっと 見つめてみよう", "ここを 指で こすってみよう", "もっと 近づいてみよう",
+                                         "宝箱だ！ タップしてみよう", "カギが かかっている。カギを あつめて 使おう"]
+
+    /// 謎が出るまで場所に置いておく形（アプリが用意した形の名前）
+    var model: String? {
+        switch self {
+        case .chest, .keyChest: "chest"
+        case .rub: "dusty"
+        case .dark: "switch"
+        case .look, .approach: nil
+        }
+    }
+
+    /// 動いたときの効果
+    var effect: EffectKind {
+        switch self {
+        case .chest, .keyChest: .open
+        case .dark: .glow
+        case .look, .rub, .approach: .sparkle
+        }
+    }
+
+    var message: String {
+        switch self {
+        case .chest, .keyChest: "宝箱が開いて、謎があらわれた！"
+        case .rub: "ピカピカになった！ 謎があらわれた！"
+        case .dark: "パッと 明るくなった！ 謎があらわれた！"
+        case .look, .approach: "謎があらわれた！"
+        }
+    }
 }
 
 /// 1 つの謎の出し方
 public struct Reveal: Equatable, Sendable {
     public var style: RevealStyle
     public var guide: String
+    public var hint: String
     /// カギをくれる謎（keyChest だけ）。1 つならカギ、2 つ以上なら「かけら」を集めて合わせる
     public var keyFrom: [String]
 
-    public init(_ style: RevealStyle, guide: String? = nil, keyFrom: [String] = []) {
+    public init(_ style: RevealStyle, guide: String? = nil, hint: String? = nil, keyFrom: [String] = []) {
         self.style = style
         self.guide = guide ?? style.defaultGuide
+        self.hint = hint ?? style.defaultHint
         self.keyFrom = keyFrom
     }
 
@@ -66,14 +113,18 @@ extension Course {
         case .lookAt: style = .look
         case .rub: style = .rub
         case .approach: style = .approach
-        case .tap: style = .chest
+        case .tap:
+            // 宝箱とスイッチは、どちらもタップ。置いてある形で見分ける
+            let isSwitch = gimmick("box:\(questionID)")?.actions.contains { if case .show(_, .model("switch")) = $0 { true } else { false } } ?? false
+            style = isSwitch ? .dark : .chest
         case .use: style = .keyChest
         default: return nil
         }
         let sources = gimmicks.filter { $0.id.hasPrefix("key:\(questionID):") }.compactMap { g -> String? in
             if case .solved(.question(let q)) = g.trigger { q } else { nil }
         }
-        return Reveal(style, guide: g.guide ?? "", keyFrom: sources)
+        let guide = g.guide.map { RevealStyle.oldGuides.contains($0) ? style.defaultGuide : $0 } ?? ""
+        return Reveal(style, guide: guide, hint: g.hint, keyFrom: sources)
     }
 
     /// ひな形が作った仕掛け・旗が、どの謎のものか
@@ -159,26 +210,26 @@ extension Course {
         // 前のターンが終わるまでは動かない。「今このターン」にすると、合言葉を先に当てたときに取り残されて詰む
         let turnIndex = turns.firstIndex { $0.questions.contains { $0.id == q.id } } ?? turns.count
         var conditions: [Condition] = turnIndex > 0 ? [.solved(.turn(turns[turnIndex - 1].id))] : []
-        var actions: [Action] = [.effect(effect: r.style.usesChest ? .open : .sparkle, place: p)]
+        var actions: [Action] = [.effect(effect: r.style.effect, place: p)]
         let trigger: Trigger
         switch r.style {
         case .look: trigger = .lookAt(target: p, seconds: 2)
         case .rub: trigger = .rub(target: p, count: 3)
         case .approach: trigger = .approach(target: p, distance: 0.5)
-        case .chest: trigger = .tap(target: p)
+        case .chest, .dark: trigger = .tap(target: p)
         case .keyChest:
             trigger = .use(item: key, target: p)
             conditions.append(.has(item: key))
             actions.append(.take(item: key))
             buildKey(r, key: key, question: q, name: isFinale ? "宝箱のカギ" : "\(place(p)?.label ?? "")のカギ")
         }
-        if r.style.usesChest {
-            gimmicks.append(Gimmick(id: "box:\(q.id)", title: "\(q.title)の宝箱を置く", trigger: .start,
-                                    actions: [.show(place: p, what: .model("chest"))]))
+        if let model = r.style.model {
+            gimmicks.append(Gimmick(id: "box:\(q.id)", title: "\(q.title)の場所に形を置く", trigger: .start,
+                                    actions: [.show(place: p, what: .model(model))]))
         }
-        actions += [.setFlag(flag: flag, value: true), .message(text: r.style.usesChest ? "宝箱が開いて、謎があらわれた！" : "謎があらわれた！")]
+        actions += [.setFlag(flag: flag, value: true), .message(text: r.style.message)]
         gimmicks.append(Gimmick(id: flag, title: "\(q.title)を出す", trigger: trigger, conditions: conditions,
-                                actions: actions, guide: r.guide.isEmpty ? nil : r.guide))
+                                actions: actions, guide: r.guide.isEmpty ? nil : r.guide, hint: r.hint))
     }
 
     private mutating func buildKey(_ r: Reveal, key: String, question q: Question, name: String) {

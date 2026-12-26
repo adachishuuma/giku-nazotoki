@@ -29,9 +29,9 @@ enum EntityFactory {
     }
 
     /// ゆっくり大きく・小さくをくり返す
-    private static func twinkle(_ e: Entity) {
+    private static func twinkle(_ e: Entity, from scale: Float = 0.6) {
         var small = e.transform
-        small.scale = [0.6, 0.6, 0.6]
+        small.scale = [scale, scale, scale]
         let animation = FromToByAnimation(from: small, to: e.transform, duration: 1.1, timing: .easeInOut,
                                           bindTarget: .transform, repeatMode: .autoReverse, fillMode: .both)
         if let resource = try? AnimationResource.generate(with: animation) {
@@ -84,51 +84,44 @@ enum EntityFactory {
         }
     }
 
-    // MARK: 仕掛けの場所に出すことば
+    // MARK: 仕掛けの場所の吹き出し
 
-    /// 古い紙の立て札。仕掛けの場所と、何をすればよいかを伝える。大きさは ★仮（横 28cm）
-    static func guide(_ string: String) -> Entity {
+    /// 仕掛けの場所の小さな吹き出し（中は「…」だけ）。何をするかは書かない。大きさは ★仮（横 6cm）
+    static func bubble() -> Entity {
         let root = Entity()
-        let image = guideImage(string)
-        let width: Float = 0.28, height = width * Float(image.size.height / image.size.width)
-        var material = UnlitMaterial(color: UIColor(hex: 0xF3E2B8))
-        if let cg = image.cgImage, let texture = try? TextureResource.generate(from: cg, options: .init(semantic: .color)) {
+        var material = UnlitMaterial(color: .white)
+        if let cg = bubbleImage.cgImage, let texture = try? TextureResource.generate(from: cg, options: .init(semantic: .color)) {
             material.color = .init(tint: .white, texture: .init(texture))
             material.blending = .transparent(opacity: .init(floatLiteral: 1))
         }
-        root.addChild(ModelEntity(mesh: .generatePlane(width: width, height: height), materials: [material]))
-        root.components.set(CollisionComponent(shapes: [.generateBox(size: [width, height, 0.02])]))
+        let sign = ModelEntity(mesh: .generatePlane(width: 0.06, height: 0.06), materials: [material])
+        root.addChild(sign)
+        twinkle(sign, from: 0.85)
+        // 見た目は小さくても、指では押しやすく
+        root.components.set(CollisionComponent(shapes: [.generateBox(size: [0.12, 0.12, 0.04])]))
         return root
     }
 
-    private static func guideImage(_ string: String) -> UIImage {
-        let width: CGFloat = 640, pad: CGFloat = 44
-        let style = NSMutableParagraphStyle()
-        style.alignment = .center
-        style.lineSpacing = 6
-        // 言葉の途中で行が変わらないように、空白で区切ったかたまりの中は「折らない印」でつなぐ（1 行に入る長さだけ）
-        let joined = string.split(separator: " ").map { $0.count <= 10 ? $0.map(String.init).joined(separator: "\u{2060}") : String($0) }
-            .joined(separator: " ")
-        let text = NSAttributedString(string: "✦\n" + joined, attributes: [
-            .font: UIFont(name: "HiraMaruProN-W4", size: 54) ?? .systemFont(ofSize: 54, weight: .bold),
-            .foregroundColor: UIColor(hex: 0x4A3115), .paragraphStyle: style,
-        ])
-        let bounds = text.boundingRect(with: CGSize(width: width - pad * 2, height: 1200), options: [.usesLineFragmentOrigin, .usesFontLeading], context: nil)
-        let size = CGSize(width: width, height: ceil(bounds.height) + pad * 2)
+    static let bubbleImage: UIImage = {
         let format = UIGraphicsImageRendererFormat()
         format.scale = 1
         format.opaque = false
-        return UIGraphicsImageRenderer(size: size, format: format).image { _ in
-            let paper = UIBezierPath(roundedRect: CGRect(origin: .zero, size: size).insetBy(dx: 8, dy: 8), cornerRadius: 28)
-            UIColor(hex: 0xF3E2B8).setFill()
-            paper.fill()
-            UIColor(hex: 0x8B5A2B).setStroke()
-            paper.lineWidth = 10
-            paper.stroke()
-            text.draw(with: CGRect(x: pad, y: pad, width: width - pad * 2, height: size.height - pad * 2),
-                      options: [.usesLineFragmentOrigin, .usesFontLeading], context: nil)
+        return UIGraphicsImageRenderer(size: CGSize(width: 256, height: 256), format: format).image { _ in
+            let ink = UIColor(hex: 0x4A3115)
+            let shape = UIBezierPath(roundedRect: CGRect(x: 16, y: 24, width: 224, height: 156), cornerRadius: 70)
+            let tail = UIBezierPath()
+            tail.move(to: CGPoint(x: 100, y: 170))
+            tail.addLine(to: CGPoint(x: 128, y: 236))
+            tail.addLine(to: CGPoint(x: 156, y: 170))
+            ink.setStroke()
+            for path in [shape, tail] { path.lineWidth = 12; path.lineJoinStyle = .round; path.stroke() }
+            UIColor(hex: 0xFFF8E1).setFill()
+            shape.fill()
+            tail.fill()
+            ink.setFill()
+            for x in [78, 128, 178] { UIBezierPath(ovalIn: CGRect(x: x - 14, y: 88, width: 28, height: 28)).fill() }
         }
-    }
+    }()
 
     // MARK: 形
 
@@ -156,6 +149,34 @@ enum EntityFactory {
             root.addChild(base)
             root.addChild(lidPivot)
             root.addChild(lock)
+        case "dusty":
+            // 金の台にのった赤い宝石。みがくまで、灰色のほこり（dust）に包まれている
+            let stand = ModelEntity(mesh: .generateBox(width: 0.08, height: 0.02, depth: 0.08, cornerRadius: 0.01),
+                                    materials: [SimpleMaterial(color: gold, isMetallic: true)])
+            stand.position.y = 0.01
+            let gem = ModelEntity(mesh: .generateBox(size: 0.045), materials: [SimpleMaterial(color: UIColor(hex: 0xC0162F), roughness: 0.1, isMetallic: true)])
+            gem.position.y = 0.055
+            gem.orientation = simd_quatf(angle: .pi / 4, axis: simd_normalize([1, 0, 1]))
+            root.addChild(stand)
+            root.addChild(gem)
+            if !open {
+                let dust = Entity()
+                dust.name = "dust"
+                for (p, size) in [(SIMD3<Float>(0, 0.045, 0), Float(0.05)), ([0.035, 0.02, 0.02], 0.028), ([-0.03, 0.025, 0.025], 0.03), ([0.01, 0.02, -0.035], 0.03)] {
+                    let puff = ModelEntity(mesh: .generateSphere(radius: size), materials: [SimpleMaterial(color: UIColor(hex: 0x8D867B), roughness: 1, isMetallic: false)])
+                    puff.position = p
+                    dust.addChild(puff)
+                }
+                root.addChild(dust)
+            }
+        case "switch":
+            root.addChild(ModelEntity(mesh: .generateBox(width: 0.07, height: 0.11, depth: 0.01, cornerRadius: 0.005),
+                                      materials: [SimpleMaterial(color: UIColor(hex: 0xEDE7DA), isMetallic: false)]))
+            let button = ModelEntity(mesh: .generateBox(width: 0.035, height: 0.06, depth: 0.012, cornerRadius: 0.004), materials: [])
+            button.name = "lamp"
+            button.position.z = 0.006
+            button.model?.materials = [lampMaterial(on: open)]
+            root.addChild(button)
         case "key":
             let ring = ModelEntity(mesh: .generateSphere(radius: 0.025), materials: [SimpleMaterial(color: gold, isMetallic: true)])
             let shaft = ModelEntity(mesh: .generateBox(width: 0.09, height: 0.012, depth: 0.012), materials: [SimpleMaterial(color: gold, isMetallic: true)])
@@ -181,6 +202,9 @@ enum EntityFactory {
         root.components.set(CollisionComponent(shapes: [.generateBox(size: [0.3, 0.25, 0.25])]))
         return root
     }
+
+    /// スイッチのボタン：消えているときは、暗い所でも見つかるくらいのオレンジ
+    static func lampMaterial(on: Bool) -> UnlitMaterial { UnlitMaterial(color: on ? glow : UIColor(hex: 0xC65A00)) }
 
     /// アイテムを形にする（アイテムの model がなければアイコンの文字）
     static func item(_ def: ItemDef?) -> Entity {

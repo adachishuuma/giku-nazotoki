@@ -14,78 +14,83 @@ struct QuestionSheet: View {
     var body: some View {
         let q = vm.displayQuestion(questionID)
         let solved = vm.state.isSolved(questionID)
-        let isGimmick = q?.kind == .gimmick
         ScrollView {
-            VStack(alignment: .leading, spacing: 14) {
-                HStack {
-                    Text(isGimmick ? "仕掛け" : "解く謎")
-                        .font(.system(size: 12, weight: .bold))
-                        .foregroundStyle(isGimmick ? .black : .white)
-                        .padding(.horizontal, 10)
-                        .padding(.vertical, 4)
-                        .background(isGimmick ? PlayStyle.gold : PlayStyle.blue, in: Capsule())
-                    Text(q?.title ?? "").font(PlayStyle.title)
+            VStack(alignment: .leading, spacing: 16) {
+                HStack(spacing: 10) {
+                    Image(systemName: questionID == vm.course.finale.id ? "crown.fill" : vm.course.turn(questionID) != nil ? "lock.fill" : "scroll.fill")
+                        .foregroundStyle(MapPaper.red)
+                        .accessibilityHidden(true)
+                    Text(q?.title ?? "").font(MapPaper.font(.title2)).accessibilityAddTraits(.isHeader)
                     Spacer()
                     SheetCloseButton { vm.sheet = nil }
                 }
-                VStack(alignment: .leading, spacing: 8) {
-                    if let e = q?.prompt.emoji { Text(e).font(.system(size: 32)) }
+                VStack(spacing: 14) {
+                    if let e = q?.prompt.emoji { Text(e).font(.system(size: 36)) }
                     if let img = q?.prompt.image, let ui = UIImage(named: img) {
                         Image(uiImage: ui).resizable().scaledToFit().frame(maxHeight: 160)
                     }
-                    Text(q?.prompt.text ?? "").font(.body)
-                    if isGimmick && !solved {
-                        Text("部屋で何かすると答えが見つかるかも")
-                            .font(.footnote)
-                            .foregroundStyle(PlayStyle.goldText)
+                    Text(q?.prompt.text ?? "")
+                        .font(MapPaper.font(.title3))
+                        .lineSpacing(8)
+                        .multilineTextAlignment(.center)
+                        .fixedSize(horizontal: false, vertical: true)
+                    if q?.kind == .gimmick && !solved {
+                        Text("部屋に ひみつが かくれているかも…").font(.footnote)
                     }
                 }
-                .frame(maxWidth: .infinity, alignment: .leading)
-                .padding(14)
-                .background(Color(.secondarySystemBackground), in: RoundedRectangle(cornerRadius: 12))
+                .frame(maxWidth: .infinity)
+                .padding(.horizontal, 22)
+                .padding(.vertical, 28)
+                .background { MapFrame() }
 
                 if solved {
                     HStack {
-                        Text("答え").foregroundStyle(.secondary)
-                        Text(q?.answers.first ?? "").font(.system(size: 22, weight: .bold)).kerning(4)
+                        Text("答え")
+                        Text(q?.answers.first ?? "").font(MapPaper.font(.title2)).kerning(4)
                         Image(systemName: "checkmark.seal.fill").foregroundStyle(PlayStyle.green)
                     }
+                    .frame(maxWidth: .infinity)
                 } else {
-                    HStack {
-                        TextField("答えを入れてね", text: $text)
-                            .font(.subheadline.bold())
+                    HStack(spacing: 10) {
+                        TextField("", text: $text, prompt: Text("答えを入れてね").foregroundStyle(MapPaper.ink.opacity(0.6)))
+                            .font(.headline)
                             .kerning(2)
-                            .textFieldStyle(.roundedBorder)
+                            .padding(.horizontal, 12)
+                            .frame(minHeight: 48)
+                            .background(.white.opacity(0.65), in: RoundedRectangle(cornerRadius: 10))
+                            .overlay(RoundedRectangle(cornerRadius: 10).strokeBorder(MapPaper.ink.opacity(0.6), lineWidth: 1.5))
                             .focused($focused)
                             .submitLabel(.done)
                             .onSubmit(submit)
                             .modifier(ShakeEffect(amount: shake))
-                        Button("答える", action: submit)
-                            .buttonStyle(.borderedProminent)
-                            .controlSize(.large)
-                            .tint(PlayStyle.blue)
-                            .disabled(text.trimmingCharacters(in: .whitespaces).isEmpty)
+                        let empty = text.trimmingCharacters(in: .whitespaces).isEmpty
+                        Button(action: submit) {
+                            Text("答える").font(.headline).foregroundStyle(.white)
+                                .padding(.horizontal, 18)
+                                .frame(minHeight: 48)
+                                .background(MapPaper.red.opacity(empty ? 0.45 : 1), in: RoundedRectangle(cornerRadius: 10))
+                        }
+                        .disabled(empty)
                     }
                     if wrong {
-                        Label("ちがうみたい", systemImage: "xmark.circle.fill").font(.footnote.bold()).foregroundStyle(PlayStyle.redText)
+                        Label("ちがうみたい", systemImage: "xmark.circle.fill").font(.footnote.bold()).foregroundStyle(MapPaper.red)
                     }
-                    Button("✏️ノートに書いて考える") { vm.openNote(for: questionID) }
-                        .buttonStyle(TextButtonStyle())
-                        .padding(.horizontal, -12)
-                    if let q, !q.hints.isEmpty {
-                        HStack {
-                            Text("ヒント \(vm.hintsShown(questionID))/\(q.hints.count)")
-                                .font(PlayStyle.small)
-                                .foregroundStyle(.secondary)
-                            Spacer()
-                            Button("💡ヒントを見る") { vm.open(.hint(questionID)) }
-                                .buttonStyle(TextButtonStyle())
+                    HStack {
+                        Button("✏️ノートに書く") { vm.openNote(for: questionID) }
+                        Spacer()
+                        if let q, !q.hints.isEmpty {
+                            Button("💡ヒント \(vm.hintsShown(questionID))/\(q.hints.count)") { vm.open(.hint(questionID)) }
                         }
                     }
+                    .buttonStyle(TextButtonStyle(color: MapPaper.ink))
+                    .padding(.horizontal, -12)
                 }
             }
             .padding(20)
+            .foregroundStyle(MapPaper.ink)
         }
+        // 紙はいつも明るい色なので、暗い画面の設定でも文字を濃いままにする
+        .environment(\.colorScheme, .light)
         .onChange(of: vm.wrongCount) {
             wrong = true
             withAnimation(.linear(duration: 0.4)) { shake += 1 }
@@ -124,6 +129,10 @@ struct HintSheet: View {
     var body: some View {
         let id = selected ?? questionID
         let question = id.flatMap { vm.displayQuestion($0) }
+        // 仕掛けでかくれている謎なら、問題のヒントの代わりに、仕掛けのヒントを出す
+        let hidden = id.flatMap { vm.gimmickHints($0) }
+        let hints = hidden ?? question?.hints ?? []
+        let key = hidden == nil ? id ?? "" : "gimmick:\(id ?? "")"
         ScrollView {
             VStack(alignment: .leading, spacing: 14) {
             HStack(alignment: .top) {
@@ -131,22 +140,22 @@ struct HintSheet: View {
                     .frame(maxWidth: .infinity, minHeight: PlayStyle.minTap, alignment: .leading)
                 SheetCloseButton { vm.sheet = nil }
             }
-            if let id, let q = question {
-                if q.hints.isEmpty {
+            if let q = question {
+                if hints.isEmpty {
                     Text("この謎にはヒントがありません").foregroundStyle(.secondary)
                 } else {
-                    let shown = vm.hintsShown(id)
-                    ForEach(0..<min(shown, q.hints.count), id: \.self) { i in
+                    let shown = vm.hintsShown(key)
+                    ForEach(0..<min(shown, hints.count), id: \.self) { i in
                         HStack(alignment: .top) {
                             Text("ヒント\(i + 1)").bold()
-                            Text(q.hints[i])
+                            Text(hints[i])
                         }
                         .frame(maxWidth: .infinity, alignment: .leading)
                         .padding(12)
                         .background(PlayStyle.gold.opacity(0.15), in: RoundedRectangle(cornerRadius: 10))
                     }
-                    if shown < q.hints.count {
-                        Button("ヒント\(shown + 1)を見る") { vm.revealHint(id) }
+                    if shown < hints.count {
+                        Button("ヒント\(shown + 1)を見る") { vm.revealHint(key) }
                             .buttonStyle(.bordered)
                             .controlSize(.large)
                     }
@@ -157,7 +166,7 @@ struct HintSheet: View {
             } else {
                 let list = openQuestions
                 if list.isEmpty {
-                    Text(waitingGimmick ? "まだ かくれている謎があるよ。地図で 仕掛けの場所を見てみよう" : "出ている謎は全部解けたよ。地図の「こたえ」を見てみよう").foregroundStyle(.secondary)
+                    Text("出ている謎は全部解けたよ。地図の「こたえ」を見てみよう").foregroundStyle(.secondary)
                 }
                 ForEach(list, id: \.id) { q in
                     Button {
@@ -165,6 +174,7 @@ struct HintSheet: View {
                     } label: {
                         HStack {
                             Text(q.title)
+                            if vm.gimmickHints(q.id) != nil { Text("まだ かくれている").font(.caption).foregroundStyle(.secondary) }
                             Spacer()
                             Image(systemName: "chevron.right")
                         }
@@ -177,15 +187,17 @@ struct HintSheet: View {
             .padding(20)
         }
         .safeAreaInset(edge: .bottom) {
-            if let id, let q = question, !q.hints.isEmpty {
+            if !hints.isEmpty {
                 VStack(alignment: .leading, spacing: 8) {
                     Text("ヒントを見た回数は、クリア画面に表示されます").font(PlayStyle.small).foregroundStyle(.secondary)
                     HStack {
                         Button("閉じる") { vm.sheet = nil }.buttonStyle(.bordered)
                         Spacer()
-                        Button("答えを見る") { confirmAnswer = true }
-                            .buttonStyle(.bordered)
-                            .disabled(vm.hintsShown(id) < q.hints.count || answerShown)
+                        if hidden == nil {
+                            Button("答えを見る") { confirmAnswer = true }
+                                .buttonStyle(.bordered)
+                                .disabled(vm.hintsShown(key) < hints.count || answerShown)
+                        }
                     }
                     .controlSize(.large)
                 }
@@ -203,16 +215,10 @@ struct HintSheet: View {
         }
     }
 
-    /// 仕掛けを動かすと出る謎が残っているか
-    private var waitingGimmick: Bool {
-        vm.engine.mapSpots(in: vm.state).contains { $0.status == .gimmick }
-    }
-
-    /// 出ているのに解けていない謎（前のターンの残りも。そこでカギをもらうことがあるため）
+    /// 解けていない謎（仕掛けでかくれている謎と、前のターンの残りも。そこでカギをもらうことがあるため）
     private var openQuestions: [Question] {
-        vm.engine.availableQuestions(in: vm.state).filter { q in
-            !vm.state.isSolved(q.id)
-        }
+        let ids = Set(vm.engine.mapSpots(in: vm.state).filter { $0.kind != .gate && ($0.status == .open || $0.status == .gimmick) }.map(\.id))
+        return vm.course.allQuestions.filter { ids.contains($0.id) }
     }
 }
 

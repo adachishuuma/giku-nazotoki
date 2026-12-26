@@ -9,11 +9,11 @@ struct TreasureTests {
         case .look: .lookAt(target: p, seconds: 2)
         case .rub: .rub(target: p, count: 3)
         case .approach: .approach(target: p, distance: 0.4)
-        case .chest, .keyChest: .tap(target: p)
+        case .chest, .keyChest, .dark: .tap(target: p)
         }
     }
 
-    @Test("ことばが出て、動かすと謎が出て、ことばは消える", arguments: [RevealStyle.look, .rub, .approach, .chest])
+    @Test("ことばが出て、動かすと謎が出て、ことばは消える", arguments: RevealStyle.allCases.filter { $0 != .keyChest })
     func reveal(style: RevealStyle) {
         var c = miniCourse(gimmicks: [], flags: [])
         c.turns[0].questions.removeLast()
@@ -24,7 +24,7 @@ struct TreasureTests {
         p.send(.start)
         #expect(p.engine.guides(in: p.state) == [GimmickGuide(gimmick: "show:q1", place: "p1", text: "やってみて")])
         #expect(!p.engine.isAvailable("q1", in: p.state))
-        #expect(p.state.visible.isEmpty == !style.usesChest)
+        #expect(p.state.visible.isEmpty == (style.model == nil))
         p.send(Self.act(style, at: "p1"))
         #expect(p.engine.isAvailable("q1", in: p.state))
         #expect(p.engine.guides(in: p.state).isEmpty)
@@ -99,7 +99,7 @@ struct TreasureTests {
         #expect(!p.state.flag("show:q_6"))
 
         p.send(.answer(id: "q_1", text: "たまご"))
-        p.send(.lookAt(target: "p_2", seconds: 2))
+        p.send(.tap(target: "p_2"))
         p.send(.answer(id: "q_2", text: "かさ"))
         // 小問C を残したまま合言葉を当てても、あとから戻れる（詰まない）
         p.send(.answer(id: "t_1", text: "たから"))
@@ -145,6 +145,26 @@ struct TreasureTests {
         #expect(p.engine.guides(in: p.state).map(\.gimmick) == ["g_ceiling", "g_open_chest"])
         let spots = p.engine.mapSpots(in: p.state)
         #expect(spots.last?.status == .fog)
+    }
+
+    @Test("やり方まで言う前のことばは新しいことばに、作る人が書いたことばとヒントはそのまま")
+    func oldGuides() throws {
+        var c = TreasureHunt.small.course(id: "x")
+        let i = try #require(c.gimmicks.firstIndex { $0.id == "show:q_3" })
+        c.gimmicks[i].guide = "ここを 指で こすってみよう"
+        c.gimmicks[i].hint = nil
+        c.refreshReveals()
+        #expect(c == TreasureHunt.small.course(id: "x"))
+        c.setReveal(Reveal(.rub, guide: "銀のさびた皿", hint: "みがこう"), for: "q_3")
+        c.refreshReveals()
+        #expect(c.reveal(of: "q_3") == Reveal(.rub, guide: "銀のさびた皿", hint: "みがこう"))
+    }
+
+    @Test("地図のことばは、やり方を言わない")
+    func guidesDoNotSpoil() {
+        for s in RevealStyle.allCases {
+            for word in ["タップ", "こす", "見つめ", "近づ", "スイッチ"] { #expect(!s.defaultGuide.contains(word), "\(s)") }
+        }
     }
 
     @Test("ことばのない古い JSON も読める")

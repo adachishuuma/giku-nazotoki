@@ -46,7 +46,7 @@ struct PlayRootView: View {
             }
             }
             // 後ろのカメラ映像が透けると文字が読みにくいので、透けない背景にする
-            .presentationBackground(Color(.systemBackground))
+            .presentationBackground { if case .question = sheet { MapPaper() } else { Color(.systemBackground) } }
             // 後ろの画面とそろえる。違うままだと、ホームボタンのある iPhone でシートを引き上げたときに画面が固まる
             .statusBarHidden()
         }
@@ -85,6 +85,8 @@ struct PlayRootView: View {
             if vm.phase == .aligning || vm.phase == .alignFailed {
                 AlignOverlay(vm: vm, onClose: close)
             } else {
+                // まっくらな部屋：真ん中だけ、懐中電灯のように見える
+                if vm.inDark { DarkRoom().transition(.opacity) }
                 // 2. 照準
                 if !vm.isTrial { Crosshair(active: vm.ar.lookingAt != nil) }
                 // 4. 状態欄と操作バー
@@ -110,6 +112,7 @@ struct PlayRootView: View {
                 .padding(.horizontal, 12)
                 .padding(.vertical, 8)
                 .animation(.easeInOut(duration: 0.25), value: vm.banner)
+                .animation(.easeOut(duration: 0.5), value: vm.inDark)
 
                 if vm.showMagnifier, let text = vm.magnifyText {
                     Magnifier(text: text)
@@ -267,6 +270,20 @@ struct BannerView: View {
             .padding(.horizontal, 14)
             .padding(.vertical, 8)
             .background(PlayStyle.barBackground, in: RoundedRectangle(cornerRadius: 12))
+    }
+}
+
+// MARK: - まっくらな部屋
+
+struct DarkRoom: View {
+    var body: some View {
+        GeometryReader { geo in
+            RadialGradient(colors: [.black.opacity(0.25), .black.opacity(0.75), .black.opacity(0.97)], center: .center,
+                           startRadius: 30, endRadius: geo.size.width * 0.42)
+        }
+        .ignoresSafeArea()
+        .allowsHitTesting(false)
+        .accessibilityLabel("まっくらで よく見えない")
     }
 }
 

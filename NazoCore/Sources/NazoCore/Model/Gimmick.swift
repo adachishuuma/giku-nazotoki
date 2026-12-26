@@ -9,11 +9,13 @@ public struct Gimmick: Codable, Equatable, Sendable {
     public var memory: Memory?
     public var actions: [Action]
     public var `repeat`: Repeat
-    /// 遊ぶ人へのことば。仕掛けが動くまで、仕掛けの場所に出す（なしなら出さない＝かくれた仕掛け）
+    /// 遊ぶ人への、なぞめいたことば。仕掛けが動くまで地図に出し、場所には小さな吹き出しを出す（なしなら吹き出しも出さない）
     public var guide: String?
+    /// どうすればよいかのヒント。遊ぶ人がヒントを開いたときだけ見せる
+    public var hint: String?
 
     public init(id: String, title: String, trigger: Trigger, conditions: [Condition] = [],
-                memory: Memory? = nil, actions: [Action], repeat: Repeat = .once, guide: String? = nil) {
+                memory: Memory? = nil, actions: [Action], repeat: Repeat = .once, guide: String? = nil, hint: String? = nil) {
         self.id = id
         self.title = title
         self.trigger = trigger
@@ -22,10 +24,11 @@ public struct Gimmick: Codable, Equatable, Sendable {
         self.actions = actions
         self.repeat = `repeat`
         self.guide = guide
+        self.hint = hint
     }
 
     enum CodingKeys: String, CodingKey {
-        case id, title, trigger, conditions, memory, actions, `repeat`, guide
+        case id, title, trigger, conditions, memory, actions, `repeat`, guide, hint
     }
 
     public init(from decoder: Decoder) throws {
@@ -38,6 +41,7 @@ public struct Gimmick: Codable, Equatable, Sendable {
         actions = try c.decode([Action].self, forKey: .actions)
         `repeat` = try c.decodeIfPresent(Repeat.self, forKey: .repeat) ?? .once
         guide = try c.decodeIfPresent(String.self, forKey: .guide)
+        hint = try c.decodeIfPresent(String.self, forKey: .hint)
     }
 }
 
