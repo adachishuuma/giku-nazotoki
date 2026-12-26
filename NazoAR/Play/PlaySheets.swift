@@ -50,20 +50,14 @@ struct QuestionSheet: View {
                         Image(systemName: "checkmark.seal.fill").foregroundStyle(PlayStyle.green)
                     }
                 } else {
-                    HStack {
-                        TextField("答えを入れてね", text: $text)
-                            .font(.system(size: 15, weight: .bold))
-                            .kerning(2)
-                            .textFieldStyle(.roundedBorder)
-                            .focused($focused)
-                            .submitLabel(.done)
-                            .onSubmit(submit)
-                            .modifier(ShakeEffect(amount: shake))
-                        Button("答える", action: submit)
-                            .buttonStyle(.borderedProminent)
-                            .tint(PlayStyle.blue)
-                            .frame(minHeight: PlayStyle.minTap)
-                            .disabled(text.trimmingCharacters(in: .whitespaces).isEmpty)
+                    if let turn = vm.course.turn(questionID), let sheet = vm.answerSheet(questionID) {
+                        AnswerSheetView(vm: vm, turn: turn, sheet: sheet) { row in
+                            wrong = false
+                            vm.answer(questionID, text: row)
+                        }
+                        .modifier(ShakeEffect(amount: shake))
+                    } else {
+                        answerField
                     }
                     if wrong {
                         Text("ちがうみたい").font(.system(size: 13, weight: .bold)).foregroundStyle(PlayStyle.red)
@@ -85,6 +79,24 @@ struct QuestionSheet: View {
         .onChange(of: vm.wrongCount) {
             wrong = true
             withAnimation(.linear(duration: 0.4)) { shake += 1 }
+        }
+    }
+
+    private var answerField: some View {
+        HStack {
+            TextField("答えを入れてね", text: $text)
+                .font(.system(size: 15, weight: .bold))
+                .kerning(2)
+                .textFieldStyle(.roundedBorder)
+                .focused($focused)
+                .submitLabel(.done)
+                .onSubmit(submit)
+                .modifier(ShakeEffect(amount: shake))
+            Button("答える", action: submit)
+                .buttonStyle(.borderedProminent)
+                .tint(PlayStyle.blue)
+                .frame(minHeight: PlayStyle.minTap)
+                .disabled(text.trimmingCharacters(in: .whitespaces).isEmpty)
         }
     }
 
@@ -239,12 +251,10 @@ struct MemoSheet: View {
                         .font(.system(size: 12, weight: .bold))
                         .frame(width: 80, alignment: .leading)
                     if vm.state.isSolved(q.id) {
-                        let picked = turn.join.picks.filter { $0.question == q.id }.map { $0.index - 1 }
-                        ForEach(Array(Answers.letters(of: q.answers.first ?? "").enumerated()), id: \.offset) { i, ch in
+                        ForEach(Array(Answers.letters(of: q.answers.first ?? "").enumerated()), id: \.offset) { _, ch in
                             Text(String(ch))
                                 .font(.system(size: 18, weight: .bold))
                                 .frame(minWidth: 26, minHeight: 30)
-                                .background(picked.contains(i) ? PlayStyle.gold : .clear, in: RoundedRectangle(cornerRadius: 5))
                         }
                     } else {
                         Text("？？？").foregroundStyle(.secondary)
@@ -253,29 +263,12 @@ struct MemoSheet: View {
                 }
             }
             if current && solvedCount > 0 {
-                Text("印の文字を順に並べると…").font(PlayStyle.small).foregroundStyle(.secondary)
-                Text(joinedPreview(turn))
-                    .font(.system(size: 26, weight: .bold))
-                    .kerning(6)
-                    .foregroundStyle(PlayStyle.blue)
-                    .frame(maxWidth: .infinity)
-                    .padding(12)
-                    .background(Color(.secondarySystemBackground), in: RoundedRectangle(cornerRadius: 12))
                 if !vm.state.isSolved(turn.id) && vm.state.currentTurn == turn.id {
-                    Button("ひらめいた！ 入力する") { vm.open(.question(turn.id)) }
+                    Button(vm.answerSheet(turn.id) == nil ? "ひらめいた！ 入力する" : "解答用紙に書く") { vm.open(.question(turn.id)) }
                         .buttonStyle(PrimaryButtonStyle())
                 }
             }
         }
-    }
-
-    /// 解けた小問の印の文字だけ並べる（★並べた結果まで見せるかは難しさの設定で。今は見せる）
-    private func joinedPreview(_ turn: Turn) -> String {
-        turn.join.picks.map { p in
-            guard vm.state.isSolved(p.question), let q = turn.questions.first(where: { $0.id == p.question }),
-                  let ch = try? Answers.pick(from: q, index: p.index) else { return "？" }
-            return String(ch)
-        }.joined()
     }
 }
 

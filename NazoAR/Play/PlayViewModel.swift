@@ -64,6 +64,8 @@ final class PlayViewModel {
     @ObservationIgnored private var bannerTask: Task<Void, Never>?
     /// 部屋の物に使うために持っているアイテム
     var heldItem: String?
+    /// 解答用紙に書いた文字（ターン → 小問 → 文字）。シートを閉じても残す。途中保存には入れない
+    var sheetEntries: [String: [String: String]] = [:]
     var newItemDot = false
     /// まちがえるたびに増える（謎カードを揺らす）
     private(set) var wrongCount = 0
@@ -106,6 +108,7 @@ final class PlayViewModel {
         }
         correct = nil
         heldItem = nil
+        sheetEntries = [:]
         progressBadges = [:]
         ar.mode = .play
         ar.onEvent = { [weak self] event, sensors in self?.send(event, sensors: sensors) }
@@ -478,17 +481,21 @@ final class PlayViewModel {
     func displayQuestion(_ id: String) -> Question? {
         if let q = course.question(id) { return q }
         guard let t = course.turn(id) else { return nil }
-        return Question(id: t.id, title: "\(t.title)の答え", prompt: Prompt(text: "メモの印の文字を順につなぐと…？"),
+        let text = answerSheet(id) == nil ? "このターンの答えは…？" : "解いた答えをマスに書こう。矢印の行を横に読むと…？"
+        return Question(id: t.id, title: "\(t.title)の答え", prompt: Prompt(text: text),
                         answers: t.answers, hints: [])
     }
 
-    /// 小問の答えのうち、ターンの答えに使う文字の位置（0 始まり）
-    func pickedIndices(_ questionID: String) -> Set<Int> {
-        var set = Set<Int>()
-        for t in course.turns {
-            for p in t.join.picks where p.question == questionID { set.insert(p.index - 1) }
-        }
-        return set
+    /// ターンの答えの解答用紙。文字をつながないターンや、ふつうの小問では nil
+    func answerSheet(_ id: String) -> AnswerSheet? {
+        course.turn(id).flatMap { AnswerSheet(turn: $0) }
+    }
+
+    /// メモを指す吹き出しの文。今のターンの小問が全部解けて、ターンの答えがまだのときだけ出す
+    var memoCallout: String? {
+        guard correct == nil, let turn = currentTurn, !turn.questions.isEmpty, !state.isSolved(turn.id),
+              turn.questions.allSatisfy({ state.isSolved($0.id) }) else { return nil }
+        return answerSheet(turn.id) == nil ? "ターンの答えを入れよう！" : "解答用紙を埋めよう！"
     }
 
     func isUsedInJoin(_ questionID: String) -> Bool {

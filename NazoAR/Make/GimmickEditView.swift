@@ -213,8 +213,13 @@ extension View {
 struct PartEditorView: View {
     var family: PartFamily
     @State var object: [String: JSONValue]
-    var course: Course
+    private var givenCourse: Course
     var isNew: Bool
+    /// その場でアイテムなどを足すために使う（コース一覧の行き先で渡す）
+    @Environment(EditorModel.self) private var model: EditorModel?
+    @State private var adding: QuickAdd?
+    /// 足したものがすぐ選べるよう、いつも今のコースを見る
+    private var course: Course { model?.course ?? givenCourse }
     /// nil は「消す」
     var done: ([String: JSONValue]?) -> Void
     var cancel: () -> Void
@@ -224,7 +229,7 @@ struct PartEditorView: View {
         self.cancel = cancel
         self.family = family
         _object = State(initialValue: object)
-        self.course = course
+        givenCourse = course
         self.isNew = isNew
         self.done = done
     }
@@ -254,6 +259,9 @@ struct PartEditorView: View {
                 Section { Button("この部品を消す", role: .destructive) { done(nil) } }
             }
         }
+        .sheet(item: $adding) { a in
+            if let model { QuickAddView(model: model, add: a) }
+        }
         .navigationTitle(family.label)
         .navigationBarTitleDisplayMode(.inline)
         .toolbar {
@@ -264,7 +272,21 @@ struct PartEditorView: View {
         }
     }
 
+    /// アイテム・旗・数を選ぶ欄が空のままか（空のまま決めると、検証のエラーで先へ進めなくなる）
+    private var hasEmptyChoice: Bool {
+        (spec?.fields ?? []).contains { f in
+            switch f.type {
+            case .item, .flag, .counter: !f.optional && (object[f.key]?.string ?? "").isEmpty
+            case .items: (object[f.key]?.strings ?? []).isEmpty
+            case .what: object[f.key]?.object?["item"]?.string?.isEmpty ?? false
+            case .slots: (object[f.key]?.object ?? [:]).values.contains { ($0.string ?? "").isEmpty }
+            default: false
+            }
+        }
+    }
+
     private var buildError: String? {
+        if hasEmptyChoice { return "まだ埋まっていない所があります" }
         do {
             switch family {
             case .trigger: _ = try JSONValue.build(Trigger.self, from: object)
@@ -295,6 +317,7 @@ struct PartEditorView: View {
             idPicker(f.label, string(f.key), course.places.map { ($0.id, $0.label) })
         case .item:
             idPicker(f.label, string(f.key), course.items.map { ($0.id, "\($0.icon) \($0.name)") })
+            addButton(.item) { object[f.key] = .string($0) }
         case .question:
             idPicker(f.label, string(f.key), allQuestions)
         case .questionOrTurn:
@@ -314,8 +337,10 @@ struct PartEditorView: View {
             idPicker(f.label, string(f.key), course.turns.map { ($0.id, $0.title) })
         case .flag:
             idPicker(f.label, string(f.key), course.flags.map { ($0, $0) })
+            addButton(.flag) { object[f.key] = .string($0) }
         case .counter:
             idPicker(f.label, string(f.key), course.counters.map { ($0, $0) })
+            addButton(.counter) { object[f.key] = .string($0) }
         case .text:
             TextField(f.label, text: string(f.key))
         case .number(let r):
@@ -357,6 +382,7 @@ struct PartEditorView: View {
             orderedList(f.label, list(f.key), course.places.map { ($0.id, $0.label) })
         case .items:
             orderedList(f.label, list(f.key), course.items.map { ($0.id, "\($0.icon) \($0.name)") })
+            addButton(.item) { object[f.key] = .array(((object[f.key]?.strings ?? []) + [$0]).map(JSONValue.string)) }
         case .tapSteps:
             orderedList(f.label, Binding(
                 get: { (object[f.key]?.array ?? []).compactMap { $0.object?["target"]?.string } },
@@ -436,7 +462,9 @@ struct PartEditorView: View {
         .pickerStyle(.segmented)
         let value = Binding(get: { w[kind]?.string ?? "" }, set: { object[f.key] = .object([kind: .string($0)]) })
         switch kind {
-        case "item": idPicker("アイテム", value, course.items.map { ($0.id, "\($0.icon) \($0.name)") })
+        case "item":
+            idPicker("アイテム", value, course.items.map { ($0.id, "\($0.icon) \($0.name)") })
+            addButton(.item) { object[f.key] = .object(["item": .string($0)]) }
         case "question": idPicker("謎カード", value, allQuestions)
         default: idPicker("形", value, PartCatalog.models.map { ($0.value, $0.label) })
         }
@@ -453,6 +481,7 @@ struct PartEditorView: View {
                     get: { map[p]?.string ?? "" },
                     set: { var m = map; m[p] = .string($0); object[f.key] = .object(m) }
                 )) {
+                    if (map[p]?.string ?? "").isEmpty { Text("（選んでね）").tag("") }
                     ForEach(course.items, id: \.id) { Text("\($0.icon) \($0.name)").tag($0.id) }
                 }
                 .labelsHidden()
@@ -469,6 +498,27 @@ struct PartEditorView: View {
                     m[p.id] = .string(course.items.first?.id ?? "")
                     object[f.key] = .object(m)
                 }
+            }
+        }
+        // 作ったアイテムは、まだ選んでいない場所に入れる
+        addButton(.item) { id in
+            var m = object[f.key]?.object ?? [:]
+            if let empty = m.keys.sorted().first(where: { (m[$0]?.string ?? "").isEmpty }) {
+                m[empty] = .string(id)
+                object[f.key] = .object(m)
+            }
+        }
+    }
+
+    /// 足りないものをその場で作るボタン
+    @ViewBuilder
+    private func addButton(_ kind: QuickAdd.Kind, created: @escaping (String) -> Void) -> some View {
+        if model != nil {
+            Button {
+                adding = QuickAdd(kind: kind, created: created)
+            } label: {
+                Label(kind == .item ? "新しいアイテムを作る" : kind == .flag ? "新しい旗を作る" : "新しい数を作る",
+                      systemImage: "plus.circle.fill")
             }
         }
     }

@@ -91,7 +91,7 @@ struct PlayRootView: View {
                     Spacer()
                     if let msg = vm.trackingMessage {
                         Badge(text: msg)
-                            .padding(.bottom, 8)
+                            .padding(.bottom, vm.memoCallout == nil ? 8 : 48) // メモの吹き出しと重ねない
                     }
                     if vm.heldItem != nil {
                         HeldItemBar(vm: vm)
@@ -172,11 +172,23 @@ struct PlayActionBar: View {
             }
             barButton("💡", "ヒント") { vm.open(.hint(nil)) }
             barButton("📜", "メモ") { vm.open(.memo) }
+                .overlay(alignment: .top) {
+                    ZStack {
+                        if let text = vm.memoCallout {
+                            MemoCallout(text: text) { vm.open(.memo) }
+                                .transition(.scale(scale: 0.6, anchor: .bottom).combined(with: .opacity))
+                        }
+                    }
+                    .fixedSize()
+                    .alignmentGuide(.top) { $0.height + 8 } // ボタンの上に出す
+                }
+                .zIndex(1)
             barButton("☰", "メニュー") { vm.pause() }
         }
         .padding(.vertical, 6)
         .background(PlayStyle.barBackground, in: RoundedRectangle(cornerRadius: PlayStyle.barRadius))
         .padding(.horizontal, -2)
+        .animation(.spring(duration: 0.35), value: vm.memoCallout)
     }
 
     private func barButton(_ icon: String, _ label: String, dot: Bool = false, action: @escaping () -> Void) -> some View {
@@ -191,6 +203,36 @@ struct PlayActionBar: View {
             }
         }
         .accessibilityLabel(label)
+    }
+}
+
+/// メモのボタンを指す小さな吹き出し。タップしてもメモが開く
+struct MemoCallout: View {
+    var text: String
+    var action: () -> Void
+
+    var body: some View {
+        Button(action: action) {
+            VStack(spacing: 0) {
+                Text(text)
+                    .font(.system(size: 13, weight: .bold))
+                    .dynamicTypeSize(...DynamicTypeSize.xLarge)
+                    .foregroundStyle(.black)
+                    .padding(.horizontal, 12)
+                    .padding(.vertical, 7)
+                    .background(PlayStyle.glow, in: RoundedRectangle(cornerRadius: 10))
+                Path { p in
+                    p.move(to: .zero)
+                    p.addLine(to: CGPoint(x: 14, y: 0))
+                    p.addLine(to: CGPoint(x: 7, y: 7))
+                    p.closeSubpath()
+                }
+                .fill(PlayStyle.glow)
+                .frame(width: 14, height: 7)
+            }
+        }
+        .buttonStyle(.plain)
+        .shadow(radius: 3)
     }
 }
 
@@ -297,7 +339,6 @@ struct CorrectOverlay: View {
     var body: some View {
         let q = vm.course.question(questionID)
         let letters = Answers.letters(of: q?.answers.first ?? "")
-        let picked = vm.pickedIndices(questionID)
         ZStack {
             Color.black.opacity(0.45).ignoresSafeArea()
             VStack(spacing: 14) {
@@ -305,11 +346,10 @@ struct CorrectOverlay: View {
                     .font(.system(size: 30, weight: .bold))
                     .foregroundStyle(PlayStyle.green)
                 HStack(spacing: 6) {
-                    ForEach(Array(letters.enumerated()), id: \.offset) { i, ch in
+                    ForEach(Array(letters.enumerated()), id: \.offset) { _, ch in
                         Text(String(ch))
                             .font(.system(size: 24, weight: .bold))
                             .frame(minWidth: 34, minHeight: 40)
-                            .background(picked.contains(i) ? PlayStyle.gold : .clear, in: RoundedRectangle(cornerRadius: 6))
                     }
                 }
                 if vm.isUsedInJoin(questionID) {

@@ -70,12 +70,12 @@ struct CourseListView: View {
             }
             .navigationDestination(for: String.self) { id in
                 if let editor, editor.course.id == id {
-                    CourseMakeView(model: editor)
+                    CourseMakeView(model: editor).environment(editor)
                 }
             }
             .navigationDestination(for: EditRoute.self) { route in
                 if let editor {
-                    EditDestination(model: editor, route: route)
+                    EditDestination(model: editor, route: route).environment(editor)
                 }
             }
             .fullScreenCover(item: $playing) { vm in
@@ -135,6 +135,7 @@ struct CourseListView: View {
                 let parts = step.split(separator: ":").map(String.init)
                 switch parts.first {
                 case "answer": vm.answer(parts[1], text: parts[2])
+                case "write": vm.sheetEntries[parts[1], default: [:]][parts[2]] = parts[3]
                 case "close": vm.closeCorrect()
                 case "pinch": vm.trialPinch(parts[1])
                 case "combine": _ = vm.combine(Array(parts.dropFirst()))

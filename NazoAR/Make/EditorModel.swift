@@ -180,9 +180,11 @@ final class EditorModel {
         return id
     }
 
-    func addItem() {
+    @discardableResult
+    func addItem(name: String = "新しいアイテム", icon: String = "📦", shape: String? = "box") -> String {
         let id = newID("i")
-        update { $0.items.append(ItemDef(id: id, name: "新しいアイテム", icon: "📦", model: "box")) }
+        update { $0.items.append(ItemDef(id: id, name: name, icon: icon, model: shape)) }
+        return id
     }
 
     func addFlag(_ name: String) {
