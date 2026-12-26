@@ -26,6 +26,10 @@ final class ARController {
 
     /// 「見ている」の向きのずれ（★仮）
     static let lookAngleDeg: Float = 10
+    /// 近くに並んだ 2 つで、今見ている物のままにする角度の差（★仮）
+    static let lookKeepDeg = 3.0
+    /// 画面の上でこれより近い物は、重なっているとみなす（★仮、pt）
+    static let overlapRadius: CGFloat = 30
     /// こする 1 往復の片道の最小の長さ（★仮）
     static let rubMinLength: CGFloat = 30
     /// 振った（★仮、g）
@@ -95,6 +99,10 @@ final class ARController {
     // 描く物の覚え
     @ObservationIgnored private var renderInput: (questions: [Question], guides: [GimmickGuide], state: GameState)?
     @ObservationIgnored private var darkPlaces: Set<String> = []
+    /// 今さわると何か起きる置き場所（エンジンが決める）
+    @ObservationIgnored private var targets = PlaceTargets()
+    /// 最後のタップで謎カードを開いた置き場所。重なった別の謎へ順番に回すため
+    @ObservationIgnored var openedCard: String?
     /// この距離まで近づくと暗くなる（★仮、m）
     static let darkDistance = 1.3
     @ObservationIgnored private var markerSelection: String?
@@ -243,7 +251,7 @@ final class ARController {
 
         let forward = -SIMD3<Float>(cam.columns.2.x, cam.columns.2.y, cam.columns.2.z)
         phoneHeight = Double(camPos.y - (floorY ?? (startCameraY ?? camPos.y) - Self.assumedStartHeight))
-        var best: (id: String, angle: Float)?
+        var lookAngles: [String: Double] = [:]
         var newPeeking: Set<String> = []
         for (id, anchor) in anchorEntities {
             let p = anchor.position(relativeTo: nil)
@@ -260,8 +268,8 @@ final class ARController {
             } else {
                 anchor.isEnabled = true
             }
-            if anchor.isEnabled, d < 6, angle < Self.lookAngleDeg, angle < (best?.angle ?? .infinity) {
-                best = (id, angle)
+            if anchor.isEnabled, d < 6, angle < Self.lookAngleDeg {
+                lookAngles[id] = Double(angle)
             }
         }
 
@@ -272,18 +280,24 @@ final class ARController {
         updatePreview(frame)
         guard mode == .play else { return }
 
-        for id in newPeeking.subtracting(peeking) { emit(.peek(target: id)) }
-        if peeking != newPeeking { peeking = newPeeking }
+        // 送れない間（カードを開いているときなど）の「覗いた」は残しておき、送れるようになったら送る
+        var sentPeeking = peeking.intersection(newPeeking)
+        for id in newPeeking.subtracting(peeking) where canEmit {
+            sentPeeking.insert(id)
+            emit(.peek(target: id))
+        }
+        if peeking != sentPeeking { peeking = sentPeeking }
 
         // 見ている
-        if best?.id == lookingAt, let id = lookingAt {
+        let best = PlacePicker.look(angles: lookAngles, now: targets.look, current: lookingAt, keepWithin: Self.lookKeepDeg)
+        if best == lookingAt, let id = lookingAt {
             lookSeconds += dt
             if lookSeconds - lookSent >= 0.5 {
                 lookSent = lookSeconds
                 emit(.lookAt(target: id, seconds: (lookSeconds * 10).rounded() / 10))
             }
         } else {
-            if lookingAt != best?.id { lookingAt = best?.id }
+            if lookingAt != best { lookingAt = best }
             lookSeconds = 0
             lookSent = 0
         }
@@ -292,6 +306,8 @@ final class ARController {
         for (id, d) in distances where d < 3 {
             let bucket = Int(d * 10)
             if let last = approachBuckets[id], bucket < last {
+                // 送れない間は覚えを変えない（カードを閉じたあとに、近くの別の謎も反応するように）
+                guard canEmit else { continue }
                 emit(.approach(target: id, distance: (d * 100).rounded() / 100))
             }
             approachBuckets[id] = bucket
@@ -525,10 +541,11 @@ final class ARController {
 
     // MARK: できごと
 
+    /// 追跡が不安定な間は送らない（位置がずれているかもしれないため）
+    private var canEmit: Bool { eventsEnabled && mode == .play && tracking == .normal }
+
     private func emit(_ event: GameEvent) {
-        guard eventsEnabled, mode == .play else { return }
-        // 追跡が不安定な間は送らない（位置がずれているかもしれないため）
-        guard tracking == .normal else { return }
+        guard canEmit else { return }
         onEvent?(event, currentSensors())
     }
 
@@ -538,25 +555,57 @@ final class ARController {
 
     // MARK: 指の操作
 
-    /// 画面の点にある置き場所（物に当たらなければ、画面上で近い置き場所）
-    func place(at point: CGPoint, radius: CGFloat = 60) -> String? {
-        var e: Entity? = arView.entity(at: point)
-        while let cur = e {
-            if cur.name.hasPrefix("place:") { return String(cur.name.dropFirst("place:".count)) }
-            e = cur.parent
+    /// 指の下にある置き場所（手前から）と、画面の上で近い置き場所（近い順）
+    private func candidates(at point: CGPoint, radius: CGFloat) -> (direct: [String], near: [String]) {
+        var direct: [String] = []
+        for hit in arView.hitTest(point, query: .all, mask: .all).sorted(by: { $0.distance < $1.distance }) {
+            var e: Entity? = hit.entity
+            while let cur = e {
+                if cur.name.hasPrefix("place:") {
+                    let id = String(cur.name.dropFirst("place:".count))
+                    if !direct.contains(id) { direct.append(id) }
+                    break
+                }
+                e = cur.parent
+            }
         }
-        var best: (String, CGFloat)?
-        for (id, anchor) in anchorEntities where anchor.isEnabled {
-            guard let p = arView.project(anchor.position(relativeTo: nil)) else { continue }
-            let d = hypot(p.x - point.x, p.y - point.y)
-            if d < radius, d < (best?.1 ?? .infinity) { best = (id, d) }
-        }
-        return best?.0
+        let near = anchorEntities.keys.compactMap { id in screenDistance(id, to: point).map { (id, $0) } }
+            .filter { $0.1 < radius }.sorted { ($0.1, $0.0) < ($1.1, $1.0) }.map(\.0)
+        return (direct, near)
+    }
+
+    /// 画面の上での近さ。置いた点と、そこに出ている物（持ち上げた光など）のうち近い方
+    private func screenDistance(_ id: String, to point: CGPoint) -> CGFloat? {
+        guard let anchor = anchorEntities[id], anchor.isEnabled else { return nil }
+        let cam = arView.cameraTransform
+        let forward = cam.rotation.act([0, 0, -1])
+        return ([anchor] + anchor.children.map { $0 }).compactMap { e -> CGFloat? in
+            let p = e.position(relativeTo: nil)
+            // カメラの後ろの物は、画面の上の位置が当てにならない
+            guard simd_dot(p - cam.translation, forward) > 0, let s = arView.project(p) else { return nil }
+            return hypot(s.x - point.x, s.y - point.y)
+        }.min()
+    }
+
+    /// 画面の点にある置き場所。いくつもあれば、now（今反応する物）を先にする
+    func place(at point: CGPoint, radius: CGFloat = 60, now: Set<String> = []) -> String? {
+        let c = candidates(at: point, radius: radius)
+        return PlacePicker.pick(direct: c.direct, near: c.near, now: now)
     }
 
     func handleTap(at point: CGPoint) {
-        guard let id = place(at: point) else { return }
-        if mode == .play { emit(.tap(target: id)) }
+        let c = candidates(at: point, radius: 60)
+        let playing = mode == .play
+        guard var id = PlacePicker.pick(direct: c.direct, near: c.near, now: playing ? targets.tap : [], hints: playing ? targets.hints : []) else { return }
+        // さっき開いた謎（作るときは、選んでいる場所）とほとんど同じ所に別の物があれば、そちらに回す
+        if id == (playing ? openedCard : markerSelection), let here = screenPoint(of: id) {
+            let overlapping = anchorEntities.keys.filter { other in
+                (!playing || targets.tap.contains(other)) && (screenDistance(other, to: here) ?? .infinity) < Self.overlapRadius
+            }
+            id = PlacePicker.next(after: id, in: Set(overlapping))
+        }
+        openedCard = nil
+        if playing { emit(.tap(target: id)) }
         onTapPlace?(id)
     }
 
@@ -564,7 +613,7 @@ final class ARController {
     func handlePan(_ state: UIGestureRecognizer.State, at point: CGPoint) {
         switch state {
         case .began:
-            rubTarget = place(at: point, radius: 104)
+            rubTarget = place(at: point, radius: 104, now: targets.rub)
             rubCount = 0
             rubReversals = 0
             rubLastPoint = point
@@ -578,7 +627,9 @@ final class ARController {
             guard step != 0 else { return }
             let dir: CGFloat = step > 0 ? 1 : -1
             // 置き場所の上（まわり 24pt の余白つき）でだけ数える
-            let onTarget = place(at: point, radius: 104) == target
+            // 近くの別の謎と重なっていても、その謎の上なら数える
+            let c = candidates(at: point, radius: 104)
+            let onTarget = c.direct.contains(target) || c.near.contains(target)
             if dir == rubDirection || rubDirection == 0 {
                 rubRun += abs(step)
                 rubDirection = dir
@@ -618,7 +669,7 @@ final class ARController {
             if scale >= 1.5, !pinchSent {
                 pinchSent = true
                 let center = CGPoint(x: arView.bounds.midX, y: arView.bounds.midY)
-                if let target = lookingAt ?? place(at: center, radius: 90) {
+                if let target = lookingAt ?? place(at: center, radius: 90, now: targets.look) {
                     emit(.pinch(target: target))
                 }
             }
@@ -639,7 +690,8 @@ final class ARController {
     // MARK: 遊ぶときに出す物
 
     /// 遊びの状態から、AR の中の物をそろえる（何度呼んでもよい）
-    func render(questions: [Question], guides: [GimmickGuide], state: GameState) {
+    func render(questions: [Question], guides: [GimmickGuide], targets: PlaceTargets, state: GameState) {
+        self.targets = targets
         renderInput = (questions, guides, state)
         redraw()
     }
@@ -738,7 +790,7 @@ final class ARController {
                 } else if mode == .play {
                     e.position.y += 0.06
                 }
-                e.generateCollisionShapes(recursive: false)
+                EntityFactory.fitCollision(e)
             }
             parent.addChild(e)
             contents[key] = e

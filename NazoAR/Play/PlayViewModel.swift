@@ -334,7 +334,7 @@ final class PlayViewModel {
     }
 
     private func renderAR() {
-        ar.render(questions: engine.availableQuestions(in: state), guides: engine.guides(in: state), state: state)
+        ar.render(questions: engine.availableQuestions(in: state), guides: engine.guides(in: state), targets: engine.targets(in: state), state: state)
     }
 
     private func persist() {
@@ -400,6 +400,7 @@ final class PlayViewModel {
         guard phase == .playing, sheet == nil, correct == nil, Date().timeIntervalSince(revealedAt) > 1 else { return }
         let here = engine.availableQuestions(in: state).filter { $0.place == place }
         if let q = here.first(where: { !state.isSolved($0.id) }) ?? here.first {
+            ar.openedCard = place
             open(.question(q.id))
         } else if banner == nil {
             // 仕掛けの場所：なぞめいたことばだけ伝える（やり方はヒントで）
@@ -485,8 +486,8 @@ final class PlayViewModel {
     }
 
     func drop(at point: CGPoint) {
-        guard heldItem != nil else { return }
-        if let place = ar.place(at: point, radius: 80) {
+        guard let item = heldItem else { return }
+        if let place = ar.place(at: point, radius: 80, now: engine.useTargets(of: item, in: state)) {
             use(on: place)
         } else {
             enqueueBanner("使いたい物を映してね")

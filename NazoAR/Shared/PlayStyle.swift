@@ -59,12 +59,13 @@ extension UIColor {
 /// 青い大きなボタン
 struct PrimaryButtonStyle: ButtonStyle {
     var color: Color = PlayStyle.blue
+    var textColor: Color = .white
     @Environment(\.isEnabled) private var isEnabled
 
     func makeBody(configuration: Configuration) -> some View {
         configuration.label
             .font(.headline.bold())
-            .foregroundStyle(.white)
+            .foregroundStyle(isEnabled ? textColor : .white)
             .frame(maxWidth: .infinity, minHeight: PlayStyle.minTap)
             .background((isEnabled ? color : .gray).opacity(configuration.isPressed ? 0.7 : 1), in: RoundedRectangle(cornerRadius: 12))
     }

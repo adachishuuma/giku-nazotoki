@@ -45,16 +45,61 @@ extension PuzzleKind {
     }
 }
 
-/// 問題に付ける「暗号の紙」の欄。小問・大謎のどの編集画面でも同じものを使う
+/// 「暗号の紙」の欄から開くシート（えらぶ・作る／直す）
+@MainActor @Observable
+final class PuzzleSheetHost {
+    struct Request: Identifiable {
+        enum Content {
+            /// 今の正解を、作るときの はじめの答えにする
+            case pick(answer: String)
+            case edit(PuzzleRecipe, note: String)
+        }
+        let id = UUID()
+        var content: Content
+        var onUse: (PuzzleDraft) -> Void
+    }
+
+    var request: Request?
+}
+
+/// シートを Form の行に付けると、行が画面の外へ出たとき（キーボードを閉じて上の案内が戻ったときなど）に
+/// シートごと作り直され、書きかけが消えて「できた謎から えらぶ」に戻る。そのため Form 全体に付ける。
+private struct PuzzleSheets: ViewModifier {
+    @State private var host = PuzzleSheetHost()
+
+    func body(content: Content) -> some View {
+        content
+            .environment(host)
+            .sheet(item: $host.request) { r in
+                switch r.content {
+                case .pick(let answer):
+                    PuzzlePicker(answer: answer, onUse: r.onUse)
+                case .edit(let recipe, let note):
+                    NavigationStack {
+                        PuzzleBuilder(recipe: recipe, note: note, onUse: r.onUse)
+                            .toolbar { ToolbarItem(placement: .cancellationAction) { Button("やめる") { host.request = nil } } }
+                    }
+                }
+            }
+    }
+}
+
+extension View {
+    /// PuzzleSection を入れた Form に必ず付ける
+    func puzzleSheets() -> some View { modifier(PuzzleSheets()) }
+}
+
+/// 問題に付ける「暗号の紙」の欄。小問・大謎のどの編集画面でも同じものを使う（Form に puzzleSheets() を付ける）
 struct PuzzleSection: View {
     /// この謎が入っているターン（大謎なら nil）。答えが変わって合言葉がずれたら知らせる
     var turn: Turn?
     var questionID: String
+    /// 手順の画面では、見出しと説明を出さない
+    var compact = false
     @Binding var prompt: Prompt
     @Binding var answers: [String]
     @Binding var hints: [String]
-    @State private var picking = false
-    @State private var editing = false
+    @Environment(PuzzleSheetHost.self) private var sheets
 
     var body: some View {
         Section {
@@ -73,26 +118,21 @@ struct PuzzleSection: View {
                         .font(.footnote.bold()).foregroundStyle(PlayStyle.redText)
                 }
                 if p.recipe.kind != .rule || p.recipe.examples != nil {
-                    Button { editing = true } label: { Label("この紙を直す", systemImage: "slider.horizontal.3") }
-                        .sheet(isPresented: $editing) {
-                            NavigationStack {
-                                PuzzleBuilder(recipe: p.recipe, note: p.recipe.kind == .rule ? hints.last ?? "" : "", onUse: use).toolbar { closeButton }
-                            }
-                        }
+                    Button {
+                        sheets.request = .init(content: .edit(p.recipe, note: p.recipe.kind == .rule ? hints.last ?? "" : ""), onUse: use)
+                    } label: { Label("この紙を直す", systemImage: "slider.horizontal.3") }
                 }
             }
-            Button { picking = true } label: {
-                Label(prompt.puzzle == nil ? "暗号の紙を えらぶ・作る" : "ほかの紙に かえる", systemImage: "scroll.fill")
+            Button { sheets.request = .init(content: .pick(answer: current), onUse: use) } label: {
+                Label(prompt.puzzle == nil ? (compact ? "暗号の紙を使う" : "暗号の紙を えらぶ・作る") : "ほかの紙に かえる", systemImage: "scroll.fill")
             }
-            // Section に付けると開かないので、ボタンに付ける
-            .sheet(isPresented: $picking) { PuzzlePicker(answer: current, onUse: use) }
             if prompt.puzzle != nil {
                 Button("紙をはずす", role: .destructive) { prompt.puzzle = nil }
             }
         } header: {
-            Text("暗号の紙（なくてもよい）")
+            if !compact { Text("暗号の紙（なくてもよい）") }
         } footer: {
-            if prompt.puzzle == nil { Text("紙を使うと、問題の文・正解・ヒントも その紙のものに入れかわります。あとで直せます。") }
+            if prompt.puzzle == nil, !compact { Text("紙を使うと、問題の文・正解・ヒントも その紙のものに入れかわります。あとで直せます。") }
         }
     }
 
@@ -100,17 +140,12 @@ struct PuzzleSection: View {
         answers.first { !CreationGuide.placeholderAnswers.contains($0) } ?? ""
     }
 
-    private var closeButton: some ToolbarContent {
-        ToolbarItem(placement: .cancellationAction) { Button("やめる") { editing = false } }
-    }
-
     private func use(_ d: PuzzleDraft) {
         prompt = Prompt(text: d.text, puzzle: d.puzzle)
         // 同じ答えなら、足してある別の書き方を残す
         if !d.puzzle.matches(answers) { answers = [d.answer] }
         hints = d.hints
-        picking = false
-        editing = false
+        sheets.request = nil
     }
 }
 

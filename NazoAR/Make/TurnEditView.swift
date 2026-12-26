@@ -170,6 +170,7 @@ struct QuestionEditView: View {
                     Button("この小問を消す", role: .destructive) { confirmDelete = true }
                 }
             }
+            .puzzleSheets()
             .navigationTitle(q.wrappedValue.title)
             .alert("「\(q.wrappedValue.title)」を消しますか？", isPresented: $confirmDelete) {
                 Button("消す", role: .destructive) {
@@ -220,6 +221,7 @@ struct FinaleEditView: View {
             }
         }
         .partEditorSheet($actionEditing, course: model.course)
+        .puzzleSheets()
         .navigationTitle("大謎")
     }
 

@@ -199,8 +199,17 @@ enum EntityFactory {
             root.addChild(ModelEntity(mesh: .generateBox(width: 0.15, height: 0.15, depth: 0.15, cornerRadius: 0.01),
                                       materials: [SimpleMaterial(color: UIColor(hex: 0xC8A165), isMetallic: false)]))
         }
-        root.components.set(CollisionComponent(shapes: [.generateBox(size: [0.3, 0.25, 0.25])]))
         return root
+    }
+
+    /// 当たり判定を見た目の大きさに合わせる。大きすぎると、近くに置いた別の謎をふさいでしまう。
+    /// 指で押しやすいよう、小さい物でも 10cm は取る（★仮）。先に決めてある物（光・吹き出しなど）はそのまま
+    static func fitCollision(_ e: Entity) {
+        guard e.components[CollisionComponent.self] == nil else { return }
+        let b = e.visualBounds(recursive: true, relativeTo: e)
+        guard !b.isEmpty else { return }
+        let shape = ShapeResource.generateBox(size: simd_max(b.extents, SIMD3(repeating: 0.1))).offsetBy(translation: b.center)
+        e.components.set(CollisionComponent(shapes: [shape]))
     }
 
     /// スイッチのボタン：消えているときは、暗い所でも見つかるくらいのオレンジ

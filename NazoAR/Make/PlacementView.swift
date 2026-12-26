@@ -11,6 +11,8 @@ struct PlacementView: View {
     var locked = false
     /// 手順の画面の中で使うとき：地図の保存ボタンだけを出す
     var mapOnly = false
+    /// 地図を保存できたとき（手順の画面では、次のページへ進む）
+    var onMapSaved: (() -> Void)? = nil
     @Environment(ARController.self) private var ar
     @Environment(CourseStore.self) private var store
     @State private var selected: String?
@@ -20,6 +22,10 @@ struct PlacementView: View {
     @State private var naming = false
     @State private var newLabel = ""
     @State private var saving = false
+    /// 置き方・微調整を開いている
+    @State private var adjusting = false
+    /// 地図を保存したあとに置いた・動かした（保存し直してもらう）
+    @State private var movedSinceMap = false
 
     var body: some View {
         // カメラとパネルを重ねずに上下に分ける。照準（カメラの真ん中）がいつも見え、置かれる場所とも合う（朝陽）
@@ -35,11 +41,10 @@ struct PlacementView: View {
                         .foregroundStyle(.secondary)
                 }
                 VStack(spacing: 6) {
-                    status
-                    // 手順の画面では、上の見出しに謎の名前が出ているので重ねて出さない
-                    if !locked { current }
                     if let message { BannerView(text: message) }
                     Spacer(minLength: 0)
+                    // 照準（真ん中）をかくさないよう、下に出す
+                    if let hint, message == nil { CameraHint(phase: hint).id(hint) }
                 }
                 .padding(10)
             }
@@ -98,27 +103,6 @@ struct PlacementView: View {
         }
     }
 
-    private var status: some View {
-        HStack {
-            switch ar.tracking {
-            case .normal: Badge(text: "追跡 ふつう", color: PlayStyle.green)
-            case .limited(let r): Badge(text: "追跡 \(r)", color: PlayStyle.gold, textColor: .black)
-            case .unavailable: Badge(text: "追跡なし")
-            }
-            Badge(text: mapText)
-            Spacer()
-        }
-    }
-
-    private var mapText: String {
-        switch ar.mappingStatus {
-        case .mapped: "地図 OK"
-        case .extending: "地図 もう少し"
-        case .limited: "地図 少ない"
-        default: "地図 なし"
-        }
-    }
-
     @ViewBuilder
     private var panel: some View {
         if mapOnly {
@@ -131,21 +115,46 @@ struct PlacementView: View {
     /// 地図の保存だけ（手順の最後）
     private var mapPanel: some View {
         VStack(spacing: 10) {
-            Text("部屋全体をゆっくり見回してね。左上が「地図 OK」になったら保存できます。")
-                .font(PlayStyle.small).frame(maxWidth: .infinity, alignment: .leading)
-            Text("置いた場所 \(ar.placedIDs.count) / \(model.course.places.count)")
-                .font(PlayStyle.small.weight(.bold)).foregroundStyle(.secondary)
-                .frame(maxWidth: .infinity, alignment: .leading)
-            Button(saving ? "保存中…" : "部屋の地図を保存") { saveMap() }
-                .buttonStyle(PrimaryButtonStyle())
-                .disabled(saving || !ar.isSupported)
+            ProgressView(value: mapProgress).tint(ar.canSaveMap ? PlayStyle.green : PlayStyle.gold).accessibilityLabel("映した量")
+            mapButton
         }
     }
 
+    private var mapButton: some View {
+        Button(saving ? "保存中…" : "地図を保存") { saveMap() }
+            .buttonStyle(PrimaryButtonStyle(color: PlayStyle.gold, textColor: .black))
+            .disabled(saving || !ar.canSaveMap)
+    }
+
+    /// カメラの上に出す動く絵。やることがなければ出さない
+    private var hint: CameraHint.Phase? {
+        guard ar.isSupported, !saving else { return nil }
+        if ar.tracking != .normal { return .sweep }
+        if !mapOnly, !selectedIsPlaced { return selected == nil ? nil : ar.canPlaceNow ? .press : .aim }
+        // ここからは地図の保存
+        guard mapOnly ? !store.hasWorldMap(model.course.id) : needsMap else { return nil }
+        return ar.canSaveMap ? .press : .sweep
+    }
+
+    /// 地図がどのくらいできたか（ARKit の 4 段階）
+    private var mapProgress: Double {
+        switch ar.mappingStatus {
+        case .mapped: 1
+        case .extending: 0.7
+        case .limited: 0.35
+        default: 0.05
+        }
+    }
+
+    /// 全部置いて、あとは地図を保存するだけ
+    private var needsMap: Bool {
+        !locked && selectedIsPlaced && nextUnplaced == nil && (movedSinceMap || !store.hasWorldMap(model.course.id))
+    }
+
+    /// 上から：どこを置くか（手順の画面では決まっている） → 押すボタン 1 つ → 細かい調整（開いたときだけ）
     private var placePanel: some View {
-        VStack(spacing: 8) {
+        VStack(spacing: 10) {
             if !locked {
-            HStack {
                 Menu {
                     ForEach(model.course.places, id: \.id) { p in
                         Button {
@@ -156,74 +165,62 @@ struct PlacementView: View {
                     }
                     Button("＋ 新しい置き場所") { naming = true }
                 } label: {
-                    Label(selected.flatMap { model.course.place($0)?.label } ?? "置き場所を選ぶ", systemImage: "mappin")
-                        .font(.system(size: 15, weight: .bold))
-                        .frame(maxWidth: .infinity, alignment: .leading)
+                    HStack {
+                        Label(selected.flatMap { model.course.place($0) }.map(menuLabel) ?? "置き場所を選ぶ", systemImage: "mappin")
+                        Spacer()
+                        Text("\(ar.placedIDs.count)/\(model.course.places.count)").foregroundStyle(.secondary)
+                        Image(systemName: "chevron.up.chevron.down").font(.caption)
+                    }
+                    .font(.headline)
+                    .frame(minHeight: PlayStyle.minTap)
                 }
-                Text("\(ar.placedIDs.count)/\(model.course.places.count) 置いた").font(PlayStyle.small).foregroundStyle(.secondary)
             }
+            if !selectedIsPlaced {
+                Button("ここに置く") { place() }
+                    .buttonStyle(PrimaryButtonStyle(color: PlayStyle.gold, textColor: .black))
+                    .disabled(selected == nil || (ar.isSupported && !ar.canPlaceNow))
+            } else if !locked, let next = nextUnplaced {
+                Button("次：\(next.label)") { selected = next.id }.buttonStyle(PrimaryButtonStyle())
+            } else if needsMap {
+                ProgressView(value: mapProgress).tint(ar.canSaveMap ? PlayStyle.green : PlayStyle.gold).accessibilityLabel("映した量")
+                mapButton
             }
+            Button { withAnimation { adjusting.toggle() } } label: {
+                Label(selectedIsPlaced ? "位置を直す" : "置き方：\(modeLabel)", systemImage: adjusting ? "chevron.down" : "chevron.right")
+                    .font(.subheadline)
+            }
+            .buttonStyle(TextButtonStyle())
+            if adjusting { adjustPanel }
+        }
+    }
+
+    private var adjustPanel: some View {
+        VStack(spacing: 8) {
             Picker("置き方", selection: $mode) {
                 Text("面").tag(PlaceMode.surface)
                 Text("前方").tag(PlaceMode.forward)
                 Text("手元").tag(PlaceMode.hand)
             }
             .pickerStyle(.segmented)
-            Text(modeHelp).font(PlayStyle.small).foregroundStyle(.secondary).frame(maxWidth: .infinity, alignment: .leading)
+            Text(modeHelp).font(PlayStyle.small).foregroundStyle(.secondary)
             if mode == .forward {
                 Stepper("前方 \(Int(forwardCm))cm", value: $forwardCm, in: 10...200, step: 10)
             }
-            placeState
-            Button(selectedIsPlaced ? "ここに置き直す" : "ここに置く") { place() }
-                .buttonStyle(PrimaryButtonStyle())
-                .disabled(selected == nil)
-            if locked {
-                EmptyView()
-            } else if selectedIsPlaced, let next = nextUnplaced {
-                Button("次へ：「\(next.label)」を置く ›") { selected = next.id }
-                    .font(PlayStyle.body.bold())
-                    .buttonStyle(TextButtonStyle())
-            } else if selectedIsPlaced, ar.isSupported {
-                Text("全部置けたら、下の「部屋の地図を保存」を押そう")
-                    .font(PlayStyle.small).foregroundStyle(PlayStyle.goldText)
-            }
-            // 微調整は、置いたあとにだけ使える
             if selectedIsPlaced {
-            HStack(spacing: 6) {
-                nudge("↑", "上") { ar.nudge(id: $0, up: 0.01) }
-                nudge("↓", "下") { ar.nudge(id: $0, up: -0.01) }
-                nudge("前", "前") { ar.nudge(id: $0, forward: 0.01) }
-                nudge("後", "後ろ") { ar.nudge(id: $0, forward: -0.01) }
-                nudge("←", "左") { ar.nudge(id: $0, right: -0.01) }
-                nudge("→", "右") { ar.nudge(id: $0, right: 0.01) }
-            }
-            }
-            if !locked {
-                Button(saving ? "保存中…" : "部屋の地図を保存") { saveMap() }
-                    .buttonStyle(.bordered)
-                    .disabled(saving || !ar.isSupported)
-            }
-        }
-    }
-
-    /// 今どの置き場所に、何を置いているか（画面の上に大きく出す）
-    @ViewBuilder
-    private var current: some View {
-        if !mapOnly, let id = selected, let p = model.course.place(id) {
-            let items = CreationGuide.contents(of: id, in: model.course)
-            VStack(alignment: .leading, spacing: 4) {
-                Text("いま置いている場所").font(.caption2.bold()).foregroundStyle(PlayStyle.goldText)
-                Text("📍 \(p.label)").font(.headline)
-                if items.isEmpty {
-                    Text("まだ何も結び付いていません（小問の画面で、この置き場所を選んでね）")
-                        .font(PlayStyle.small).foregroundStyle(.secondary)
-                } else {
-                    ForEach(items, id: \.self) { Text($0).font(PlayStyle.small) }
+                HStack(spacing: 6) {
+                    nudge("↑", "上") { ar.nudge(id: $0, up: 0.01) }
+                    nudge("↓", "下") { ar.nudge(id: $0, up: -0.01) }
+                    nudge("前", "前") { ar.nudge(id: $0, forward: 0.01) }
+                    nudge("後", "後ろ") { ar.nudge(id: $0, forward: -0.01) }
+                    nudge("←", "左") { ar.nudge(id: $0, right: -0.01) }
+                    nudge("→", "右") { ar.nudge(id: $0, right: 0.01) }
+                }
+                Button("ここに置き直す") { place() }.buttonStyle(.bordered)
+                    .disabled(ar.isSupported && !ar.canPlaceNow)
+                if !locked, !needsMap {
+                    Button("部屋の地図を保存し直す") { saveMap() }.buttonStyle(.bordered).disabled(saving || !ar.isSupported)
                 }
             }
-            .frame(maxWidth: .infinity, alignment: .leading)
-            .padding(10)
-            .background(.regularMaterial, in: RoundedRectangle(cornerRadius: 12))
         }
     }
 
@@ -241,28 +238,6 @@ struct PlacementView: View {
         selected.map { ar.placedIDs.contains($0) } ?? false
     }
 
-    /// 選んだ置き場所の様子と、今置けるか
-    private var placeState: some View {
-        HStack(spacing: 6) {
-            if selectedIsPlaced {
-                Label("置いてあります（青い玉が目印）", systemImage: "checkmark.circle.fill")
-                    .foregroundStyle(PlayStyle.greenText)
-            } else {
-                Label("まだ置いていません", systemImage: "circle.dashed")
-                    .foregroundStyle(.secondary)
-            }
-            Spacer()
-            if ar.isSupported {
-                if ar.canPlaceNow {
-                    Text(mode == .hand ? "置けます" : "黄色の輪の所に置きます").foregroundStyle(PlayStyle.goldText)
-                } else {
-                    Text(mode == .surface ? "面を探しています…" : "ゆっくり映してね").foregroundStyle(.secondary)
-                }
-            }
-        }
-        .font(PlayStyle.small.weight(.bold))
-    }
-
     private func updatePreview() {
         ar.placementPreview = (mode, Float(forwardCm / 100))
     }
@@ -278,6 +253,7 @@ struct PlacementView: View {
     private func nudge(_ icon: String, _ label: String, _ action: @escaping (String) -> [Double]?) -> some View {
         Button {
             guard let id = selected, let t = action(id) else { return }
+            movedSinceMap = true
             model.update { c in if let i = c.places.firstIndex(where: { $0.id == id }) { c.places[i].transform = t } }
         } label: {
             Text(icon).font(.system(size: 16, weight: .bold)).frame(maxWidth: .infinity, minHeight: PlayStyle.minTap)
@@ -303,6 +279,7 @@ struct PlacementView: View {
                 c.places[i].mode = mode
             }
         }
+        movedSinceMap = true
         flash("✓「\(model.course.place(id)?.label ?? id)」を置きました")
     }
 
@@ -327,7 +304,9 @@ struct PlacementView: View {
                 try store.saveRoom(map: room.map, snapshot: room.snapshot, for: model.course.id)
                 try store.save(model.course)
                 model.dirty = false
-                flash("部屋の地図を保存しました")
+                movedSinceMap = false
+                UINotificationFeedbackGenerator().notificationOccurred(.success)
+                if let onMapSaved { onMapSaved() } else { flash("✓ 部屋の地図を保存しました") }
             } catch {
                 flash("保存できませんでした。もう一度試してね")
             }

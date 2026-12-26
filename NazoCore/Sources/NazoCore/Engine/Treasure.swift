@@ -15,15 +15,20 @@ extension Engine {
         guard !state.cleared else { return [] }
         return course.gimmicks.compactMap { g in
             guard let text = g.guide?.trimmingCharacters(in: .whitespacesAndNewlines), !text.isEmpty,
-                  let place = guidePlace(of: g), !state.fired.contains(g.id) else { return nil }
-            // 「何度でも動く」仕掛けは動いた印が残らないので、出す物がもう出ていれば動いたとみなす
-            if g.repeat == .always, state.visible.contains(where: { g.actions.contains($0.action) }) { return nil }
-            // 答えを出す仕掛けなら、その謎が出ている間だけ
-            let linked = course.allQuestions.filter { $0.gimmick == g.id || g.actions.contains(.solve(question: $0.id)) }
-            if !linked.isEmpty, !linked.contains(where: { isAvailable($0.id, in: state) && !state.isSolved($0.id) }) { return nil }
-            if g.conditions.contains(where: { isTooEarly($0, state) }) { return nil }
+                  let place = guidePlace(of: g), isPending(g, in: state) else { return nil }
             return GimmickGuide(gimmick: g.id, place: place, text: text)
         }
+    }
+
+    /// まだ動いていなくて、もう動かせる段階の仕掛けか
+    func isPending(_ g: Gimmick, in state: GameState) -> Bool {
+        if state.fired.contains(g.id) { return false }
+        // 「何度でも動く」仕掛けは動いた印が残らないので、出す物がもう出ていれば動いたとみなす
+        if g.repeat == .always, state.visible.contains(where: { g.actions.contains($0.action) }) { return false }
+        // 答えを出す仕掛けなら、その謎が出ている間だけ
+        let linked = course.allQuestions.filter { $0.gimmick == g.id || g.actions.contains(.solve(question: $0.id)) }
+        if !linked.isEmpty, !linked.contains(where: { isAvailable($0.id, in: state) && !state.isSolved($0.id) }) { return false }
+        return !g.conditions.contains { isTooEarly($0, state) }
     }
 
     /// 仕掛けの場所：きっかけの対象。なければ、結果を出す場所

@@ -121,31 +121,34 @@ struct CourseEditorView: View {
 
     private var overviewSection: some View {
         Section {
-            NavigationLink(value: EditRoute.courseInfo) {
-                VStack(alignment: .leading, spacing: 6) {
-                    Text(model.course.title).font(.title3.bold())
-                    Text(model.course.story.isEmpty ? "物語がまだないよ。タップして書こう" : model.course.story)
-                        .font(.subheadline).foregroundStyle(.secondary).lineLimit(2)
-                    Label(model.course.timeLimitSec.map { "\($0 / 60)分" } ?? "時間制限なし", systemImage: "timer")
-                        .font(.footnote).foregroundStyle(.secondary)
-                }
-                .padding(.vertical, 4)
-            }
-            VStack(spacing: 10) {
-                Label(report.isPlayable ? "遊べます" : "直す所が \(report.errors.count) つあります",
-                      systemImage: report.isPlayable ? "checkmark.seal.fill" : "exclamationmark.triangle.fill")
-                    .font(.subheadline.bold())
-                    .foregroundStyle(report.isPlayable ? PlayStyle.greenText : PlayStyle.redText)
-                    .frame(maxWidth: .infinity, alignment: .leading)
-                Button { tryPlay() } label: { Label("試しに遊ぶ", systemImage: "play.fill") }
-                    .buttonStyle(PrimaryButtonStyle(color: report.isPlayable ? PlayStyle.blue : .gray))
-            }
-            .padding(.vertical, 6)
+            NavigationLink(value: EditRoute.courseInfo) { Text(model.course.title).font(.title3.bold()).padding(.vertical, 4) }
+            nextButton.padding(.vertical, 6)
             if report.isPlayable, !report.warnings.isEmpty {
                 NavigationLink(value: EditRoute.validation) {
-                    Label("気をつける所が \(report.warnings.count) つあります", systemImage: "info.circle").font(.subheadline)
+                    Label("気をつける所が \(report.warnings.count) つ", systemImage: "info.circle").font(.subheadline)
                 }
             }
+        }
+    }
+
+    /// 次にやること 1 つだけを大きなボタンにする：直す → 置く → 地図を保存 → 試しに遊ぶ
+    @ViewBuilder
+    private var nextButton: some View {
+        let unplaced = model.course.places.filter { !CreationGuide.isPlaced($0.id, course: model.course, ar: ar) }
+        if !report.isPlayable {
+            Label("下の赤い所を直そう", systemImage: "wrench.and.screwdriver.fill").font(.headline).foregroundStyle(PlayStyle.redText)
+        } else if ar.isSupported, let first = unplaced.first {
+            NavigationLink(value: EditRoute.placement(first.id)) {
+                Label("部屋に置こう（あと \(unplaced.count)）", systemImage: "mappin.and.ellipse").font(.headline).foregroundStyle(PlayStyle.goldText)
+            }
+        } else if ar.isSupported, !store.hasWorldMap(model.course.id) {
+            NavigationLink(value: EditRoute.placement(nil)) {
+                Label("部屋の地図を保存しよう", systemImage: "map.fill").font(.headline).foregroundStyle(PlayStyle.goldText)
+            }
+        }
+        if report.isPlayable {
+            Button { tryPlay() } label: { Label("試しに遊ぶ", systemImage: "play.fill") }
+                .buttonStyle(PrimaryButtonStyle())
         }
     }
 
@@ -282,7 +285,7 @@ struct CourseInfoView: View {
                 Text("例：消えた宝箱の鍵")
             }
             Section {
-                TextField("物語", text: $model.course.story, axis: .vertical)
+                TextField("ここに物語を書く", text: $model.course.story, axis: .vertical)
                     .lineLimit(3...8)
             } header: {
                 Text("物語")
