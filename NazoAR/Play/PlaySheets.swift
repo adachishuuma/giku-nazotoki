@@ -34,6 +34,11 @@ struct QuestionSheet: View {
                         .lineSpacing(8)
                         .multilineTextAlignment(.center)
                         .fixedSize(horizontal: false, vertical: true)
+                    if let p = q?.prompt.puzzle {
+                        PuzzleView(puzzle: p, marks: solved ? nil : Binding(
+                            get: { vm.puzzleMarks[questionID] ?? [:] }, set: { vm.puzzleMarks[questionID] = $0 }
+                        ))
+                    }
                     if q?.kind == .gimmick && !solved {
                         Text("部屋に ひみつが かくれているかも…").font(.footnote)
                     }

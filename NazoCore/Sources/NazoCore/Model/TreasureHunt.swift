@@ -44,12 +44,24 @@ public enum TreasureHunt: String, CaseIterable, Sendable {
         Question(id: "q_\(n)", title: title, prompt: Prompt(text: text), answers: [answer], hints: hints, place: "p_\(n)")
     }
 
+    private static func question(_ n: Int, _ title: String, _ d: PuzzleDraft) -> Question {
+        Question(id: "q_\(n)", title: title, prompt: Prompt(text: d.text, puzzle: d.puzzle), answers: [d.answer], hints: d.hints, place: "p_\(n)")
+    }
+
+    private static func paper(_ n: Int, _ title: String, _ recipe: PuzzleRecipe) -> Question {
+        question(n, title, try! PuzzleMaker.make(recipe))  // 決まった中身なので失敗しない（テストで確かめる）
+    }
+
+    private static func card(_ n: Int, _ title: String, _ id: String) -> Question {
+        question(n, title, PuzzleLibrary.cards.first { $0.id == id }!.draft)
+    }
+
     private static let turn1 = Turn(
         id: "t_1", title: "ターン1",
         questions: [
-            question(1, "小問A", "わると、中から まるくて黄色いものが出てくる、白い食べものは？", "たまご", ["ニワトリがうむよ", "た○ご"]),
-            question(2, "小問B", "雨の日に ひらいて、晴れの日は とじているものは？", "かさ", ["げんかんに あるかも", "か○"]),
-            question(3, "小問C", "鳥や ひこうきが とぶ、上にひろがる 青いものは？", "そら", ["外に出て 上を見てみよう", "そ○"]),
+            paper(1, "小問A", PuzzleRecipe(.pictures, answer: "たまご", seed: 2)),
+            paper(2, "小問B", PuzzleRecipe(.rooms, answer: "かさ", seed: 1)),
+            card(3, "小問C", "doremi"),
         ],
         join: JoinRule([JoinPick(question: "q_1", index: 1), JoinPick(question: "q_2", index: 1), JoinPick(question: "q_3", index: 2)]),
         answers: ["たから"], onSolved: [.nextTurn])
@@ -57,9 +69,9 @@ public enum TreasureHunt: String, CaseIterable, Sendable {
     private static let turn2 = Turn(
         id: "t_2", title: "ターン2",
         questions: [
-            question(4, "小問D", "夜の空で きらきら光る、小さなものは？", "ほし", ["昼間は 見えないよ", "ほ○"]),
+            paper(4, "小問D", PuzzleRecipe(.shift, answer: "ほし", seed: 1)),
             question(5, "小問E", "しょっぱい水が いっぱい。船がうかぶ 広い所は？", "うみ", ["夏に 泳ぎに行くよ", "う○"]),
-            question(6, "小問F", "夏に、はねを くるくる回して 風をおくるものは？", "せんぷうき", ["電気で うごくよ", "せん○うき"]),
+            paper(6, "小問F", PuzzleRecipe(.maze, answer: "せんぷうき", seed: 1)),
         ],
         join: JoinRule([JoinPick(question: "q_4", index: 1), JoinPick(question: "q_5", index: 1),
                         JoinPick(question: "q_6", index: 1), JoinPick(question: "q_6", index: 5)]),

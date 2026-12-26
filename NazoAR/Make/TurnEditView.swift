@@ -253,9 +253,11 @@ private struct QuestionFields: View {
             .pickerStyle(.segmented)
         }
         Section("問題") {
-            TextField("問題の文", text: $prompt.text, axis: .vertical).lineLimit(2...6)
+            TextField("問題の文", text: $prompt.text, axis: .vertical)
+                .lineLimit(2...6)
             TextField("絵文字（任意）", text: Binding(get: { prompt.emoji ?? "" }, set: { prompt.emoji = $0.isEmpty ? nil : $0 }))
         }
+        PuzzleSection(turn: model.course.turn(containing: questionID), questionID: questionID, prompt: $prompt, answers: $answers, hints: $hints)
         Section {
             TextField("正解（、で区切ると別の書き方も）", text: Binding(
                 get: { answers.joined(separator: "、") }, set: { answers = EditorModel.split($0) }

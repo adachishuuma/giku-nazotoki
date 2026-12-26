@@ -28,7 +28,8 @@ struct PlayRootView: View {
             switch sheet {
             case .question(let id):
                 QuestionSheet(vm: vm, questionID: id)
-                    .presentationDetents([.medium, .large])
+                    // 暗号の紙は背が高いので、はじめから大きく開く
+                    .presentationDetents(vm.displayQuestion(id)?.prompt.puzzle == nil ? [.medium, .large] : [.large])
             case .inventory:
                 InventorySheet(vm: vm)
                     .presentationDetents([.large])

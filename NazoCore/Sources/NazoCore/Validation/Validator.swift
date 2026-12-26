@@ -341,6 +341,12 @@ private struct Checker {
     // MARK: 注意
 
     mutating func checkWarnings() {
+        // 暗号の紙と正解のずれ（正解だけ直した）
+        for q in course.turns.flatMap(\.questions) + [course.finale.asQuestion] {
+            if let p = q.prompt.puzzle, !p.matches(q.answers) {
+                warn(questionLocation(q.id), "暗号の紙を解くと「\(p.recipe.answer)」になりますが、正解とちがいます。紙を作り直してください")
+            }
+        }
         // 使う・取る・渡すアイテム
         var given = Set<String>(), taken: [String: String] = [:], usedItems = Set<String>()
         var usedPlaces = Set<String>(), setFlags = Set<String>(), usedFlags = Set<String>()

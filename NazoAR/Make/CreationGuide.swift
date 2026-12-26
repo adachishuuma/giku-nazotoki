@@ -33,14 +33,14 @@ enum CreationGuide {
     /// 問題と正解が書けているか（仕掛けの小問は、答えを出す仕掛けも）
     static func isThought(_ q: Question) -> Bool {
         let prompt = q.prompt.text.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !placeholderPrompts.contains(prompt), let a = q.answers.first, !placeholderAnswers.contains(a) else { return false }
+        guard q.prompt.puzzle != nil || !placeholderPrompts.contains(prompt), let a = q.answers.first, !placeholderAnswers.contains(a) else { return false }
         return q.kind == .solve || q.gimmick != nil
     }
 
     /// 何が足りないか（小問の画面の上に出す）
     static func missing(_ q: Question) -> [String] {
         var list: [String] = []
-        if placeholderPrompts.contains(q.prompt.text.trimmingCharacters(in: .whitespacesAndNewlines)) { list.append("問題の文") }
+        if q.prompt.puzzle == nil, placeholderPrompts.contains(q.prompt.text.trimmingCharacters(in: .whitespacesAndNewlines)) { list.append("問題の文") }
         if q.answers.first.map({ placeholderAnswers.contains($0) }) ?? true { list.append("正解") }
         if q.kind == .gimmick, q.gimmick == nil { list.append("答えを出す仕掛け") }
         return list

@@ -76,6 +76,8 @@ final class PlayViewModel {
     var memoTab: MemoTab = .map
     /// ノートの上に出しておく謎
     var noteQuestion: String?
+    /// 暗号の紙に書きこんだもの（数独の数字・迷路の色）。遊んでいる間だけ覚える
+    var puzzleMarks: [String: [Int: Int]] = [:]
     /// 仕掛けで謎が出た時刻。出したタップで、そのままカードまで開いてしまわないように
     @ObservationIgnored private var revealedAt = Date.distantPast
     /// まちがえるたびに増える（謎カードを揺らす）
@@ -131,6 +133,7 @@ final class PlayViewModel {
         store.deleteSave(course.id)
         store.deleteNote(course.id)
         noteQuestion = nil
+        puzzleMarks = [:]
         memoTab = .map
         save = SaveFile(state: .initial(for: course, startedAt: Date()))
     }

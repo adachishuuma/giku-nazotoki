@@ -52,6 +52,15 @@ struct NotebookView: View {
                 }
                 .padding(10)
                 .background(Color(.secondarySystemBackground), in: RoundedRectangle(cornerRadius: 12))
+                if let p = q.prompt.puzzle {
+                    // 紙を見ながら書けるように、小さくしてノートの上に出す（大きい紙は中で動かせる）
+                    ScrollView {
+                        PuzzleView(puzzle: p, side: 26).padding(10).frame(maxWidth: .infinity)
+                    }
+                    .frame(maxHeight: 210)
+                    .fixedSize(horizontal: false, vertical: true)
+                    .background(MapPaper.base, in: RoundedRectangle(cornerRadius: 12))
+                }
             }
             CanvasView(canvas: canvas, data: vm.noteData, tool: tool.pkTool) { vm.saveNote($0) }
                 .background { NotePaper() }

@@ -163,16 +163,19 @@ public enum QuestionKind: String, Codable, Sendable {
     case gimmick
 }
 
-/// 問題の中身：文、画像（任意）、絵文字（任意）。
+/// 問題の中身：文、画像（任意）、絵文字（任意）、暗号の紙（任意）。
 public struct Prompt: Codable, Equatable, Sendable {
     public var text: String
     public var image: String?
     public var emoji: String?
+    /// 暗号の紙（任意）
+    public var puzzle: Puzzle?
 
-    public init(text: String, image: String? = nil, emoji: String? = nil) {
+    public init(text: String, image: String? = nil, emoji: String? = nil, puzzle: Puzzle? = nil) {
         self.text = text
         self.image = image
         self.emoji = emoji
+        self.puzzle = puzzle
     }
 }
 

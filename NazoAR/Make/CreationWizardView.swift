@@ -382,6 +382,7 @@ private struct WizardQuestionForm: View {
                 ), axis: .vertical)
                 .lineLimit(2...6)
             }
+            PuzzleSection(turn: model.course.turn(containing: question.id), questionID: question.id, prompt: $question.prompt, answers: $question.answers, hints: $question.hints)
             WizardAnswerSection(answers: $question.answers, hints: $question.hints)
             if question.kind == .gimmick {
                 WizardGimmickSection(model: model, gimmick: $question.gimmick)
@@ -610,6 +611,7 @@ private struct WizardFinaleForm: View {
             } footer: {
                 Text("大謎は最後の謎。それまでの謎や置き場所を伏線として使おう。")
             }
+            PuzzleSection(questionID: model.course.finale.id, prompt: f.prompt, answers: f.answers, hints: f.hints)
             WizardAnswerSection(answers: f.answers, hints: f.hints)
             Section("伏線として使うもの（なくてもよい）") {
                 ForEach(candidates, id: \.id) { c in
