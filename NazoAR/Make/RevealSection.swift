@@ -10,6 +10,8 @@ extension RevealStyle {
         case .chest: "shippingbox.fill"
         case .keyChest: "key.fill"
         case .dark: "lightbulb.fill"
+        case .blacklight: "flashlight.on.fill"
+        case .mirror: "rectangle.portrait.on.rectangle.portrait.angled"
         }
     }
 
@@ -21,6 +23,7 @@ extension RevealStyle {
         case .chest: "宝箱をタップすると出る"
         case .keyChest: "カギで宝箱を開けると出る"
         case .dark: "まっくらな部屋で あかりをつけると出る"
+        default: "\(tool?.name ?? "道具")を使うと出る（\(tool?.use ?? "")）"
         }
     }
 }
@@ -35,6 +38,7 @@ extension RevealStyle {
         case .chest: "宝箱"
         case .keyChest: "カギの宝箱"
         case .dark: "まっくら部屋"
+        default: tool?.name ?? ""
         }
     }
 }
@@ -55,11 +59,21 @@ struct RevealSection: View {
             let plain = questionID == course.finale.id ? "ターンが全部終わったら出る" : "そのまま出る（小さな光を探す）"
             LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: 8), count: 3), spacing: 8) {
                 tile(icon: "sparkle", title: "そのまま", detail: plain, selected: reveal == nil && handMade == nil) { set(nil) }
-                ForEach(RevealStyle.allCases, id: \.self) { s in
+                ForEach(RevealStyle.allCases.filter { $0.tool == nil }, id: \.self) { s in
                     tile(icon: s.icon, title: s.shortLabel, detail: s.label, selected: reveal?.style == s) {
                         guard reveal?.style != s else { return }
                         // カギの宝箱は、はじめはカギを部屋に隠す（遊ぶ人が探して拾う）
                         set(Reveal(s, keyPlace: s == .keyChest ? keyPlaceID() : nil))
+                    }
+                }
+            }
+            .padding(.vertical, 4)
+            Text("道具を使うと出る").font(.caption.bold()).foregroundStyle(.secondary)
+            LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: 8), count: 3), spacing: 8) {
+                ForEach(RevealStyle.allCases.filter { $0.tool != nil }, id: \.self) { s in
+                    tile(icon: s.icon, title: s.shortLabel, detail: s.label, selected: reveal?.style == s) {
+                        guard reveal?.style != s else { return }
+                        set(Reveal(s))
                     }
                 }
             }
@@ -107,6 +121,12 @@ struct RevealSection: View {
                 Text("こまったときの ヒント")
             } footer: {
                 Text("ヒントを開いたときだけ見えます。1つ目は場所の名前、2つ目がこのことばです。")
+            }
+        }
+        if let tool = reveal?.style.tool {
+            Section {
+                Label("遊ぶ人は、はじめから\(tool.emoji) \(tool.name)を持っています。この場所で使うと謎が出ます。", systemImage: "info.circle")
+                    .font(.footnote).foregroundStyle(.secondary)
             }
         }
         if let reveal, reveal.style == .keyChest {

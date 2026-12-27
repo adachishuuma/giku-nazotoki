@@ -10,10 +10,11 @@ struct TreasureTests {
         case .rub: .rub(target: p, count: 3)
         case .approach: .approach(target: p, distance: 0.4)
         case .chest, .keyChest, .dark: .tap(target: p)
+        default: .use(item: style.tool!.itemID, target: p)
         }
     }
 
-    @Test("ことばが出て、動かすと謎が出て、ことばは消える", arguments: RevealStyle.allCases.filter { $0 != .keyChest })
+    @Test("ことばが出て、動かすと謎が出て、ことばは消える", arguments: RevealStyle.allCases.filter { $0 != .keyChest && $0.tool == nil })
     func reveal(style: RevealStyle) {
         var c = miniCourse(gimmicks: [], flags: [])
         c.turns[0].questions.removeLast()
@@ -30,7 +31,7 @@ struct TreasureTests {
         #expect(p.engine.guides(in: p.state).isEmpty)
         // やめると元に戻る
         c.setReveal(nil, for: "q1")
-        #expect(c.gimmicks.isEmpty && c.flags.isEmpty && c.question("q1")?.appearsWhen == nil)
+        #expect(c.gimmicks.allSatisfy { $0.id.hasPrefix("tool:") } && c.flags.isEmpty && c.question("q1")?.appearsWhen == nil)
     }
 
     @Test("置き場所のない謎には付けられない")
@@ -49,7 +50,7 @@ struct TreasureTests {
         var p = Player(c)
         p.send(.start)
         p.send(.answer(id: "q_1", text: "たまご"))
-        #expect(p.state.inventory == ["key:q_final"])
+        #expect(p.held == ["key:q_final"])
         c.removeQuestion("q_1")
         #expect(c.reveal(of: "q_final")?.keyFrom == [])
         #expect(!Validator.validate(c).isPlayable)
@@ -67,7 +68,7 @@ struct TreasureTests {
         #expect(p.state.visible.contains { $0.action == .show(place: "p_key", what: .item("key:q_final")) })
         #expect(p.engine.targets(in: p.state).tapGimmicks.contains("p_key"))
         p.send(.tap(target: "p_key"))
-        #expect(p.state.inventory == ["key:q_final"])
+        #expect(p.held == ["key:q_final"])
         #expect(!p.state.visible.contains { $0.action == .show(place: "p_key", what: .item("key:q_final")) })
         // 置き場所を消すと、部屋のカギも外れる
         c.places.removeAll { $0.id == "p_key" }
@@ -85,9 +86,9 @@ struct TreasureTests {
         p.send(.start)
         p.send(.answer(id: "q_1", text: "たまご"))
         p.send(.tap(target: "p_key"))
-        #expect(Set(p.state.inventory) == ["piece:q_final:1", "piece:q_final:2"])
+        #expect(Set(p.held) == ["piece:q_final:1", "piece:q_final:2"])
         p.send(.combine(items: ["piece:q_final:1", "piece:q_final:2"]))
-        #expect(p.state.inventory == ["key:q_final"])
+        #expect(p.held == ["key:q_final"])
     }
 
     @Test("あとの謎・自分はカギに選べない")
@@ -151,10 +152,10 @@ struct TreasureTests {
         #expect(status("q_final") == .gimmick)
         // 部屋に隠したカギのかけらを拾う
         p.send(.tap(target: "p_key"))
-        p.send(.combine(items: p.state.inventory))
-        #expect(p.state.inventory == ["key:q_final"])
+        p.send(.combine(items: p.held))
+        #expect(p.held == ["key:q_final"])
         p.send(.use(item: "key:q_final", target: "p_final"))
-        #expect(p.state.inventory.isEmpty && status("q_final") == .open)
+        #expect(p.held.isEmpty && status("q_final") == .open)
         p.send(.answer(id: "q_final", text: "7"))
         #expect(p.state.cleared)
 

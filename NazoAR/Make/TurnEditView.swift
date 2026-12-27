@@ -75,6 +75,18 @@ private struct TurnForm: View {
                 Text("文字の数はアプリが数えます。取り出しに使う答えはひらがなにしてね。")
             }
 
+            Section {
+                TextField(turn.clue == nil ? "例：印の文字を順につなぐと…？" : "例：空中ペンで結んだ線の先に、何が浮かぶ？", text: Binding(
+                    get: { turn.prompt ?? "" },
+                    set: { turn.prompt = $0.isEmpty ? nil : $0 }
+                ), axis: .vertical)
+                .lineLimit(2...5)
+            } header: {
+                Text("答えを入れるカードの問題文")
+            } footer: {
+                Text("書かなければ、決まった文を出します。")
+            }
+
             Section("ターンの答え") {
                 TextField("答え（、で区切ると別の書き方も）", text: Binding(
                     get: { turn.answers.joined(separator: "、") },
@@ -202,6 +214,7 @@ struct FinaleEditView: View {
             }
             QuestionFields(model: model, questionID: model.course.finale.id, title: f.title, kind: f.kind, prompt: f.prompt, answers: f.answers,
                            hints: f.hints, place: f.place, appearsWhen: f.appearsWhen, gimmick: f.gimmick)
+            TrailSection(model: model)
             Section {
                 ForEach(useCandidates, id: \.id) { c in
                     Toggle(c.label, isOn: Binding(
@@ -305,6 +318,7 @@ private struct QuestionFields: View {
             Text("置き場所を作ったら「この謎を部屋に置く」で、実際の部屋に置こう。")
         }
         RevealSection(model: model, questionID: questionID)
+        MemoSection(model: model, questionID: questionID)
         let flags = model.course.flags.filter { !Reveal.isTemplateFlag($0) }
         // 自分で組み立てた仕掛けを使う人だけに出す
         if kind == .gimmick || (!flags.isEmpty && model.course.reveal(of: questionID) == nil) {

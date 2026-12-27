@@ -96,12 +96,18 @@ public struct ItemDef: Codable, Equatable, Sendable {
     public var name: String
     public var icon: String
     public var model: String?
+    /// メモに書いてある文（メモのアイテムだけ。持ち物で読める）
+    public var text: String?
+    /// 部屋に置いてある場所（メモのアイテムだけ。タップすると拾える）
+    public var place: String?
 
-    public init(id: String, name: String, icon: String, model: String? = nil) {
+    public init(id: String, name: String, icon: String, model: String? = nil, text: String? = nil, place: String? = nil) {
         self.id = id
         self.name = name
         self.icon = icon
         self.model = model
+        self.text = text
+        self.place = place
     }
 }
 
@@ -114,14 +120,23 @@ public struct Turn: Codable, Equatable, Sendable {
     public var join: JoinRule
     public var answers: [String]
     public var onSolved: [Action]
+    /// ヒントの言葉（なしも可）。先に決めて、i 番目の小問の答えから i 番目の文字を取り出すと、この言葉になる。
+    /// これは答えではない。遊ぶ人はこの言葉をヒントにして解き（例：つなげろ → 空中ペンで光を結ぶ）、出てきた答え（answers）を打ち込む
+    public var clue: String?
+    /// ターンの答えを入れるカードに出す問題文（なしも可。なければアプリが決まった文を出す）。
+    /// 例：ヒントの言葉が分かったあと「空中ペンで結んだ線の先に、何が浮かぶ？」
+    public var prompt: String?
 
-    public init(id: String, title: String, questions: [Question], join: JoinRule, answers: [String], onSolved: [Action] = []) {
+    public init(id: String, title: String, questions: [Question], join: JoinRule, answers: [String], onSolved: [Action] = [],
+                clue: String? = nil, prompt: String? = nil) {
         self.id = id
         self.title = title
         self.questions = questions
         self.join = join
         self.answers = answers
         self.onSolved = onSolved
+        self.clue = clue
+        self.prompt = prompt
     }
 }
 

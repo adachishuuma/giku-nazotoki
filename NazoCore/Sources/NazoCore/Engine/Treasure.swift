@@ -98,7 +98,8 @@ extension Engine {
         for (i, t) in course.turns.enumerated() {
             list += t.questions.map { spot($0, kind: .question, reached: i <= current) }
             list.append(MapSpot(id: t.id, kind: .gate, status: state.isSolved(t.id) ? .solved : i == current ? .open : .fog,
-                                title: i <= current ? "\(t.title)の合言葉" : "？？？"))
+                                // ヒントの言葉のターンでは、並べた言葉は答えではないので「答え」と呼ぶ
+                                title: i <= current ? (t.clue == nil ? "\(t.title)の合言葉" : "\(t.title)の答え") : "？？？"))
         }
         list.append(spot(course.finale.asQuestion, kind: .finale, reached: state.currentTurn == nil))
         return list

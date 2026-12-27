@@ -6,6 +6,8 @@ struct Player {
     let engine: Engine
     var state: GameState
     var lastOutputs: [Output] = []
+    /// 持ち物のうち、道具（空中ペンなど、はじめから持っている物）を除いたもの
+    var held: [String] { state.inventory.filter { ToolKind(itemID: $0) == nil } }
     var lastLog: [String] = []
 
     init(_ course: Course) {

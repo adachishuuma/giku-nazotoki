@@ -17,6 +17,8 @@ final class PlayViewModel {
         case paused
         case cleared
         case timeUp
+        /// 合わない道具を使いすぎた
+        case gameOver
     }
 
     enum Sheet: Identifiable, Equatable {
@@ -25,6 +27,8 @@ final class PlayViewModel {
         case hint(String?)
         case memo
         case pause
+        /// 拾ったメモを読む（メモのアイテム ID）
+        case note(String)
 
         var id: String {
             switch self {
@@ -33,6 +37,7 @@ final class PlayViewModel {
             case .hint(let q): "hint:\(q ?? "")"
             case .memo: "memo"
             case .pause: "pause"
+            case .note(let id): "note:\(id)"
             }
         }
     }
@@ -70,6 +75,19 @@ final class PlayViewModel {
     @ObservationIgnored private var bannerQueue: [String] = []
     @ObservationIgnored private var bannerTask: Task<Void, Never>?
     /// 部屋の物に使うために持っているアイテム
+    /// ブラックライトで謎が浮かんだ回数。変わるたびに、画面を紫に光らせる
+    var uvFlash = 0
+    /// 空中ペンで画面に描いた線（2D。画面の座標）
+    var penStrokes: [[CGPoint]] = []
+    /// 空中ペンで光を結べた（線を金色に光らせて残す）
+    var penSuccess = false
+    /// 描いた線を消す予約を、新しく描いたら取り消すための番号
+    @ObservationIgnored private var penFadeID = 0
+    /// 1 本の線の中で、もうなぞった光（同じ光で何度も使わない）
+    @ObservationIgnored private var penTouched: [String] = []
+
+    /// 空中ペンを持っているか（指で画面に線を描ける）
+    var penMode: Bool { heldItem == ToolKind.airPen.itemID && !isTrial }
     var heldItem: String?
     var newItemDot = false
     /// 地図のシートで開いているページ
@@ -98,6 +116,9 @@ final class PlayViewModel {
     @ObservationIgnored private var alignTask: Task<Void, Never>?
 
     init(course: Course, store: CourseStore, ar: ARController) {
+        // 前に作ったコースでも、空中ペン（いつでも使える道具）を持って始められるように
+        var course = course
+        course.refreshTools()
         self.course = course
         self.store = store
         self.ar = ar
@@ -177,6 +198,12 @@ final class PlayViewModel {
     }
 
     private func finishAlign() {
+        // 途中保存がゲームオーバーなら、その画面から
+        if save.state.gameOver == true {
+            phase = .gameOver
+            ar.setCoaching(false)
+            return
+        }
         phase = .playing
         ar.setCoaching(false)
         if !save.started {
@@ -243,16 +270,21 @@ final class PlayViewModel {
 
     /// 結果ごとの反映（play-screens.md 3 章の表）
     private func reflect(_ outputs: [Output]) {
-        let lineDelay = outputs.reduce(0.0) { acc, o in
-            if case .action(.drawLines(let ps, let close), _, _) = o { return max(acc, ARController.lineDuration(ps, close: close)) }
-            return acc
-        }
+        // 線は 2D で、すぐ出す（立体の線を伸ばす待ち時間はない）
+        let lineDelay = outputs.contains { if case .action(.drawLines, _, _) = $0 { true } else { false } } ? 0.8 : 0.0
         for o in outputs {
             switch o {
             case .action(let a, _, _):
                 switch a {
                 case .message(let text):
                     enqueueBanner(text)
+                case .give(let item) where Course.isMemo(item):
+                    // メモは拾ったらすぐ読めるように開く（あとで持ち物からも読める）
+                    newItemDot = true
+                    Task { @MainActor [weak self] in
+                        try? await Task.sleep(for: .seconds(0.4))
+                        if self?.sheet == nil { self?.open(.note(item)) }
+                    }
                 case .give(let item):
                     enqueueBanner("\(course.item(item)?.name ?? item)を手に入れた")
                     newItemDot = true
@@ -264,6 +296,7 @@ final class PlayViewModel {
                     }
                 case .effect(let e, let place):
                     ar.playEffect(e, place: place)
+                    if e == .blacklight { uvFlash += 1 }
                 case .sound:
                     AudioServicesPlaySystemSound(1057)
                 case .haptic(let style):
@@ -272,7 +305,16 @@ final class PlayViewModel {
                     case .success: UINotificationFeedbackGenerator().notificationOccurred(.success)
                     case .error: UINotificationFeedbackGenerator().notificationOccurred(.error)
                     }
-                case .drawLines:
+                case .drawLines(let places, let close):
+                    // 空中ペンで描いた線を金色にして残す。タップで結んだときは、光と光を 2D の線でつなぐ
+                    penFadeID += 1
+                    if penStrokes.isEmpty {
+                        var points = places.compactMap { ar.screenPoint(of: $0) }
+                        if close, let first = points.first { points.append(first) }
+                        if points.count > 1 { penStrokes = [points] }
+                    }
+                    withAnimation(.easeOut(duration: 0.3)) { penSuccess = true }
+                    schedulePenFade(after: 6)
                     enqueueBanner("謎を置いていた場所が、光る線でつながった…")
                 case .nextTurn:
                     if let t = state.currentTurn, let turn = course.turn(t) {
@@ -310,6 +352,15 @@ final class PlayViewModel {
                 } else {
                     progressBadges[g] = ProgressBadge(label: badgeLabel(g), current: current, total: total)
                 }
+            case .wrongUse(let count, let limit):
+                UINotificationFeedbackGenerator().notificationOccurred(.error)
+                if count < limit {
+                    enqueueBanner("合わないみたい… あと \(limit - count) 回 まちがえると ゲームオーバー")
+                }
+            case .gameOver:
+                sheet = nil
+                heldItem = nil
+                phase = .gameOver
             case .chainLimitReached:
                 print("連鎖が上限を超えた")
             }
@@ -317,7 +368,8 @@ final class PlayViewModel {
     }
 
     private func badgeLabel(_ gimmick: String) -> String {
-        switch course.gimmick(gimmick)?.trigger {
+        if gimmick == "trail:connect" { return "光をつなぐ" }
+        return switch course.gimmick(gimmick)?.trigger {
         case .rub: "こする"
         case .tap: "タップ"
         case .peek: "覗く"
@@ -399,7 +451,11 @@ final class PlayViewModel {
     func tapped(_ place: String) {
         guard phase == .playing, sheet == nil, correct == nil, Date().timeIntervalSince(revealedAt) > 1 else { return }
         let here = engine.availableQuestions(in: state).filter { $0.place == place }
-        if let q = here.first(where: { !state.isSolved($0.id) }) ?? here.first {
+        // 解いた謎の光をタップして結んでいる間（場所を結ぶ）は、解いたカードを開き直さない
+        let connecting = !here.isEmpty && here.allSatisfy { state.isSolved($0.id) } && engine.targets(in: state).tapGimmicks.contains(place)
+        if connecting {
+            UIImpactFeedbackGenerator(style: .light).impactOccurred()
+        } else if let q = here.first(where: { !state.isSolved($0.id) }) ?? here.first {
             ar.openedCard = place
             open(.question(q.id))
         } else if banner == nil {
@@ -448,6 +504,13 @@ final class PlayViewModel {
     }
 
     func answer(_ id: String, text: String) {
+        // ヒントの言葉（例：つなげろ）を打ったときは、まちがいにせず、言葉のとおりにやるよう知らせる
+        if !state.isSolved(id), let clue = course.turn(id)?.clue, Answers.normalize(text) == Answers.normalize(clue) {
+            UIImpactFeedbackGenerator(style: .medium).impactOccurred()
+            enqueueBanner("「\(clue)」…これは答えではなく、ヒントみたいだ。言葉のとおりにやってみよう")
+            sheet = nil
+            return
+        }
         send(.answer(id: id, text: text))
     }
 
@@ -476,13 +539,75 @@ final class PlayViewModel {
         guard let item = heldItem else { return false }
         let before = state
         send(.use(item: item, target: place))
-        let happened = state != before
-        if happened {
-            heldItem = nil
+        // 合わない使い方は、エンジンが数えて知らせる（3 回でゲームオーバー）
+        let wrong = (state.wrongUses ?? 0) > (before.wrongUses ?? 0)
+        let happened = !wrong && state != before
+        if wrong {
+            return false
+        } else if happened {
+            // 道具は使ってもなくならないので、持ったままにする（空中ペンで続けて結べるように）
+            if ToolKind(itemID: item) == nil || !state.inventory.contains(item) { heldItem = nil }
+        } else if ToolKind(itemID: item)?.anytime == true {
+            // 空中ペンは、まちがいに数えない
+            UIImpactFeedbackGenerator(style: .light).impactOccurred()
+            enqueueBanner("空中に線を描いた…でも、何も起きない")
         } else {
             enqueueBanner("合わないみたい")
         }
         return happened
+    }
+
+    // MARK: 空中ペン（指で画面に描く）
+
+    func penBegan(at point: CGPoint) {
+        penFadeID += 1
+        if penSuccess {
+            penSuccess = false
+            penStrokes = []
+        }
+        penTouched = []
+        penStrokes.append([point])
+        penTouch(at: point)
+    }
+
+    func penMoved(to point: CGPoint) {
+        guard !penStrokes.isEmpty else { return }
+        penStrokes[penStrokes.count - 1].append(point)
+        penTouch(at: point)
+    }
+
+    func penEnded() {
+        if !penSuccess { schedulePenFade(after: 2.5) }
+    }
+
+    func clearPen() {
+        penFadeID += 1
+        penStrokes = []
+        penSuccess = false
+    }
+
+    /// 線が光の上を通ったら、その光に空中ペンを使う（同じ線の中では 1 回だけ）
+    private func penTouch(at point: CGPoint) {
+        let pen = ToolKind.airPen.itemID
+        guard phase == .playing, sheet == nil,
+              let place = ar.place(at: point, radius: 36, now: engine.useTargets(of: pen, in: state)),
+              penTouched.last != place else { return }
+        penTouched.append(place)
+        UIImpactFeedbackGenerator(style: .light).impactOccurred()
+        send(.use(item: pen, target: place))
+    }
+
+    private func schedulePenFade(after seconds: Double) {
+        penFadeID += 1
+        let id = penFadeID
+        Task { @MainActor [weak self] in
+            try? await Task.sleep(for: .seconds(seconds))
+            guard let self, self.penFadeID == id else { return }
+            withAnimation(.easeOut(duration: 0.8)) {
+                self.penStrokes = []
+                self.penSuccess = false
+            }
+        }
     }
 
     func drop(at point: CGPoint) {
@@ -553,7 +678,11 @@ final class PlayViewModel {
     func displayQuestion(_ id: String) -> Question? {
         if let q = course.question(id) { return q }
         guard let t = course.turn(id) else { return nil }
-        return Question(id: t.id, title: "\(t.title)の答え", prompt: Prompt(text: "「こたえ」の印の文字を順につなぐと…？"),
+        let written = t.prompt?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+        let text = !written.isEmpty ? written
+            : t.clue == nil ? "「こたえ」の印の文字を順につなぐと…？"
+            : "印の文字を順につなぐと、ヒントが出てくる。そのとおりにやって、出てきた答えは…？"
+        return Question(id: t.id, title: "\(t.title)の答え", prompt: Prompt(text: text),
                         answers: t.answers, hints: [])
     }
 

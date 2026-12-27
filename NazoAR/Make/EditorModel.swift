@@ -33,6 +33,7 @@ final class EditorModel {
         var c = course
         change(&c)
         c.refreshReveals()  // 「謎の出し方」の仕掛けを、いつも今の形に合わせておく
+        c.fitJoinPicks()  // 合言葉を先に決めたターンは、小問の答えに合わせてつなぎ方を直す
         course = c
     }
 

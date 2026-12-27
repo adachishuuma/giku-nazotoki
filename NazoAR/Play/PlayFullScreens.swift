@@ -218,6 +218,25 @@ struct ResultCard: View {
 
 // MARK: - 時間切れ（画面16）
 
+/// 合わない道具を使いすぎて、ゲームオーバー
+struct GameOverView: View {
+    var vm: PlayViewModel
+    var onClose: () -> Void
+
+    var body: some View {
+        ResultLayout {
+            Text("ゲームオーバー").font(.system(size: 30, weight: .bold)).foregroundStyle(PlayStyle.redText)
+            Text("合わない道具を \(Engine.maxWrongUses) 回 使ってしまった…\nどの道具を どこで使うか、よく考えよう。")
+                .multilineTextAlignment(.center)
+                .foregroundStyle(.secondary)
+            ResultCard(vm: vm)
+        } buttons: {
+            Button("最初からやり直す") { vm.restart() }.buttonStyle(PrimaryButtonStyle())
+            Button("閉じる", action: onClose).buttonStyle(TextButtonStyle())
+        }
+    }
+}
+
 struct TimeUpView: View {
     var vm: PlayViewModel
     var onClose: () -> Void

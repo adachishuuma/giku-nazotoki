@@ -439,6 +439,8 @@ public enum TextStyle: String, Codable, Sendable {
 
 public enum EffectKind: String, Codable, Sendable {
     case glow, shake, sparkle, open
+    /// ブラックライトを当てたように、紫の光で照らして見えないインクを浮かび上がらせる
+    case blacklight
 }
 
 public enum HapticStyle: String, Codable, Sendable {

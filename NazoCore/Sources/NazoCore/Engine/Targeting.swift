@@ -50,6 +50,8 @@ extension Engine {
         return course.gimmicks.filter { isReady($0, in: state) }.reduce(into: []) { set, g in
             if case .slots(let map) = g.memory {
                 set.formUnion(map.keys.filter { map[$0] == item })
+            } else if case .sequence(let steps, _)? = g.memory {
+                for case .use(item, let p) in steps { set.insert(p) }
             } else if case .use(item, let p) = g.trigger {
                 set.insert(p)
             }

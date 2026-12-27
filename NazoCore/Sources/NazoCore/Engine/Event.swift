@@ -91,6 +91,10 @@ public enum Output: Equatable, Sendable {
     case answerJudged(id: String, correct: Bool)
     /// 小問・ターン・大謎が解けた
     case solved(id: String)
+    /// アイテムを合わない所に使った（count 回目。limit 回でゲームオーバー）
+    case wrongUse(count: Int, limit: Int)
+    /// まちがった使い方が多すぎて、ゲームオーバー
+    case gameOver
     /// 記憶の途中経過（例：こする 3/8）
     case progress(gimmick: String, current: Int, total: Int)
     /// 連鎖が上限を超えて止めた

@@ -267,7 +267,11 @@ private struct Checker {
             }
             do {
                 let joined = try Answers.joined(t)
-                if let official = t.answers.first, Answers.normalize(official) != joined {
+                if let clue = t.clue {
+                    if Answers.normalize(clue) != joined {
+                        error(loc, "\(name(loc))のつなぎ方から出る「\(joined)」が、ヒントの言葉「\(clue)」と違います")
+                    }
+                } else if let official = t.answers.first, Answers.normalize(official) != joined {
                     error(loc, "\(name(loc))のつなぎ方から出る「\(joined)」が、正式な答え「\(official)」と違います")
                 }
             } catch {

@@ -148,3 +148,10 @@ ID に「:」が入る仕掛け・旗・アイテム（`show:q_1` など）は�
 - ます 1 つ：text・mark（すみの印）・tint（色）・edges（太い線を引く辺。t 上・r 右・b 下・l 左）。
 - kind：pictures 絵とます／shift 五十音ずらし／address 五十音の住所／rooms 文字の部屋／arrows 矢印／maze 迷路／tanuki たぬき／sudoku 数独／rule ひらめき（例からルールを見つける）。
 - 種類を足すときは PuzzleMaker に作り方を足し、PuzzleTests に「紙だけを見て解く」手順を足す。できた謎の一覧は PuzzleLibrary（中身はすべて自作。よその問題を写さない）。
+
+
+## 追加の項目（なしも可）
+
+- `Turn.clue`：ヒントの言葉。つなぎ方の結果はこの言葉になる。ターンの答え（answers）は、この言葉をヒントに解いて出てくる別の言葉。
+- `Turn.prompt`：ターンの答えを入れるカードに出す問題文。なければアプリが決まった文を出す。
+- `ItemDef.text` / `ItemDef.place`：メモのアイテム（id が `memo:` で始まる）だけが使う。text はメモの文、place は部屋に置く場所。

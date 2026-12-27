@@ -134,7 +134,6 @@ final class ARController {
     /// この距離まで近づくと暗くなる（★仮、m）
     static let darkDistance = 1.3
     @ObservationIgnored private var markerSelection: String?
-    @ObservationIgnored private var drawnLineKeys: Set<String> = []
 
     // こする
     @ObservationIgnored private var rubTarget: String?
@@ -524,7 +523,6 @@ final class ARController {
         anchorEntities = [:]
         contents = [:]
         billboards = []
-        drawnLineKeys = []
         for e in worldRoot.children { e.removeFromParent() }
     }
 
@@ -865,7 +863,8 @@ final class ARController {
                 guard let place = q.place else { continue }
                 let solved = input.state.isSolved(q.id)
                 let key = "q:\(q.id):\(solved)"
-                desired[key] = (place, { EntityFactory.light(solved: solved) }, true)
+                let uv = course.reveal(of: q.id)?.style == .blacklight
+                desired[key] = (place, { EntityFactory.light(solved: solved, uv: uv) }, true)
                 if let m = shaped[place] { heights[key] = m == "chest" ? 0.34 : 0.18 }
             }
             for entry in input.state.visible {
@@ -888,8 +887,9 @@ final class ARController {
                 case .magnify(let text, let place):
                     // 円の外ではとても小さくて読めない
                     desired[key] = (place, { EntityFactory.text(text, size: 0.006, color: .white) }, true)
-                case .drawLines(let places, let close):
-                    desired[key] = (nil, { [weak self] in self?.lines(places, close: close, key: key) ?? Entity() }, false)
+                case .drawLines:
+                    // 線は遊ぶ画面が 2D で描く（PenCanvas）。部屋の中に立体の線は出さない
+                    break
                 default:
                     break
                 }
@@ -934,43 +934,11 @@ final class ARController {
         return data + (entry.progress.map { String(format: "%.2f", $0) } ?? "")
     }
 
-    /// 置き場所を順につなぐ線。1 区間 0.6 秒で伸びる（初めて描くときだけ）
-    private func lines(_ places: [String], close: Bool, key: String) -> Entity {
-        let root = Entity()
-        var points = places.compactMap { anchorEntities[$0]?.position(relativeTo: nil) }
-        if close, let first = points.first { points.append(first) }
-        let animate = !drawnLineKeys.contains(key)
-        drawnLineKeys.insert(key)
-        for (i, p) in points.enumerated() {
-            let c = EntityFactory.corner()
-            c.position = p
-            if i > 0 {
-                let seg = EntityFactory.line(from: points[i - 1], to: p)
-                if animate {
-                    seg.isEnabled = false
-                    c.isEnabled = false
-                    Task { @MainActor in
-                        try? await Task.sleep(for: .seconds(0.6 * Double(i)))
-                        seg.isEnabled = true
-                        c.isEnabled = true
-                    }
-                }
-                root.addChild(seg)
-            }
-            root.addChild(c)
-        }
-        return root
-    }
-
-    /// 線を描き終わるまでの秒
-    static func lineDuration(_ places: [String], close: Bool) -> Double {
-        0.6 * Double(max(places.count - (close ? 0 : 1), 0))
-    }
-
     /// 見た目の効果（開く・光る・きらきら・揺れる）
     func playEffect(_ effect: EffectKind, place: String) {
         guard let anchor = anchorEntities[place] else { return }
         let targets = anchor.children.map { $0 }
+        if effect == .blacklight { uvSweep(on: anchor) }
         for e in targets {
             switch effect {
             case .open:
@@ -985,6 +953,8 @@ final class ARController {
                 e.findEntity(named: "dust")?.removeFromParent()
                 (e.findEntity(named: "lamp") as? ModelEntity)?.model?.materials = [EntityFactory.lampMaterial(on: true)]
                 pulse(e, scale: 1.25)
+            case .blacklight:
+                pulse(e, scale: 1.35)
             case .shake:
                 var t = e.transform
                 t.translation.x += 0.02
@@ -995,6 +965,42 @@ final class ARController {
                     e.move(to: back, relativeTo: e.parent, duration: 0.1)
                 }
             }
+        }
+    }
+
+    /// ブラックライトで照らす：紫の光のたまりが広がり、紫のライトが周りを照らして、ゆっくり消える
+    private func uvSweep(on anchor: Entity) {
+        let root = Entity()
+        root.position = [0, 0.06, 0]
+        let glow = EntityFactory.uvGlow()
+        glow.scale = [0.3, 0.3, 0.3]
+        root.addChild(glow)
+        var light = PointLightComponent(color: EntityFactory.uvColor, intensity: 0, attenuationRadius: 1.2)
+        light.attenuationRadius = 1.2
+        root.components.set(light)
+        // iOS 17 でも動くように、透け具合は材質で変える
+        let base = glow.model?.materials.first as? UnlitMaterial
+        anchor.addChild(root)
+        billboards.append(root)
+        Task { @MainActor in
+            let frames = 60  // 約 2 秒
+            for i in 0...frames {
+                let t = Float(i) / Float(frames)
+                // 0〜0.25 で広がって明るく、0.6 から消えていく
+                let grow = min(t / 0.25, 1)
+                let fade = t < 0.6 ? 1 : max(0, 1 - (t - 0.6) / 0.4)
+                let flicker: Float = t < 0.3 ? (i % 4 < 2 ? 1 : 0.75) : 1  // つける瞬間の、ちらつき
+                let s = 0.3 + 0.7 * grow
+                glow.scale = [s, s, s]
+                if var m = base {
+                    m.blending = .transparent(opacity: .init(floatLiteral: grow * fade * flicker))
+                    glow.model?.materials = [m]
+                }
+                light.intensity = 9000 * grow * fade * flicker
+                root.components.set(light)
+                try? await Task.sleep(for: .milliseconds(33))
+            }
+            root.removeFromParent()
         }
     }
 

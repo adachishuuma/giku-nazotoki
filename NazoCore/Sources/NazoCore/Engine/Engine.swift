@@ -7,6 +7,8 @@ public struct Engine: Sendable {
     public let course: Course
     /// 連鎖の上限（段）
     public static let maxChainDepth = 16
+    /// 合わない使い方をこの回数したら、ゲームオーバー（人の判断：3 回）
+    public static let maxWrongUses = 3
 
     public init(course: Course) {
         self.course = course
@@ -62,6 +64,12 @@ struct Run {
             log.append("もう脱出しているので、できごと \(first.kind) は使わない")
             return
         }
+        if state.gameOver == true {
+            log.append("ゲームオーバーなので、できごと \(first.kind) は使わない")
+            return
+        }
+        let before = state
+        defer { countWrongUse(first, before: before) }
         queue = [(first, 0)]
         var i = 0
         while i < queue.count {
@@ -74,6 +82,20 @@ struct Run {
             }
             depth = item.depth
             handle(item.event)
+        }
+    }
+
+    /// 持っているアイテムを使ったのに、何も変わらなければ「合わない使い方」。決めた回数でゲームオーバー
+    private mutating func countWrongUse(_ event: Event, before: GameState) {
+        guard case .use(let item, _) = event, before.has(item), state == before else { return }
+        // いつでも使える道具（空中ペン）は、何も起きなくても、まちがいに数えない
+        if ToolKind(itemID: item)?.anytime == true { return }
+        let count = (state.wrongUses ?? 0) + 1
+        state.wrongUses = count
+        outputs.append(.wrongUse(count: count, limit: Engine.maxWrongUses))
+        if count >= Engine.maxWrongUses {
+            state.gameOver = true
+            outputs.append(.gameOver)
         }
     }
 
