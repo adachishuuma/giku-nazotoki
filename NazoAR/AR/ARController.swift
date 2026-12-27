@@ -82,6 +82,8 @@ final class ARController {
     private(set) var canPlaceNow = false
     /// 作るとき：「ここに置く」で置かれる面の種類（机・床・壁・まだ見つけていない面）
     private(set) var aimSurface: AimSurface?
+    /// 手元に置くとき：真下の面がスマホから何 cm 下か（見つからなければ nil）
+    private(set) var aimDropCm: Int?
     /// 遊ぶとき：見つめる・近づくの「あと少し」（照準の輪に出す）
     private(set) var sensing: Sensing?
     /// 遊んでいる間だけ true（一時停止・シートの間は false）
@@ -436,8 +438,8 @@ final class ARController {
                 updatePlaneVisual(plane)
             }
         }
-        // まとめられて消えた面の色を外す。面に置くときだけ見せる（手元に置くときは要らない）
-        let showPlanes = mode == .make && placementPreview?.mode == .surface
+        // まとめられて消えた面の色を外す。置く画面でだけ見せる（机を面として見つけたかが分かるように）
+        let showPlanes = mode == .make && placementPreview != nil
         let planeIDs = Set(anchors.compactMap { ($0 as? ARPlaneAnchor)?.identifier })
         for (id, v) in planeVisuals {
             if !planeIDs.contains(id) {
@@ -495,7 +497,7 @@ final class ARController {
         board.position = [plane.center.x, 0.002, plane.center.z]
         board.orientation = simd_quatf(angle: plane.planeExtent.rotationOnYAxis, axis: [0, 1, 0])
         anchor.addChild(board)
-        anchor.isEnabled = mode == .make && placementPreview?.mode == .surface
+        anchor.isEnabled = mode == .make && placementPreview != nil
         arView.scene.addAnchor(anchor)
         planeVisuals[plane.identifier] = (anchor, shape)
     }
@@ -556,8 +558,13 @@ final class ARController {
             return surfaceHit()?.transform
         case .forward, .hand:
             let forward = -SIMD3<Float>(cam.columns.2.x, cam.columns.2.y, cam.columns.2.z)
-            let position = cam.translation + (mode == .forward ? forward * forwardMeters : .zero)
+            var position = cam.translation + (mode == .forward ? forward * forwardMeters : .zero)
+            // 手元：スマホの真下の面（机など）に置く。面が見つからなければ、スマホの位置
+            if mode == .hand, let below = belowHit(frame: frame) { position = below.position }
+            // スマホを寝かせて下に向けているときは、前の向きが決まらないので、スマホの上の辺の向きを使う
+            let top = -SIMD3<Float>(cam.columns.0.x, cam.columns.0.y, cam.columns.0.z)
             var flat = SIMD3<Float>(forward.x, 0, forward.z)
+            if simd_length(flat) < 0.3 { flat = SIMD3(top.x, 0, top.z) }
             flat = simd_length(flat) > 0.001 ? simd_normalize(flat) : [0, 0, -1]
             // -Z を前に向ける
             let yaw = atan2(-flat.x, -flat.z)
@@ -565,6 +572,22 @@ final class ARController {
             t.columns.3 = SIMD4(position, 1)
             return t
         }
+    }
+
+    /// スマホの真下にある横の面。見つけた面（机など）を先にし、なければ推し量った面。
+    /// drop はスマホから何 m 下か
+    private func belowHit(frame: ARFrame) -> (position: SIMD3<Float>, surface: AimSurface, drop: Float)? {
+        let origin = frame.camera.transform.translation
+        let down = SIMD3<Float>(0, -1, 0)
+        for target in [ARRaycastQuery.Target.existingPlaneGeometry, .estimatedPlane] {
+            let query = ARRaycastQuery(origin: origin, direction: down, allowing: target, alignment: .horizontal)
+            if let hit = arView.session.raycast(query).first {
+                let p = hit.worldTransform.translation
+                let kind = (hit.anchor as? ARPlaneAnchor).map(surface(of:)) ?? .estimated
+                return (p, kind, origin.y - p.y)
+            }
+        }
+        return nil
     }
 
     /// 画面の真ん中の先にある面。見つけた面（机など）を先にする。
@@ -588,15 +611,26 @@ final class ARController {
             if previewEntity.isEnabled { previewEntity.isEnabled = false }
             if canPlaceNow { canPlaceNow = false }
             if aimSurface != nil { aimSurface = nil }
+            if aimDropCm != nil { aimDropCm = nil }
             return
         }
-        let aim = preview.mode == .surface ? surfaceHit()?.surface : nil
+        var aim: AimSurface?
+        var drop: Int?
+        switch preview.mode {
+        case .surface: aim = surfaceHit()?.surface
+        case .hand:
+            if let below = belowHit(frame: frame) {
+                aim = below.surface
+                drop = Int((below.drop * 100 / 5).rounded()) * 5  // 5cm きざみ（細かく変わると画面が重い）
+            }
+        case .forward: break
+        }
         if aimSurface != aim { aimSurface = aim }
-        // 手元はスマホそのものの位置なので、目印は出さない（置けるのは常に）
+        if aimDropCm != drop { aimDropCm = drop }
         let t = targetTransform(mode: preview.mode, forwardMeters: preview.forwardMeters, frame: frame)
         let can = t != nil && tracking == .normal
         if canPlaceNow != can { canPlaceNow = can }
-        if let t, preview.mode != .hand {
+        if let t {
             previewEntity.setTransformMatrix(t, relativeTo: nil)
             if !previewEntity.isEnabled { previewEntity.isEnabled = true }
         } else if previewEntity.isEnabled {

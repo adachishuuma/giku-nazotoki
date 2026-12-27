@@ -123,8 +123,17 @@ struct PlacementView: View {
 
     /// 面に置くとき、どの面に置かれるかを上に出す。机の上のつもりが床に置かれるのを防ぐ
     private var surfaceText: (text: String, warn: Bool)? {
-        guard ar.isSupported, mode == .surface, !mapOnly, ar.tracking == .normal else { return nil }
+        guard ar.isSupported, !mapOnly, ar.tracking == .normal else { return nil }
         guard !selectedIsPlaced || adjusting else { return nil }
+        if mode == .hand {
+            guard let cm = ar.aimDropCm else { return ("真下に面が見つかりません。このまま押すと、スマホの位置に置きます", true) }
+            let how = cm <= 5 ? "" : "（スマホの \(cm)cm 下）"
+            switch ar.aimSurface {
+            case .table: return ("真下の 机・台に置きます\(how)", false)
+            case .floor: return ("真下の 床に置きます\(how)", false)
+            default: return ("真下に置きます\(how)。机のつもりで床になっていたら、机をゆっくり映してね", cm > 60)
+            }
+        }
         switch ar.aimSurface {
         case .table: return ("机・台の面に置きます（金色の面）", false)
         case .floor: return ("床に置きます（青い面）", false)
@@ -184,7 +193,7 @@ struct PlacementView: View {
                 }
             }
             if !selectedIsPlaced {
-                Text("スマホを、謎を置きたい所まで持っていって押してね（机の上なら、スマホを机に置くくらいの所）")
+                Text("置きたい所の上に、スマホをかざして押してね。真下の面（机・床）に置かれます。画面を上に向けて持つと、黄色の輪で置く所が見えます")
                     .font(PlayStyle.small).foregroundStyle(.secondary)
                     .frame(maxWidth: .infinity, alignment: .leading)
                 Button("ここに置く") { place() }
