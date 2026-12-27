@@ -72,6 +72,22 @@ struct TargetingTests {
         #expect(p.engine.targets(in: p.state).tapGimmicks == ["p3"])
     }
 
+    @Test("見つめる秒数と近づく距離を、場所ごとに返す。動き終わったら消える")
+    func lookAndApproach() {
+        var p = Player(miniCourse(gimmicks: [
+            Gimmick(id: "g1", title: "", trigger: .lookAt(target: "p1", seconds: 3), actions: [.setFlag(flag: "f", value: true)]),
+            Gimmick(id: "g2", title: "", trigger: .lookAt(target: "p1", seconds: 2), actions: [.setFlag(flag: "g", value: true)]),
+            Gimmick(id: "g3", title: "", trigger: .approach(target: "p2", distance: 0.5),
+                    memory: .sequence(steps: [.approach(target: "p2", distance: 0.5), .approach(target: "p3", distance: 0.8)], resetOnMiss: false),
+                    actions: [.setFlag(flag: "f", value: true)]),
+        ]))
+        let t = p.engine.targets(in: p.state)
+        #expect(t.lookSeconds == ["p1": 2])
+        #expect(t.approachDistance == ["p2": 0.5, "p3": 0.8])
+        p.send(.lookAt(target: "p1", seconds: 2))
+        #expect(p.engine.targets(in: p.state).lookSeconds == ["p1": 3])
+    }
+
     @Test("指の下の物を先に、なければ近くの物を選ぶ")
     func pick() {
         #expect(PlacePicker.pick(direct: ["a"], near: ["b"], now: ["a", "b"]) == "a")

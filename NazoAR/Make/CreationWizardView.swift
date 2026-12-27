@@ -15,6 +15,8 @@ enum WizardPage: Hashable {
     case story
     case question(String, QuestionStep)
     case place(String)
+    /// カギの宝箱で、カギを部屋に隠すとき、そのカギを置く（謎の ID）
+    case keyPlace(String)
     case join(String)
     case finale(QuestionStep)
     case finalePlace
@@ -24,7 +26,7 @@ enum WizardPage: Hashable {
     /// カメラの映像を出すページか
     var usesCamera: Bool {
         switch self {
-        case .place, .finalePlace, .map: true
+        case .place, .keyPlace, .finalePlace, .map: true
         default: false
         }
     }
@@ -104,11 +106,16 @@ struct CreationWizardView: View {
         }
         var list: [WizardPage] = [.intro, .title, .story]
         for t in c.turns {
-            for q in t.questions { list += steps(q.kind).map { .question(q.id, $0) } + [.place(q.id)] }
+            for q in t.questions { list += steps(q.kind).map { .question(q.id, $0) } + [.place(q.id)] + keyPage(q.id) }
             list.append(.join(t.id))
         }
-        list += steps(c.finale.asQuestion.kind).map { .finale($0) } + [.finalePlace, .map, .check]
+        list += steps(c.finale.asQuestion.kind).map { .finale($0) } + [.finalePlace] + keyPage(c.finale.id) + [.map, .check]
         return list
+
+        /// カギを部屋に隠す宝箱なら、カギを置くページ
+        func keyPage(_ id: String) -> [WizardPage] {
+            c.reveal(of: id)?.keyPlace == nil ? [] : [.keyPlace(id)]
+        }
     }
 
     private func firstUndone(_ pages: [WizardPage]) -> WizardPage {
@@ -124,7 +131,7 @@ struct CreationWizardView: View {
             case .story: pages[index] == .intro && isDone(.story)
             case .question(let id, let step): !isSame(pages[index], question: id) && (step == .prompt ? isThought(id) : true)
             case .finale(let step): !isFinale(pages[index]) && (step == .prompt ? CreationGuide.isThought(model.course.finale.asQuestion) : true)
-            case .place, .finalePlace, .join, .map: isDone(pages[i])
+            case .place, .keyPlace, .finalePlace, .join, .map: isDone(pages[i])
             default: false
             }
             if !skip { break }
@@ -157,11 +164,13 @@ struct CreationWizardView: View {
         for t in c.turns {
             for q in t.questions {
                 nodes.append(MapNode(id: q.id, label: q.title, icon: q.kind == .gimmick ? "gearshape.fill" : "questionmark.bubble.fill",
-                                     group: t.title, pages: pages.filter { isSame($0, question: q.id) } + [.place(q.id)]))
+                                     group: t.title, pages: pages.filter { isSame($0, question: q.id) } + [.place(q.id)]
+                                        + pages.filter { $0 == .keyPlace(q.id) }))
             }
             nodes.append(MapNode(id: "join:" + t.id, label: "答えをつなぐ", icon: "link", group: t.title, pages: [.join(t.id)]))
         }
-        nodes.append(MapNode(id: "finale", label: "大謎", icon: "flag.checkered", group: nil, pages: pages.filter(isFinale) + [.finalePlace]))
+        nodes.append(MapNode(id: "finale", label: "大謎", icon: "flag.checkered", group: nil, pages: pages.filter(isFinale) + [.finalePlace]
+                                + pages.filter { $0 == .keyPlace(c.finale.id) }))
         nodes.append(MapNode(id: "map", label: "部屋の地図", icon: "map.fill", group: nil, pages: [.map]))
         nodes.append(MapNode(id: "check", label: "完成", icon: "checkmark.seal.fill", group: nil, pages: [.check]))
         return nodes.map { n in
@@ -196,6 +205,8 @@ struct CreationWizardView: View {
             return c.question(id).map { step($0, s) } ?? true
         case .place(let id):
             return placed(c.question(id)?.place)
+        case .keyPlace(let id):
+            return placed(c.reveal(of: id)?.keyPlace)
         case .join(let id):
             guard let t = c.turn(id) else { return true }
             return Answers.joinMatchesOfficial(t) && !(t.answers.first.map { ["こ", ""].contains($0) } ?? true)
@@ -240,6 +251,7 @@ struct CreationWizardView: View {
         case .story: return ("book.fill", "物語を書こう")
         case .question(_, let s), .finale(let s): return step(s)
         case .place, .finalePlace: return ("mappin.and.ellipse", done ? "置けた！" : CameraTodo.place(ar: ar))
+        case .keyPlace: return ("key.fill", done ? "カギを隠せた！" : "宝箱のカギを、部屋のどこかに隠そう")
         case .join: return ("link", "文字をえらんで合言葉を作ろう")
         case .map: return ("map.fill", done ? "地図を保存できた！" : CameraTodo.map(ar: ar))
         case .check: return ("checkmark.seal.fill", done ? "完成！" : "赤い所をタップして直そう")
@@ -250,6 +262,7 @@ struct CreationWizardView: View {
     private func owner(_ page: WizardPage) -> String? {
         switch page {
         case .question(let id, _), .place(let id): model.course.question(id)?.title
+        case .keyPlace(let id): id == model.course.finale.id ? "大謎のカギ" : "\(model.course.question(id)?.title ?? "")のカギ"
         case .join(let id): model.course.turn(id)?.title
         case .finale, .finalePlace: "大謎"
         default: nil
@@ -350,6 +363,8 @@ struct CreationWizardView: View {
                 .id(page)
         case .place(let id):
             placeContent(model.course.question(id)?.place, key: id)
+        case .keyPlace(let id):
+            placeContent(model.course.reveal(of: id)?.keyPlace, key: "key:" + id)
         case .join(let id):
             if let t = model.turn(id) {
                 WizardJoinForm(model: model, turn: t, isLastTurn: model.course.turns.last?.id == id) { current = .question($0, .prompt) }

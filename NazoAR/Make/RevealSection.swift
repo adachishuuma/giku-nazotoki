@@ -56,13 +56,11 @@ struct RevealSection: View {
             LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: 8), count: 3), spacing: 8) {
                 tile(icon: "sparkle", title: "そのまま", detail: plain, selected: reveal == nil && handMade == nil) { set(nil) }
                 ForEach(RevealStyle.allCases, id: \.self) { s in
-                    let blocked = s == .keyChest && sources.isEmpty
-                    tile(icon: s.icon, title: s.shortLabel, detail: blocked ? "\(s.label)（前に謎がないので使えない）" : s.label, selected: reveal?.style == s) {
+                    tile(icon: s.icon, title: s.shortLabel, detail: s.label, selected: reveal?.style == s) {
                         guard reveal?.style != s else { return }
-                        set(Reveal(s, keyFrom: s == .keyChest ? sources.suffix(2).map(\.id) : []))
+                        // カギの宝箱は、はじめはカギを部屋に隠す（遊ぶ人が探して拾う）
+                        set(Reveal(s, keyPlace: s == .keyChest ? keyPlaceID() : nil))
                     }
-                    .disabled(blocked)
-                    .opacity(blocked ? 0.35 : 1)
                 }
             }
             .padding(.vertical, 4)
@@ -78,10 +76,10 @@ struct RevealSection: View {
         if let reveal, simple {
             DisclosureGroup("ことばとヒントを変える") {
                 TextField("なぞめいたことば", text: Binding(
-                    get: { reveal.guide }, set: { set(Reveal(reveal.style, guide: $0, hint: reveal.hint, keyFrom: reveal.keyFrom)) }
+                    get: { reveal.guide }, set: { set(reveal.with(guide: $0)) }
                 ), axis: .vertical)
                 TextField("ヒント", text: Binding(
-                    get: { reveal.hint }, set: { set(Reveal(reveal.style, guide: reveal.guide, hint: $0, keyFrom: reveal.keyFrom)) }
+                    get: { reveal.hint }, set: { set(reveal.with(hint: $0)) }
                 ), axis: .vertical)
             }
         }
@@ -89,7 +87,7 @@ struct RevealSection: View {
             Section {
                 TextField("例：\(reveal.style.defaultGuide)", text: Binding(
                     get: { reveal.guide },
-                    set: { set(Reveal(reveal.style, guide: $0, hint: reveal.hint, keyFrom: reveal.keyFrom)) }
+                    set: { set(reveal.with(guide: $0)) }
                 ), axis: .vertical)
                 .lineLimit(1...3)
             } header: {
@@ -102,7 +100,7 @@ struct RevealSection: View {
             Section {
                 TextField("例：\(reveal.style.defaultHint)", text: Binding(
                     get: { reveal.hint },
-                    set: { set(Reveal(reveal.style, guide: reveal.guide, hint: $0, keyFrom: reveal.keyFrom)) }
+                    set: { set(reveal.with(hint: $0)) }
                 ), axis: .vertical)
                 .lineLimit(1...3)
             } header: {
@@ -112,26 +110,47 @@ struct RevealSection: View {
             }
         }
         if let reveal, reveal.style == .keyChest {
+            let full = reveal.keySourceCount >= Reveal.maxKeySources
             Section {
+                row(icon: "key.fill", title: "部屋に隠す（遊ぶ人が探して拾う）", selected: reveal.keyPlace != nil) {
+                    set(reveal.with(keyPlace: .some(reveal.keyPlace == nil ? keyPlaceID() : nil)))
+                }
+                .disabled(reveal.keyPlace == nil && full)
+                if let kp = reveal.keyPlace {
+                    let placed = course.place(kp).map { $0.transform != Place.identity } ?? false
+                    NavigationLink(value: EditRoute.placement(kp)) {
+                        Label(placed ? "カギを置いた場所を直す（AR）" : "カギを部屋に置く（AR）",
+                              systemImage: placed ? "checkmark.circle.fill" : "mappin.and.ellipse")
+                            .foregroundStyle(placed ? PlayStyle.greenText : PlayStyle.goldText)
+                    }
+                }
                 ForEach(sources, id: \.id) { q in
                     let on = reveal.keyFrom.contains(q.id)
-                    row(icon: "puzzlepiece.fill", title: CreationGuide.location(of: q.id, in: course), selected: on) {
+                    row(icon: "puzzlepiece.fill", title: "謎を解くともらえる：" + CreationGuide.location(of: q.id, in: course), selected: on) {
                         let picked = sources.map(\.id).filter { $0 == q.id ? !on : reveal.keyFrom.contains($0) }
-                        set(Reveal(.keyChest, guide: reveal.guide, hint: reveal.hint, keyFrom: picked))
+                        set(reveal.with(keyFrom: picked))
                     }
-                    .disabled(!on && reveal.keyFrom.count >= Reveal.maxKeySources)
+                    .disabled(!on && full)
                 }
             } header: {
-                Text("カギは どの謎でもらえる？")
+                Text("カギは どこで手に入る？")
             } footer: {
-                if reveal.keyFrom.isEmpty {
-                    Text("1つ以上えらんでね。このままだと宝箱が開きません。").foregroundStyle(PlayStyle.redText)
-                } else {
-                    Text(reveal.keyFrom.count == 1 ? "この謎を解くと、カギがもらえます。"
-                         : "それぞれの謎で「カギのかけら」がもらえます。持ち物で \(reveal.keyFrom.count)つを合わせると、カギになります。")
+                switch reveal.keySourceCount {
+                case 0: Text("1つ以上えらんでね。このままだと宝箱が開きません。").foregroundStyle(PlayStyle.redText)
+                case 1: Text(reveal.keyPlace != nil ? "部屋に置いたカギを見つけてタップすると拾えます。拾ったカギは「部屋で使う」で宝箱へ。"
+                             : "この謎を解くと、カギがもらえます。")
+                default: Text("それぞれで「カギのかけら」が手に入ります。持ち物で \(reveal.keySourceCount)つを合わせると、カギになります。")
                 }
             }
         }
+    }
+
+    /// カギを隠す置き場所。前に作ったものがあれば使い回す
+    private func keyPlaceID() -> String {
+        let c = model.course
+        let name = questionID == c.finale.id ? "宝箱のカギ" : "\(c.question(questionID)?.title ?? "謎")のカギ"
+        if let old = c.places.first(where: { $0.label == name + "の場所" }) { return old.id }
+        return model.addPlace(label: name + "の場所")
     }
 
     private func set(_ reveal: Reveal?) {

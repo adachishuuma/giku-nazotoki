@@ -10,6 +10,10 @@ public struct PlaceTargets: Equatable, Sendable {
     public var hints: Set<String> = []
     public var look: Set<String> = []
     public var rub: Set<String> = []
+    /// 見つめると動く場所 → 見つめる秒数（いちばん短いもの）。画面で「あと少し」を見せるのに使う
+    public var lookSeconds: [String: Double] = [:]
+    /// 近づくと動く場所 → 近づく距離（m、いちばん遠いもの）
+    public var approachDistance: [String: Double] = [:]
 
     public var tap: Set<String> { cards.union(tapGimmicks) }
 
@@ -28,6 +32,13 @@ extension Engine {
             // 拡大も「見ている物」に対して行う
             for kind in ["lookAt", "pinch"] { t.look.formUnion(places(of: g, kind: kind, in: state)) }
             for case .lookingAt(let p) in g.conditions { t.look.insert(p) }
+            for (trigger, place) in waiting(g, in: state) {
+                switch trigger {
+                case .lookAt(_, let s): t.lookSeconds[place] = min(t.lookSeconds[place] ?? s, s)
+                case .approach(_, let d): t.approachDistance[place] = max(t.approachDistance[place] ?? d, d)
+                default: break
+                }
+            }
         }
         for e in state.visible { if case .magnify(_, let p) = e.action { t.look.insert(p) } }
         return t
@@ -53,6 +64,14 @@ extension Engine {
             default: true
             }
         }
+    }
+
+    /// 待っているきっかけと、その場所の組。順番の記憶はそれぞれの段を、集める・模様の記憶はきっかけを、残りの場所ごとに
+    private func waiting(_ g: Gimmick, in state: GameState) -> [(Trigger, String)] {
+        if case .sequence(let steps, _) = g.memory {
+            return steps.compactMap { step in step.target.map { (step, $0) } }
+        }
+        return places(of: g, kind: g.trigger.kind, in: state).map { (g.trigger, $0) }
     }
 
     /// kind の操作を待っている場所。集める・順番などの記憶があれば、記憶の側の対象も入る

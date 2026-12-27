@@ -89,7 +89,7 @@ struct PlayRootView: View {
                 // まっくらな部屋：真ん中だけ、懐中電灯のように見える
                 if vm.inDark { DarkRoom().transition(.opacity) }
                 // 2. 照準
-                if !vm.isTrial { Crosshair(active: vm.ar.lookingAt != nil) }
+                if !vm.isTrial { Crosshair(active: vm.ar.lookingAt != nil, sensing: vm.ar.sensing) }
                 // 4. 状態欄と操作バー
                 VStack(spacing: 8) {
                     PlayHUD(vm: vm)
@@ -292,12 +292,46 @@ struct DarkRoom: View {
 
 struct Crosshair: View {
     var active: Bool
+    /// 見つめる・近づくの途中なら、外側の輪がたまっていく
+    var sensing: ARController.Sensing? = nil
+
     var body: some View {
-        Circle()
-            .stroke(active ? PlayStyle.gold : .white, lineWidth: 2.5)
-            .frame(width: 30, height: 30)
-            .shadow(radius: 2)
-            .allowsHitTesting(false)
+        ZStack {
+            Circle()
+                .stroke(active ? PlayStyle.gold : .white, lineWidth: 2.5)
+                .frame(width: 30, height: 30)
+            if let sensing {
+                Circle()
+                    .stroke(.black.opacity(0.35), lineWidth: 5)
+                    .frame(width: 52, height: 52)
+                Circle()
+                    .trim(from: 0, to: sensing.progress)
+                    .stroke(sensing.progress >= 1 ? PlayStyle.green : PlayStyle.gold,
+                            style: StrokeStyle(lineWidth: 5, lineCap: .round))
+                    .rotationEffect(.degrees(-90))
+                    .frame(width: 52, height: 52)
+                    .animation(.linear(duration: 0.2), value: sensing.progress)
+                Text(label(sensing))
+                    .font(.system(size: 13, weight: .bold))
+                    .foregroundStyle(.white)
+                    .padding(.horizontal, 10)
+                    .frame(height: 26)
+                    .background(.black.opacity(0.6), in: Capsule())
+                    .fixedSize()
+                    .offset(y: 50)
+            }
+        }
+        .shadow(radius: 2)
+        .allowsHitTesting(false)
+        .accessibilityHidden(sensing == nil)
+        .accessibilityLabel(sensing.map(label) ?? "")
+    }
+
+    private func label(_ s: ARController.Sensing) -> String {
+        switch s.kind {
+        case .look: s.progress >= 1 ? "見つめた！" : "じっと見つめて…"
+        case .approach: s.progress >= 1 ? "近づいた！" : "もっと近づいて…"
+        }
     }
 }
 

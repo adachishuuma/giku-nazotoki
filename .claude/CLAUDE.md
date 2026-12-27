@@ -19,6 +19,8 @@
 | .claude/docs/ai.md | AI 補助（最後に作る・任意） | AI を触るとき |
 | .claude/docs/milestones.md | 作る順番と完了条件 | 作業を始める前・終わったとき |
 | .claude/docs/sample-course.md | 見本のコース（テストにも使う） | テストを書くとき |
+| .claude/docs/ui.md | UI のコード案内（画面のつながり・部品・見た目の決まり・触るファイル） | 画面のコードを触るとき |
+| .claude/docs/code-map.md | コードの地図（どのファイルが何を動かしているか） | コードを触る前・ファイルを足したとき |
 
 ## 技術の決まり
 

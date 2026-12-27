@@ -30,58 +30,35 @@ struct CourseListView: View {
     @State private var deleting: Course?
     /// 作っているコース。行き先（navigationDestination）は一番外側にまとめて置き、ここから中身を渡す
     @State private var editor: EditorModel?
+    /// コース ID → 遊べるか（検証を通るか）
+    @State private var playable: [String: Bool] = [:]
 
     var body: some View {
         // ここで一度読んでおかないと、editor が変わっても行き先の画面が作り直されず、作る画面が真っ白になる
         let editor = editor
         NavigationStack(path: $path) {
-            List {
-                Section {
-                    ForEach(store.courses, id: \.id) { c in
-                        VStack(alignment: .leading, spacing: 8) {
-                            Text(c.title).font(.system(size: 17, weight: .bold))
-                            Text("ターン \(c.turns.count)・仕掛け \(c.gimmicks.count)・置き場所 \(c.places.count)")
-                                .font(PlayStyle.small)
-                                .foregroundStyle(.secondary)
-                            HStack {
-                                Button("▶︎ 遊ぶ") { play(c) }
-                                    .buttonStyle(.borderedProminent)
-                                    .tint(PlayStyle.blue)
-                                Button("✏️ 作る") { openEditor(c) }
-                                    .buttonStyle(.bordered)
-                            }
-                        }
-                        .controlSize(.large)
-                        .padding(.vertical, 4)
-                        .swipeActions {
-                            Button("消す", role: .destructive) { deleting = c }
-                        }
+            ScrollView {
+                VStack(alignment: .leading, spacing: 18) {
+                    HowToCard(onMake: makeNew)
+                    let ready = store.courses.filter { playable[$0.id] ?? false }
+                    let making = store.courses.filter { !(playable[$0.id] ?? false) }
+                    if !ready.isEmpty {
+                        sectionTitle("遊べるコース", icon: "play.circle.fill", color: PlayStyle.blue)
+                        ForEach(ready, id: \.id) { card($0, ready: true) }
                     }
-                } footer: {
-                    Text("作る人が部屋に謎を置き、アプリを閉じずにスマホを渡して遊ぶのが基本です。")
+                    if !making.isEmpty {
+                        sectionTitle("作りかけのコース", icon: "hammer.fill", color: PlayStyle.goldText)
+                        ForEach(making, id: \.id) { card($0, ready: false) }
+                    }
                 }
+                .padding(16)
             }
-            .overlay {
-                if store.courses.isEmpty {
-                    ContentUnavailableView {
-                        Label("コースがまだないよ", systemImage: "puzzlepiece")
-                    } description: {
-                        Text("部屋に謎を置いて、自分だけの脱出ゲームを作ろう。")
-                    } actions: {
-                        Button("新しいコースを作る", action: makeNew)
-                            .buttonStyle(.borderedProminent)
-                            .controlSize(.large)
-                            .tint(PlayStyle.blue)
-                    }
-                    .background(Color(.systemGroupedBackground))
-                }
+            .background(Color(.systemGroupedBackground))
+            .onChange(of: store.courses, initial: true) {
+                // 遊べるかどうかは重いので、コースが変わったときだけ調べる
+                playable = Dictionary(uniqueKeysWithValues: store.courses.map { ($0.id, Validator.validate($0).isPlayable) })
             }
             .navigationTitle("NazoAR")
-            .toolbar {
-                Button(action: makeNew) {
-                    Label("新しいコース", systemImage: "plus")
-                }
-            }
             .navigationDestination(for: String.self) { id in
                 if let editor, editor.course.id == id {
                     CourseMakeView(model: editor)
@@ -107,6 +84,26 @@ struct CourseListView: View {
                 Button("消す", role: .destructive) { if let d = deleting { store.delete(d.id) } }
             }
         }
+    }
+
+    private func sectionTitle(_ text: String, icon: String, color: Color) -> some View {
+        Label(text, systemImage: icon)
+            .font(.system(size: 15, weight: .bold))
+            .foregroundStyle(color)
+            .padding(.top, 4)
+    }
+
+    private func card(_ c: Course, ready: Bool) -> some View {
+        CourseCard(
+            course: c,
+            ready: ready,
+            isSample: c.id == "sample-study",
+            hasSave: store.hasSave(c.id),
+            hasMap: store.hasWorldMap(c.id),
+            onPlay: { play(c) },
+            onEdit: { openEditor(c) },
+            onDelete: { deleting = c }
+        )
     }
 
     private func makeNew() {

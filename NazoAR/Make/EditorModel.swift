@@ -148,7 +148,7 @@ final class EditorModel {
     @discardableResult
     func addPlace(label: String) -> String {
         let id = newID("p")
-        update { $0.places.append(Place(id: id, label: label, mode: .surface)) }
+        update { $0.places.append(Place(id: id, label: label, mode: .hand)) }
         return id
     }
 

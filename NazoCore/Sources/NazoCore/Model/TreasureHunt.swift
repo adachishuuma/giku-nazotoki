@@ -23,9 +23,9 @@ public enum TreasureHunt: String, CaseIterable, Sendable {
                            place: "p_final")
         )
         for q in turns.flatMap(\.questions) {
-            c.places.append(Place(id: q.place!, label: Self.labels[q.id]!, mode: .surface))
+            c.places.append(Place(id: q.place!, label: Self.labels[q.id]!, mode: .hand))
         }
-        c.places.append(Place(id: "p_final", label: "部屋のすみ", mode: .surface))
+        c.places.append(Place(id: "p_final", label: "部屋のすみ", mode: .hand))
         // 仕掛けは全部の謎には付けない
         c.setReveal(Reveal(.dark), for: "q_2")
         c.setReveal(Reveal(.rub), for: "q_3")
@@ -33,7 +33,9 @@ public enum TreasureHunt: String, CaseIterable, Sendable {
             c.setReveal(Reveal(.approach), for: "q_5")
             c.setReveal(Reveal(.chest), for: "q_6")
         }
-        c.setReveal(Reveal(.keyChest, keyFrom: self == .small ? ["q_1", "q_3"] : ["q_3", "q_4", "q_6"]), for: "q_final")
+        // カギのかけらの 1 つは、部屋に隠しておき、遊ぶ人が探して拾う
+        c.places.append(Place(id: "p_key", label: "宝箱のカギの場所", mode: .hand))
+        c.setReveal(Reveal(.keyChest, keyFrom: self == .small ? ["q_1"] : ["q_3", "q_4"], keyPlace: "p_key"), for: "q_final")
         return c
     }
 

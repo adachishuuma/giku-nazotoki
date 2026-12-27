@@ -35,7 +35,7 @@ public enum RevealStyle: String, CaseIterable, Sendable {
         case .rub: "指で ゴシゴシ こすって、みがいてみよう"
         case .approach: "もっと 近づいてみよう"
         case .chest: "宝箱を タップしてみよう"
-        case .keyChest: "謎を解くと カギが もらえるよ（かけらは 持ち物の台で 合わせる）。カギは「部屋で使う」で 宝箱へ"
+        case .keyChest: "カギは 謎を解いたり、部屋を さがしたりすると 見つかるよ（かけらは 持ち物の台で 合わせる）。カギは「部屋で使う」で 宝箱へ"
         case .dark: "近づいて、スイッチを タップしてみよう"
         }
     }
@@ -78,14 +78,26 @@ public struct Reveal: Equatable, Sendable {
     public var style: RevealStyle
     public var guide: String
     public var hint: String
-    /// カギをくれる謎（keyChest だけ）。1 つならカギ、2 つ以上なら「かけら」を集めて合わせる
+    /// カギをくれる謎（keyChest だけ）。カギの出どころが 1 つならカギ、2 つ以上なら「かけら」を集めて合わせる
     public var keyFrom: [String]
+    /// カギを隠しておく置き場所（keyChest だけ）。遊ぶ人が部屋で見つけてタップすると拾える。nil なら部屋には置かない
+    public var keyPlace: String?
 
-    public init(_ style: RevealStyle, guide: String? = nil, hint: String? = nil, keyFrom: [String] = []) {
+    public init(_ style: RevealStyle, guide: String? = nil, hint: String? = nil, keyFrom: [String] = [], keyPlace: String? = nil) {
         self.style = style
         self.guide = guide ?? style.defaultGuide
         self.hint = hint ?? style.defaultHint
         self.keyFrom = keyFrom
+        self.keyPlace = keyPlace
+    }
+
+    /// カギの出どころの数（謎＋部屋）
+    public var keySourceCount: Int { keyFrom.count + (keyPlace == nil ? 0 : 1) }
+
+    /// 同じ出し方で、一部だけ変えたもの
+    public func with(guide: String? = nil, hint: String? = nil, keyFrom: [String]? = nil, keyPlace: String?? = nil) -> Reveal {
+        Reveal(style, guide: guide ?? self.guide, hint: hint ?? self.hint, keyFrom: keyFrom ?? self.keyFrom,
+               keyPlace: keyPlace ?? self.keyPlace)
     }
 
     /// 合わせる台に置ける数
@@ -123,8 +135,11 @@ extension Course {
         let sources = gimmicks.filter { $0.id.hasPrefix("key:\(questionID):") }.compactMap { g -> String? in
             if case .solved(.question(let q)) = g.trigger { q } else { nil }
         }
+        let keyPlace = gimmick("key:\(questionID):room").flatMap { g -> String? in
+            if case .tap(let p) = g.trigger { p } else { nil }
+        }
         let guide = g.guide.map { RevealStyle.oldGuides.contains($0) ? style.defaultGuide : $0 } ?? ""
-        return Reveal(style, guide: guide, hint: g.hint, keyFrom: sources)
+        return Reveal(style, guide: guide, hint: g.hint, keyFrom: sources, keyPlace: keyPlace)
     }
 
     /// ひな形が作った仕掛け・旗が、どの謎のものか
@@ -235,14 +250,28 @@ extension Course {
     private mutating func buildKey(_ r: Reveal, key: String, question q: Question, name: String) {
         items.append(ItemDef(id: key, name: name, icon: "🗝️", model: "key"))
         let allowed = keySources(for: q.id).map(\.id)
-        let sources = r.keyFrom.filter { allowed.contains($0) }.prefix(Reveal.maxKeySources)
-        let pieces = sources.count > 1 ? sources.indices.map { "piece:\(q.id):\($0 + 1)" } : []
+        // 部屋に隠すカギ（置き場所がなくなっていたら隠さない）
+        let room = r.keyPlace.flatMap { place($0) }?.id
+        let sources = Array(r.keyFrom.filter { allowed.contains($0) }.prefix(Reveal.maxKeySources - (room == nil ? 0 : 1)))
+        let count = sources.count + (room == nil ? 0 : 1)
+        let pieces = count > 1 ? (0..<count).map { "piece:\(q.id):\($0 + 1)" } : []
         for (n, id) in pieces.enumerated() {
             items.append(ItemDef(id: id, name: "\(name)のかけら\(n + 1)", icon: "🧩", model: "card"))
         }
         for (n, source) in sources.enumerated() {
             gimmicks.append(Gimmick(id: "key:\(q.id):\(n + 1)", title: "\(question(source)?.title ?? "")でカギを渡す",
                                     trigger: .solved(.question(source)), actions: [.give(item: pieces.isEmpty ? key : pieces[n])]))
+        }
+        if let room {
+            // 部屋のカギ（かけら）は、はじめから置いておき、タップすると拾える
+            let item = pieces.last ?? key
+            gimmicks.append(Gimmick(id: "box:\(q.id):key", title: "\(name)を部屋に隠す", trigger: .start,
+                                    actions: [.show(place: room, what: .item(item))]))
+            gimmicks.append(Gimmick(id: "key:\(q.id):room", title: "部屋で\(name)を拾う", trigger: .tap(target: room),
+                                    actions: [.hide(place: room, what: .item(item)), .give(item: item),
+                                              .effect(effect: .sparkle, place: room),
+                                              .message(text: pieces.isEmpty ? "カギを見つけた！" : "カギのかけらを見つけた！")],
+                                    hint: "部屋のどこかに、カギが かくれているよ"))
         }
         if !pieces.isEmpty {
             gimmicks.append(Gimmick(id: "join:\(q.id)", title: "かけらを合わせてカギにする", trigger: .combine(items: pieces, ordered: false),

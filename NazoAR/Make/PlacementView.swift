@@ -16,8 +16,8 @@ struct PlacementView: View {
     @Environment(ARController.self) private var ar
     @Environment(CourseStore.self) private var store
     @State private var selected: String?
-    @State private var mode: PlaceMode = .surface
-    @State private var forwardCm: Double = 30
+    /// 置き方は「手元」（今のスマホの位置）だけにした。面に置くと、机と床を取りちがえてずれることがあったため
+    private let mode: PlaceMode = .hand
     @State private var message: String?
     @State private var naming = false
     @State private var newLabel = ""
@@ -42,6 +42,7 @@ struct PlacementView: View {
                 }
                 VStack(spacing: 6) {
                     if let message { BannerView(text: message) }
+                    if let surfaceText, message == nil { SurfaceChip(text: surfaceText.text, warn: surfaceText.warn) }
                     Spacer(minLength: 0)
                     // 照準（真ん中）をかくさないよう、下に出す
                     if let hint, message == nil { CameraHint(phase: hint).id(hint) }
@@ -73,15 +74,9 @@ struct PlacementView: View {
             updatePreview()
         }
         .onChange(of: selected) { ar.showMarkers(selected: selected) }
-        .onChange(of: mode) { updatePreview() }
-        .onChange(of: forwardCm) { updatePreview() }
         .onChange(of: model.course.places) {
             ar.setCourse(model.course)
             ar.showMarkers(selected: selected)
-        }
-        .onChange(of: selected) {
-            // もう置いてある置き場所なら、その置き方を表示する（まだなら今の置き方のまま）
-            if let id = selected, ar.placedIDs.contains(id), let p = model.course.place(id) { mode = p.mode }
         }
         .onDisappear {
             ar.makeScreens = max(ar.makeScreens - 1, 0)
@@ -124,6 +119,19 @@ struct PlacementView: View {
         Button(saving ? "保存中…" : "地図を保存") { saveMap() }
             .buttonStyle(PrimaryButtonStyle(color: PlayStyle.gold, textColor: .black))
             .disabled(saving || !ar.canSaveMap)
+    }
+
+    /// 面に置くとき、どの面に置かれるかを上に出す。机の上のつもりが床に置かれるのを防ぐ
+    private var surfaceText: (text: String, warn: Bool)? {
+        guard ar.isSupported, mode == .surface, !mapOnly, ar.tracking == .normal else { return nil }
+        guard !selectedIsPlaced || adjusting else { return nil }
+        switch ar.aimSurface {
+        case .table: return ("机・台の面に置きます（金色の面）", false)
+        case .floor: return ("床に置きます（青い面）", false)
+        case .wall: return ("壁に置きます", false)
+        case .estimated: return ("まだ面が見つかっていません。机の上を、斜め上からゆっくり映してね（見つかると金色になります）", true)
+        case nil: return ("面を探しています…", true)
+        }
     }
 
     /// カメラの上に出す動く絵。やることがなければ出さない
@@ -176,6 +184,9 @@ struct PlacementView: View {
                 }
             }
             if !selectedIsPlaced {
+                Text("スマホを、謎を置きたい所まで持っていって押してね（机の上なら、スマホを机に置くくらいの所）")
+                    .font(PlayStyle.small).foregroundStyle(.secondary)
+                    .frame(maxWidth: .infinity, alignment: .leading)
                 Button("ここに置く") { place() }
                     .buttonStyle(PrimaryButtonStyle(color: PlayStyle.gold, textColor: .black))
                     .disabled(selected == nil || (ar.isSupported && !ar.canPlaceNow))
@@ -185,27 +196,19 @@ struct PlacementView: View {
                 ProgressView(value: mapProgress).tint(ar.canSaveMap ? PlayStyle.green : PlayStyle.gold).accessibilityLabel("映した量")
                 mapButton
             }
-            Button { withAnimation { adjusting.toggle() } } label: {
-                Label(selectedIsPlaced ? "位置を直す" : "置き方：\(modeLabel)", systemImage: adjusting ? "chevron.down" : "chevron.right")
-                    .font(.subheadline)
+            if selectedIsPlaced {
+                Button { withAnimation { adjusting.toggle() } } label: {
+                    Label("位置を直す", systemImage: adjusting ? "chevron.down" : "chevron.right")
+                        .font(.subheadline)
+                }
+                .buttonStyle(TextButtonStyle())
+                if adjusting { adjustPanel }
             }
-            .buttonStyle(TextButtonStyle())
-            if adjusting { adjustPanel }
         }
     }
 
     private var adjustPanel: some View {
         VStack(spacing: 8) {
-            Picker("置き方", selection: $mode) {
-                Text("面").tag(PlaceMode.surface)
-                Text("前方").tag(PlaceMode.forward)
-                Text("手元").tag(PlaceMode.hand)
-            }
-            .pickerStyle(.segmented)
-            Text(modeHelp).font(PlayStyle.small).foregroundStyle(.secondary)
-            if mode == .forward {
-                Stepper("前方 \(Int(forwardCm))cm", value: $forwardCm, in: 10...200, step: 10)
-            }
             if selectedIsPlaced {
                 HStack(spacing: 6) {
                     nudge("↑", "上") { ar.nudge(id: $0, up: 0.01) }
@@ -239,15 +242,7 @@ struct PlacementView: View {
     }
 
     private func updatePreview() {
-        ar.placementPreview = (mode, Float(forwardCm / 100))
-    }
-
-    private var modeHelp: String {
-        switch mode {
-        case .surface: "画面の真ん中に見える面（机・壁・床）に置く"
-        case .forward: "カメラの前方の空中に置く（棚の奥など）"
-        case .hand: "今のスマホの位置に置く（机の下・裏など）"
-        }
+        ar.placementPreview = (mode, 0)
     }
 
     private func nudge(_ icon: String, _ label: String, _ action: @escaping (String) -> [Double]?) -> some View {
@@ -266,11 +261,11 @@ struct PlacementView: View {
         guard let id = selected else { return }
         if !ar.isSupported {
             model.update { c in if let i = c.places.firstIndex(where: { $0.id == id }) { c.places[i].mode = mode } }
-            flash("置き方を「\(modeLabel)」にしました")
+            flash("置き方を「手元」にしました")
             return
         }
-        guard let t = ar.placeAnchor(id: id, mode: mode, forwardMeters: Float(forwardCm / 100)) else {
-            flash(mode == .surface ? "面が見つかりません。ゆっくり映してね" : "置けませんでした")
+        guard let t = ar.placeAnchor(id: id, mode: mode) else {
+            flash("置けませんでした")
             return
         }
         model.update { c in
@@ -281,14 +276,6 @@ struct PlacementView: View {
         }
         movedSinceMap = true
         flash("✓「\(model.course.place(id)?.label ?? id)」を置きました")
-    }
-
-    private var modeLabel: String {
-        switch mode {
-        case .surface: "面"
-        case .forward: "前方"
-        case .hand: "手元"
-        }
     }
 
     private func saveMap() {
@@ -319,5 +306,21 @@ struct PlacementView: View {
             try? await Task.sleep(for: .seconds(3))
             if message == text { message = nil }
         }
+    }
+}
+
+
+/// カメラの上の、どの面に置かれるかの札
+private struct SurfaceChip: View {
+    var text: String
+    var warn: Bool
+    var body: some View {
+        Label(text, systemImage: warn ? "exclamationmark.triangle.fill" : "square.dashed.inset.filled")
+            .font(.system(size: 13, weight: .bold))
+            .foregroundStyle(warn ? .black : .white)
+            .padding(.horizontal, 12)
+            .padding(.vertical, 7)
+            .background(warn ? PlayStyle.gold : .black.opacity(0.6), in: RoundedRectangle(cornerRadius: 12))
+            .allowsHitTesting(false)
     }
 }

@@ -22,6 +22,24 @@ final class ARController {
         case make
     }
 
+    /// 置く場所に向けている面
+    enum AimSurface: Equatable {
+        /// ARKit が見つけた横の面（机・台など）
+        case table
+        case floor
+        case wall
+        /// まだ面として見つけていない（形から推し量った面。床と机をまちがえることがある）
+        case estimated
+    }
+
+    /// 見つめている・近づいている途中
+    struct Sensing: Equatable {
+        enum Kind { case look, approach }
+        var kind: Kind
+        /// 0〜1（1 で動く）。細かく変わると画面が重くなるので 0.05 きざみ
+        var progress: Double
+    }
+
     // MARK: しきい値（★仮：ARLab の結果で埋める。ar.md）
 
     /// 「見ている」の向きのずれ（★仮）
@@ -36,6 +54,8 @@ final class ARController {
     static let shakeAcceleration = 2.2
     /// 床が見つかっていないときの、始めたときのスマホの高さ（★仮）
     static let assumedStartHeight: Float = 1.3
+    /// 床からこれより高い横の面は、机・台とみなす（★仮、m）
+    static let tableMinHeight: Float = 0.4
 
     // MARK: 公開する状態
 
@@ -60,6 +80,10 @@ final class ARController {
     @ObservationIgnored var placementPreview: (mode: PlaceMode, forwardMeters: Float)?
     /// 作るとき：今置ける（面が見つかっている）か
     private(set) var canPlaceNow = false
+    /// 作るとき：「ここに置く」で置かれる面の種類（机・床・壁・まだ見つけていない面）
+    private(set) var aimSurface: AimSurface?
+    /// 遊ぶとき：見つめる・近づくの「あと少し」（照準の輪に出す）
+    private(set) var sensing: Sensing?
     /// 遊んでいる間だけ true（一時停止・シートの間は false）
     var eventsEnabled = false
 
@@ -70,7 +94,9 @@ final class ARController {
 
     @ObservationIgnored private var course: Course?
     @ObservationIgnored private var anchorEntities: [String: AnchorEntity] = [:]
-    @ObservationIgnored private var planeEntities: [UUID: (anchor: AnchorEntity, extent: SIMD2<Float>)] = [:]
+    @ObservationIgnored private var planeEntities: [UUID: (anchor: AnchorEntity, extent: SIMD4<Float>)] = [:]
+    /// 作るときに見せる、見つけた面のうすい色（どこが面として分かっているかを見せる）
+    @ObservationIgnored private var planeVisuals: [UUID: (anchor: AnchorEntity, shape: PlaneShape)] = [:]
     @ObservationIgnored private var contents: [String: Entity] = [:]
     @ObservationIgnored private var billboards: [Entity] = []
     @ObservationIgnored private let worldRoot = AnchorEntity(world: .zero)
@@ -278,7 +304,10 @@ final class ARController {
         if inDark != dark { inDark = dark }
 
         updatePreview(frame)
-        guard mode == .play else { return }
+        guard mode == .play else {
+            if sensing != nil { sensing = nil }
+            return
+        }
 
         // 送れない間（カードを開いているときなど）の「覗いた」は残しておき、送れるようになったら送る
         var sentPeeking = peeking.intersection(newPeeking)
@@ -313,6 +342,8 @@ final class ARController {
             approachBuckets[id] = bucket
         }
 
+        updateSensing(angles: lookAngles)
+
         // 振った・傾けた（★仮のしきい値）
         if let m = motion.deviceMotion {
             let a = m.userAcceleration
@@ -328,6 +359,31 @@ final class ARController {
                 if let tilt { emit(.tilt(direction: tilt)) }
             }
         }
+    }
+
+    /// 見つめる・近づくの途中を、照準の輪で見せる。見つめるを先にする。
+    /// 近づくは、その物の方を向いていて、あと 1m 以内のときだけ（どこに何があるかを教えすぎないように）
+    private func updateSensing(angles: [String: Double]) {
+        var next: Sensing?
+        if canEmit, let id = lookingAt, let need = targets.lookSeconds[id], need > 0 {
+            next = Sensing(kind: .look, progress: min(1, lookSeconds / need))
+        } else if canEmit {
+            let near = targets.approachDistance.compactMap { id, need -> Double? in
+                guard let d = distances[id], let a = angles[id] ?? approachAngle(id), a < 30 else { return nil }
+                let left = d - need
+                return left < 1 ? max(0, min(1, 1 - left)) : nil
+            }
+            if let best = near.max() { next = Sensing(kind: .approach, progress: best) }
+        }
+        if var n = next { n.progress = (n.progress * 20).rounded() / 20; next = n }
+        if sensing != next { sensing = next }
+    }
+
+    /// 近づく物の方を向いているか（見ている角度の覚えは 10° までなので、ここで測り直す）
+    private func approachAngle(_ id: String) -> Double? {
+        guard let cam = arView.session.currentFrame?.camera.transform, let anchor = anchorEntities[id], anchor.isEnabled else { return nil }
+        let forward = -SIMD3<Float>(cam.columns.2.x, cam.columns.2.y, cam.columns.2.z)
+        return Double(Self.angleDeg(forward, anchor.position(relativeTo: nil) - cam.translation))
     }
 
     static func angleDeg(_ a: SIMD3<Float>, _ b: SIMD3<Float>) -> Float {
@@ -375,8 +431,20 @@ final class ARController {
                     anchorEntities[id] = e
                     changed = true
                 }
-            } else if let plane = a as? ARPlaneAnchor, plane.alignment == .horizontal {
-                updateOcclusionPlane(plane)
+            } else if let plane = a as? ARPlaneAnchor {
+                if plane.alignment == .horizontal { updateOcclusionPlane(plane) }
+                updatePlaneVisual(plane)
+            }
+        }
+        // まとめられて消えた面の色を外す。面に置くときだけ見せる（手元に置くときは要らない）
+        let showPlanes = mode == .make && placementPreview?.mode == .surface
+        let planeIDs = Set(anchors.compactMap { ($0 as? ARPlaneAnchor)?.identifier })
+        for (id, v) in planeVisuals {
+            if !planeIDs.contains(id) {
+                v.anchor.removeFromParent()
+                planeVisuals[id] = nil
+            } else if v.anchor.isEnabled != showPlanes {
+                v.anchor.isEnabled = showPlanes
             }
         }
         // 位置合わせが済んだら、地図になかった置き場所をデータの位置で足す
@@ -394,7 +462,9 @@ final class ARController {
     /// 平面の隠し板：見つけた横の面に、透明だが後ろを隠す板を置く
     private func updateOcclusionPlane(_ plane: ARPlaneAnchor) {
         let extent = SIMD2(plane.planeExtent.width, plane.planeExtent.height)
-        if let existing = planeEntities[plane.identifier], simd_distance(existing.extent, extent) < 0.1 { return }
+        // 大きさだけでなく、真ん中の位置が動いたときも作り直す（古い位置のままだと、ずれた所を隠してしまう）
+        let key = SIMD4(extent.x, extent.y, plane.center.x, plane.center.z)
+        if let existing = planeEntities[plane.identifier], simd_distance(existing.extent, key) < 0.05 { return }
         planeEntities[plane.identifier]?.anchor.removeFromParent()
         let anchor = AnchorEntity(anchor: plane)
         let board = ModelEntity(mesh: .generatePlane(width: extent.x, depth: extent.y), materials: [OcclusionMaterial()])
@@ -402,7 +472,49 @@ final class ARController {
         board.orientation = simd_quatf(angle: plane.planeExtent.rotationOnYAxis, axis: [0, 1, 0])
         anchor.addChild(board)
         arView.scene.addAnchor(anchor)
-        planeEntities[plane.identifier] = (anchor, extent)
+        planeEntities[plane.identifier] = (anchor, key)
+    }
+
+    /// 見つけた面に、うすい色の板を置く（作るときだけ見せる）。机・台は金色、床は青、壁は白
+    private func updatePlaneVisual(_ plane: ARPlaneAnchor) {
+        let extent = SIMD2(plane.planeExtent.width, plane.planeExtent.height)
+        let kind = surface(of: plane)
+        let shape = PlaneShape(extent: extent, center: plane.center, rotation: plane.planeExtent.rotationOnYAxis, kind: kind)
+        // 形・位置・向き・種類のどれかが少しでも変わったら描き直す（古い形のままだと、机とずれて見える）
+        if let v = planeVisuals[plane.identifier], v.shape.isClose(to: shape) { return }
+        planeVisuals[plane.identifier]?.anchor.removeFromParent()
+        let color: UIColor = switch kind {
+        case .table: UIColor(PlayStyle.gold)
+        case .floor: UIColor(PlayStyle.blue)
+        default: .white
+        }
+        var material = UnlitMaterial(color: color)
+        material.blending = .transparent(opacity: .init(floatLiteral: kind == .table ? 0.35 : 0.18))
+        let anchor = AnchorEntity(anchor: plane)
+        let board = ModelEntity(mesh: .generatePlane(width: extent.x, depth: extent.y, cornerRadius: 0.02), materials: [material])
+        board.position = [plane.center.x, 0.002, plane.center.z]
+        board.orientation = simd_quatf(angle: plane.planeExtent.rotationOnYAxis, axis: [0, 1, 0])
+        anchor.addChild(board)
+        anchor.isEnabled = mode == .make && placementPreview?.mode == .surface
+        arView.scene.addAnchor(anchor)
+        planeVisuals[plane.identifier] = (anchor, shape)
+    }
+
+    /// 見つけた面が、机・床・壁のどれか。ARKit の分類（LiDAR なしでも使える）を先に、なければ床からの高さで決める
+    private func surface(of plane: ARPlaneAnchor) -> AimSurface {
+        if plane.alignment == .vertical { return .wall }
+        switch plane.classification {
+        case .floor: return .floor
+        case .table, .seat: return .table
+        case .wall, .door, .window: return .wall
+        default: break
+        }
+        // 床の高さ：見つけた一番低い面と、始めたときのスマホの高さから考えた床の、低い方。
+        // （床をまだ見つけていないと、机を床と取りちがえることがあるため）
+        let y = plane.transform.translation.y
+        let assumed = startCameraY.map { $0 - Self.assumedStartHeight }
+        guard let floor = [floorY, assumed].compactMap({ $0 }).min() else { return .table }
+        return y - floor < Self.tableMinHeight ? .floor : .table
     }
 
     private func removeAllPlaceEntities() {
@@ -441,10 +553,7 @@ final class ARController {
         let cam = frame.camera.transform
         switch mode {
         case .surface:
-            let center = CGPoint(x: arView.bounds.midX, y: arView.bounds.midY)
-            guard let query = arView.makeRaycastQuery(from: center, allowing: .estimatedPlane, alignment: .any),
-                  let hit = arView.session.raycast(query).first else { return nil }
-            return hit.worldTransform
+            return surfaceHit()?.transform
         case .forward, .hand:
             let forward = -SIMD3<Float>(cam.columns.2.x, cam.columns.2.y, cam.columns.2.z)
             let position = cam.translation + (mode == .forward ? forward * forwardMeters : .zero)
@@ -458,12 +567,31 @@ final class ARController {
         }
     }
 
+    /// 画面の真ん中の先にある面。見つけた面（机など）を先にする。
+    /// 推し量った面だけで決めると、模様の少ない机を素通りして床に当たることがある
+    private func surfaceHit() -> (transform: simd_float4x4, surface: AimSurface)? {
+        let center = CGPoint(x: arView.bounds.midX, y: arView.bounds.midY)
+        if let query = arView.makeRaycastQuery(from: center, allowing: .existingPlaneGeometry, alignment: .any),
+           let hit = arView.session.raycast(query).first {
+            let kind = (hit.anchor as? ARPlaneAnchor).map(surface(of:)) ?? .estimated
+            return (hit.worldTransform, kind)
+        }
+        if let query = arView.makeRaycastQuery(from: center, allowing: .estimatedPlane, alignment: .any),
+           let hit = arView.session.raycast(query).first {
+            return (hit.worldTransform, .estimated)
+        }
+        return nil
+    }
+
     private func updatePreview(_ frame: ARFrame) {
         guard mode == .make, let preview = placementPreview else {
             if previewEntity.isEnabled { previewEntity.isEnabled = false }
             if canPlaceNow { canPlaceNow = false }
+            if aimSurface != nil { aimSurface = nil }
             return
         }
+        let aim = preview.mode == .surface ? surfaceHit()?.surface : nil
+        if aimSurface != aim { aimSurface = aim }
         // 手元はスマホそのものの位置なので、目印は出さない（置けるのは常に）
         let t = targetTransform(mode: preview.mode, forwardMeters: preview.forwardMeters, frame: frame)
         let can = t != nil && tracking == .normal
@@ -876,5 +1004,18 @@ final class ARController {
             try? await Task.sleep(for: .seconds(0.3))
             e.move(to: original, relativeTo: e.parent, duration: 0.25)
         }
+    }
+}
+
+
+/// 作るときに見せる面の形の覚え
+private struct PlaneShape {
+    var extent: SIMD2<Float>
+    var center: SIMD3<Float>
+    var rotation: Float
+    var kind: ARController.AimSurface
+
+    func isClose(to o: PlaneShape) -> Bool {
+        kind == o.kind && simd_distance(extent, o.extent) < 0.03 && simd_distance(center, o.center) < 0.02 && abs(rotation - o.rotation) < 0.03
     }
 }
