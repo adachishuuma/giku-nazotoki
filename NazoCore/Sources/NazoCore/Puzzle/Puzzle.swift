@@ -78,8 +78,50 @@ public enum PuzzleKind: String, Codable, CaseIterable, Sendable {
     case tanuki
     /// 数独
     case sudoku
+    /// うずまきに読む（ask になぞなぞの文を入れられる）
+    case spiral
+    /// 同じ番号には同じ文字
+    case numbers
+    /// 絵をしりとりの順にならべる
+    case shiritori
+    /// 絵の名前を消して、のこりを読む
+    case leftover
+    /// フリック入力のキーと向き
+    case flick
+    /// アルファベットの何番目か（ローマ字）
+    case fraction
+    /// 五十音の行から、いない文字を読む
+    case missing
+    /// ほんとうが 1 つだけの宝箱
+    case chests
+    /// まわりの漢字と熟語になる、まんなかの漢字（ask に漢字、examples にまわりの漢字）
+    case jukugo
+    /// 漢字のたし算・ひき算（ask に式）
+    case kanjiSum
+    /// 漢字をカタカナにわける（ask に漢字）
+    case kanjiSplit
+    /// 順番のあるものの、きえた文字
+    case sequences
+    /// 「て が み」の読みかえ（ask になぞなぞの文）
+    case letter
+    /// サイコロのうらの数（数字の答え）
+    case dice
+    /// 時計のたし算（数字の答え）
+    case clock
+    /// えとの順番（数字の答え）
+    case zodiac
+    /// 画数（数字の答え）
+    case strokes
+    /// ◎と○で 3 けたを当てる（数字の答え）
+    case safe
     /// 例からルールを見つける（自分で作る）
     case rule
+
+    /// 答えによっては、作る人が漢字や文を書き足す種類
+    public var mayNeedInput: Bool { [.jukugo, .kanjiSum, .kanjiSplit, .letter].contains(self) }
+
+    /// 答えが数字だけの種類
+    public var isNumeric: Bool { [.dice, .clock, .zodiac, .strokes, .safe].contains(self) }
 }
 
 /// 紙の作り方。同じ作り方からは、いつも同じ紙ができる。
@@ -93,7 +135,7 @@ public struct PuzzleRecipe: Codable, Equatable, Sendable {
     public var open: [Int]?
     /// rule の例（左 → 右）
     public var examples: [PuzzleExample]?
-    /// rule で最後に聞くこと
+    /// rule で最後に聞くこと。spiral では、うずまきに書くなぞなぞの文（なければ「こたえは○○」）
     public var ask: String?
 
     public init(_ kind: PuzzleKind, answer: String, seed: Int = 1, size: Int? = nil, open: [Int]? = nil,

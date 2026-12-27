@@ -78,6 +78,8 @@ final class PlayViewModel {
     var noteQuestion: String?
     /// 暗号の紙に書きこんだもの（数独の数字・迷路の色）。遊んでいる間だけ覚える
     var puzzleMarks: [String: [Int: Int]] = [:]
+    /// 問題に書きこんだもの（謎の ID → 絵）。はじめて使うときに読む
+    @ObservationIgnored private lazy var cardNotes = store.cardNotes(course.id)
     /// 仕掛けで謎が出た時刻。出したタップで、そのままカードまで開いてしまわないように
     @ObservationIgnored private var revealedAt = Date.distantPast
     /// まちがえるたびに増える（謎カードを揺らす）
@@ -132,6 +134,7 @@ final class PlayViewModel {
     private func clearRecords() {
         store.deleteSave(course.id)
         store.deleteNote(course.id)
+        cardNotes = [:]
         noteQuestion = nil
         puzzleMarks = [:]
         memoTab = .map
@@ -438,6 +441,13 @@ final class PlayViewModel {
 
     func saveNote(_ data: Data) {
         if !store.writeNote(data, for: course.id), banner == nil { enqueueBanner("ノートを保存できませんでした") }
+    }
+
+    func cardNote(_ question: String) -> Data? { cardNotes[question] }
+
+    func saveCardNote(_ data: Data, for question: String) {
+        cardNotes[question] = data
+        if !store.writeCardNotes(cardNotes, for: course.id), banner == nil { enqueueBanner("書きこみを保存できませんでした") }
     }
 
     /// 謎カードから、問題を見ながら書けるノートを開く

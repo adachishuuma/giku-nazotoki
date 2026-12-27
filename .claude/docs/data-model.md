@@ -123,7 +123,7 @@ ID に「:」が入る仕掛け・旗・アイテム（`show:q_1` など）は�
 
 ## 保存する場所
 
-アプリの書類フォルダの中に、コースごとのフォルダを作り、次の 5 つを置く。
+アプリの書類フォルダの中に、コースごとのフォルダを作り、次の 6 つを置く。
 
 | ファイル | 中身 |
 |---|---|
@@ -132,6 +132,7 @@ ID に「:」が入る仕掛け・旗・アイテム（`show:q_1` など）は�
 | snapshot.jpg | 位置合わせの案内に使う、保存時の写真 |
 | save.json | 遊びの途中保存 |
 | note.drawing | 暗号ノートに書いたもの（「最初から」で消える） |
+| cards.json | 謎カードの問題に書きこんだもの。謎の ID ごと（「最初から」で消える） |
 
 - コースを他の端末へ渡す方法は ★未決（AirDrop で書き出す案が有力）。
 
@@ -146,5 +147,7 @@ ID に「:」が入る仕掛け・旗・アイテム（`show:q_1` など）は�
 
 - ます目の style：table（全部に細い線）・plain（線なし）・tiles（間をあける）。input は、1 以上なら空いたますに 1〜その数を入れられる、0 ならタップで色を付けられる。
 - ます 1 つ：text・mark（すみの印）・tint（色）・edges（太い線を引く辺。t 上・r 右・b 下・l 左）。
-- kind：pictures 絵とます／shift 五十音ずらし／address 五十音の住所／rooms 文字の部屋／arrows 矢印／maze 迷路／tanuki たぬき／sudoku 数独／rule ひらめき（例からルールを見つける）。
-- 種類を足すときは PuzzleMaker に作り方を足し、PuzzleTests に「紙だけを見て解く」手順を足す。できた謎の一覧は PuzzleLibrary（中身はすべて自作。よその問題を写さない）。
+- kind：pictures 絵とます／shift 五十音ずらし／address 五十音の住所／rooms 文字の部屋／arrows 矢印／maze 迷路／tanuki たぬき／sudoku 数独／spiral うずまき／numbers 番号と文字／shiritori しりとり／leftover のこりもの／flick フリック／fraction アルファベットの番号（ローマ字）／missing 行からいない文字／chests ほんとうの宝箱／jukugo まんなかの漢字／kanjiSum 漢字の計算／kanjiSplit われた漢字／sequences きえた文字（星・曜日・にじ・えと・数・季節・ドレミ・日付の並びにある文字だけ）／letter てがみの読みかえ／rule ひらめき（例からルールを見つける）。答えが数字だけの種類：dice サイコロのうら／clock 時計のたし算／zodiac えと／strokes 画数／safe 3 けたの金庫。
+- spiral では、ask に うずまきに書くなぞなぞの文を入れられる（なければ「こたえは○○」）。
+- jukugo・kanjiSum・kanjiSplit・letter は、アプリの表（PuzzleKanji）にある答えなら自動で作る。ない答えは、作る人が書いたものを使う（ask に漢字・式・なぞなぞの文、jukugo の examples に「まんなか → 上|左|右|下」）。書いたものが答えと合っているかは、アプリでは調べられない。
+- 種類を足すときは PuzzleMaker（一覧の謎を一般化したものは PuzzlePatterns）に作り方を足し、PuzzleTests に「紙だけを見て解く」手順を足す。できた謎の一覧は PuzzleLibrary（中身はすべて自作。よその問題を写さない）。

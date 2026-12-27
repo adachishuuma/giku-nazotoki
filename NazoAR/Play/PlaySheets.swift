@@ -1,4 +1,5 @@
 import NazoCore
+import PencilKit
 import SwiftUI
 
 // MARK: - 謎カード（画面4）
@@ -9,11 +10,13 @@ struct QuestionSheet: View {
     @State private var text = ""
     @State private var shake: CGFloat = 0
     @State private var wrong = false
+    @State private var canvas = PKCanvasView()
     @FocusState private var focused: Bool
 
     var body: some View {
         let q = vm.displayQuestion(questionID)
         let solved = vm.state.isSolved(questionID)
+        GeometryReader { geo in
         ScrollView {
             VStack(alignment: .leading, spacing: 16) {
                 HStack(spacing: 10) {
@@ -24,29 +27,30 @@ struct QuestionSheet: View {
                     Spacer()
                     SheetCloseButton { vm.sheet = nil }
                 }
-                VStack(spacing: 14) {
-                    if let e = q?.prompt.emoji { Text(e).font(.system(size: 36)) }
-                    if let img = q?.prompt.image, let ui = UIImage(named: img) {
-                        Image(uiImage: ui).resizable().scaledToFit().frame(maxHeight: 160)
-                    }
-                    Text(q?.prompt.text ?? "")
-                        .font(MapPaper.font(.title3))
-                        .lineSpacing(8)
-                        .multilineTextAlignment(.center)
-                        .fixedSize(horizontal: false, vertical: true)
-                    if let p = q?.prompt.puzzle {
-                        PuzzleView(puzzle: p, marks: solved ? nil : Binding(
-                            get: { vm.puzzleMarks[questionID] ?? [:] }, set: { vm.puzzleMarks[questionID] = $0 }
-                        ))
-                    }
-                    if q?.kind == .gimmick && !solved {
-                        Text("部屋に ひみつが かくれているかも…").font(.footnote)
+                if let q {
+                    let scale = max(0.1, (geo.size.width - 40) / ProblemPaper.width)
+                    ProblemPaper(prompt: q.prompt, scale: scale, marks: solved ? nil : Binding(
+                        get: { vm.puzzleMarks[questionID] ?? [:] }, set: { vm.puzzleMarks[questionID] = $0 }
+                    ), note: q.kind == .gimmick && !solved ? "部屋に ひみつが かくれているかも…" : nil)
+                    // ノートの画面で問題に書きこんだもの。ここでは見るだけで、指は下のますに通す
+                    .overlay {
+                        if let data = vm.cardNote(questionID) {
+                            CanvasView(canvas: canvas, data: data, tool: PenTool.red.pkTool, scale: scale) { _ in }
+                                .allowsHitTesting(false)
+                                .accessibilityHidden(true)
+                        }
                     }
                 }
-                .frame(maxWidth: .infinity)
-                .padding(.horizontal, 22)
-                .padding(.vertical, 28)
-                .background { MapFrame() }
+                if !solved {
+                    Button { vm.openNote(for: questionID) } label: {
+                        Label("問題やノートに書く", systemImage: "pencil.tip.crop.circle").font(.subheadline.bold())
+                            .frame(maxWidth: .infinity, minHeight: PlayStyle.minTap)
+                            .background(.white.opacity(0.5), in: RoundedRectangle(cornerRadius: 10))
+                            .overlay(RoundedRectangle(cornerRadius: 10).strokeBorder(MapPaper.ink.opacity(0.4)))
+                            .contentShape(Rectangle())
+                    }
+                    .buttonStyle(.plain)
+                }
 
                 if solved {
                     HStack {
@@ -81,7 +85,6 @@ struct QuestionSheet: View {
                         Label("ちがうみたい", systemImage: "xmark.circle.fill").font(.footnote.bold()).foregroundStyle(MapPaper.red)
                     }
                     HStack {
-                        Button("✏️ノートに書く") { vm.openNote(for: questionID) }
                         Spacer()
                         if let q, !q.hints.isEmpty {
                             Button("💡ヒント \(vm.hintsShown(questionID))/\(q.hints.count)") { vm.open(.hint(questionID)) }
@@ -93,6 +96,7 @@ struct QuestionSheet: View {
             }
             .padding(20)
             .foregroundStyle(MapPaper.ink)
+        }
         }
         // 紙はいつも明るい色なので、暗い画面の設定でも文字を濃いままにする
         .environment(\.colorScheme, .light)

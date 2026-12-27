@@ -5,13 +5,31 @@ extension PuzzleKind {
     var label: String {
         switch self {
         case .pictures: "絵と ますの暗号"
-        case .shift: "五十音ずらし"
-        case .address: "五十音の住所"
-        case .rooms: "文字の部屋（記号の暗号）"
-        case .arrows: "矢印の冒険"
-        case .maze: "文字の迷路"
+        case .shift: "すりかえられた ことば"
+        case .address: "ことばの 住所"
+        case .rooms: "文字の 部屋"
+        case .arrows: "冒険の きろく"
+        case .maze: "うそつきの 迷路"
         case .tanuki: "たぬきの手紙"
         case .sudoku: "数独"
+        case .spiral: "かたつむりの なぞ"
+        case .numbers: "番号の ふだ"
+        case .shiritori: "ちらばった 絵ふだ"
+        case .leftover: "のこりものの ことば"
+        case .flick: "ゆびさきの 呪文"
+        case .fraction: "26ぶんの ことば"
+        case .missing: "いない だれか"
+        case .chests: "3つの 宝箱"
+        case .dice: "海賊の サイコロ"
+        case .clock: "とまった 時間"
+        case .zodiac: "動物たちの 行列"
+        case .strokes: "ふでの あと"
+        case .safe: "3けたの 金庫"
+        case .jukugo: "まんなかの 漢字"
+        case .kanjiSum: "石にきざまれた 計算"
+        case .kanjiSplit: "われた 漢字"
+        case .sequences: "きえた 文字"
+        case .letter: "とどいた 手紙"
         case .rule: "ひらめき謎（ルール探し）"
         }
     }
@@ -19,13 +37,31 @@ extension PuzzleKind {
     var about: String {
         switch self {
         case .pictures: "絵の名前から 1文字ずつ拾う"
-        case .shift: "例を見て、文字のずれに気づく"
-        case .address: "数字が五十音表の場所だと気づく"
-        case .rooms: "かべの形が文字を表す"
+        case .shift: "五十音で ずらした文字を もどす"
+        case .address: "数字が 五十音表の場所を 表す"
+        case .rooms: "かべの形が 文字を表す"
         case .arrows: "矢印の通りに ますを進む"
-        case .maze: "正しい道の文字だけを読む"
+        case .maze: "正しい道の文字だけを 読む"
         case .tanuki: "「た」を ぬいて読む"
-        case .sudoku: "見せる数字を自分で決められる"
+        case .sudoku: "見せる数字を 自分で決められる"
+        case .spiral: "うずまきに 読む。なぞなぞも 書ける"
+        case .numbers: "絵の名前から、番号の文字を 見つける"
+        case .shiritori: "絵を しりとりの順に ならべる"
+        case .leftover: "絵の名前を 消して、のこりを読む"
+        case .flick: "スマホの フリックで 文字を表す"
+        case .fraction: "アルファベットの番号を ローマ字で読む"
+        case .missing: "五十音の行から、いない文字を 読む"
+        case .chests: "ほんとうの箱は 1つだけ。宝は どこ？"
+        case .dice: "サイコロの うらの数を 読む"
+        case .clock: "12で ひと回りする 時計のたし算"
+        case .zodiac: "えとの 順番を たす"
+        case .strokes: "ひらがなの 画数を 数える"
+        case .safe: "◎と○を 手がかりに 3つの数字を当てる"
+        case .jukugo: "まわりの漢字と 熟語になる漢字を 見つける"
+        case .kanjiSum: "漢字を くっつけたり はがしたり する"
+        case .kanjiSplit: "漢字の中の カタカナを 読む"
+        case .sequences: "曜日・ドレミ・えとなどの、きえた文字を 見つける"
+        case .letter: "「て が み」のように 文字を 読みかえる"
         case .rule: "例を自分で書いて、ルールを当てさせる"
         }
     }
@@ -40,7 +76,54 @@ extension PuzzleKind {
         case .maze: "point.topleft.down.to.point.bottomright.curvepath"
         case .tanuki: "envelope.fill"
         case .sudoku: "squareshape.split.3x3"
+        case .spiral: "tornado"
+        case .numbers: "list.number"
+        case .shiritori: "link"
+        case .leftover: "eraser.fill"
+        case .flick: "hand.draw.fill"
+        case .fraction: "character"
+        case .missing: "person.fill.questionmark"
+        case .chests: "shippingbox.fill"
+        case .dice: "dice.fill"
+        case .clock: "clock.fill"
+        case .zodiac: "pawprint.fill"
+        case .strokes: "paintbrush.pointed.fill"
+        case .safe: "lock.fill"
+        case .jukugo: "plus.viewfinder"
+        case .kanjiSum: "plus.forwardslash.minus"
+        case .kanjiSplit: "scissors"
+        case .sequences: "calendar"
+        case .letter: "envelope.open.fill"
         case .rule: "lightbulb.max.fill"
+        }
+    }
+
+    /// 作る画面の分け方（できた謎の一覧と同じ）
+    static func makers(_ genre: PuzzleCard.Genre) -> [PuzzleKind] {
+        switch genre {
+        case .insight: [.spiral, .numbers, .shiritori, .leftover, .kanjiSum, .kanjiSplit, .jukugo, .sequences, .pictures, .dice, .clock, .zodiac, .strokes, .rule]
+        case .cipher: [.arrows, .rooms, .flick, .shift, .address, .letter, .fraction, .missing, .tanuki]
+        case .logic: [.maze, .sudoku, .chests, .safe]
+        }
+    }
+
+    /// 答えの欄の説明
+    var answerNote: String? {
+        switch self {
+        case .sudoku: "①②…の ますの数字が答えになります。ひらがなの答えなら、数字を文字にかえる表も付きます。"
+        case .spiral, .numbers, .flick, .fraction, .missing, .rooms, .maze, .pictures, .shift, .address, .tanuki: "8文字まで。"
+        case .sequences: "8文字まで。使える文字：\(PuzzleMaker.sequenceLetters.joined())"
+        case .jukugo, .kanjiSum, .kanjiSplit, .letter: "8文字まで。答えによっては、下の欄も 書いてね。"
+        case .arrows: "2〜8文字。"
+        case .shiritori: "2〜6文字。"
+        case .leftover: "2〜5文字。"
+        case .chests: "6文字まで。答えが 宝の入っている箱の名前になり、にせものの箱 2つは アプリが えらびます。"
+        case .dice: "1〜6 だけを使った、5けたまでの数字。"
+        case .clock: "1〜12 の数字。"
+        case .zodiac: "5〜23 の数字。"
+        case .strokes: "3〜16 の数字。"
+        case .safe: "ちがう数字を 3つ（例：725）。"
+        case .rule: nil
         }
     }
 }
@@ -187,17 +270,20 @@ private struct PuzzlePicker: View {
                 .listRowBackground(Color.clear)
                 .listRowInsets(EdgeInsets())
                 if making {
-                    Section {
-                        ForEach([PuzzleKind.sudoku, .rule], id: \.self, content: makerRow)
-                    } header: { Text("じっくり作る") }
-                    Section {
-                        ForEach(PuzzleKind.allCases.filter { $0 != .sudoku && $0 != .rule }, id: \.self, content: makerRow)
-                    } header: { Text("答えを入れるだけで できる") }
+                    ForEach(PuzzleCard.Genre.allCases, id: \.self) { g in
+                        Section {
+                            ForEach(PuzzleKind.makers(g), id: \.self, content: makerRow)
+                        } header: {
+                            Text(g.label)
+                        } footer: {
+                            if g == PuzzleCard.Genre.allCases.last { Text("答えを入れると、同じしくみの紙が できます。「数字」の紙は、答えが数字のときに 使えます。") }
+                        }
+                    }
                 } else {
                     ForEach(PuzzleCard.Genre.allCases, id: \.self) { g in
                         Section(g.label) {
                             ForEach(PuzzleLibrary.cards.filter { $0.genre == g }) { card in
-                                NavigationLink { PuzzleCardPage(card: card, onUse: onUse) } label: {
+                                NavigationLink { PuzzleCardPage(card: card, answer: answer, onUse: onUse) } label: {
                                     HStack {
                                         Text(card.title)
                                         Spacer()
@@ -210,7 +296,7 @@ private struct PuzzlePicker: View {
                         }
                     }
                     if !answer.isEmpty {
-                        Section {} footer: { Text("今の答え「\(answer)」のまま紙にしたいときは、「自分で作る」を えらんでね。") }
+                        Section {} footer: { Text("今の答え「\(answer)」のまま紙にしたいときは、謎をひらいて「答えを変える」を おしてね。") }
                     }
                 }
             }
@@ -231,6 +317,12 @@ private struct PuzzlePicker: View {
                     Text(kind.label)
                     Text(kind.about).font(.caption).foregroundStyle(.secondary)
                 }
+                if kind.isNumeric {
+                    Spacer()
+                    Text("数字").font(.caption2.bold()).foregroundStyle(PlayStyle.blueText)
+                        .padding(.horizontal, 8).padding(.vertical, 3)
+                        .background(PlayStyle.blueText.opacity(0.12), in: Capsule())
+                }
             }
         }
     }
@@ -239,12 +331,24 @@ private struct PuzzlePicker: View {
 /// できた謎 1 つを見て決める
 private struct PuzzleCardPage: View {
     var card: PuzzleCard
+    /// 今の正解（「答えを変える」の、はじめの答え）
+    var answer: String
     var onUse: (PuzzleDraft) -> Void
     @State private var open = false
 
     var body: some View {
         List {
             PaperPreview(puzzle: card.draft.puzzle, text: card.draft.text)
+            Section {
+                if let recipe = card.remake(current: answer) {
+                    NavigationLink { PuzzleBuilder(recipe: recipe, sample: true, onUse: onUse) } label: {
+                        Label("答えを変える", systemImage: "pencil.and.scribble")
+                    }
+                }
+            } footer: {
+                Text(card.remake(current: answer) == nil ? "この謎は 答えと図が ぴったり組になっているので、答えは変えられません。"
+                     : "同じしくみで、入れた答えの謎を 作ります。")
+            }
             Section {
                 DisclosureGroup("答えとヒントを見る", isExpanded: $open) {
                     LabeledContent("答え", value: card.draft.answer)
@@ -280,6 +384,8 @@ private struct PuzzleBuilder: View {
     @State var recipe: PuzzleRecipe
     /// rule の、ルールの説明（2 つ目のヒントになる）
     @State var note = ""
+    /// はじめに入っている なぞなぞの文などが見本のとき true。答えを変えたら、合わなくなるので消す
+    @State var sample = false
     var onUse: (PuzzleDraft) -> Void
     @State private var draft: PuzzleDraft?
     @State private var problem = ""
@@ -288,14 +394,16 @@ private struct PuzzleBuilder: View {
         Form {
             if recipe.kind == .rule { ruleFields }
             Section {
-                TextField(recipe.kind == .sudoku ? "答え（ひらがな か 数字）" : "答え（ひらがな）", text: $recipe.answer)
+                TextField(recipe.kind == .sudoku ? "答え（ひらがな か 数字）" : recipe.kind.isNumeric ? "答え（数字）" : "答え（ひらがな）", text: $recipe.answer)
+                    .keyboardType(recipe.kind.isNumeric ? .numberPad : .default)
                 if recipe.kind == .sudoku || recipe.kind == .maze {
                     Picker("大きさ", selection: Binding(get: { recipe.size ?? 4 }, set: { recipe.size = $0; recipe.open = nil })) {
                         ForEach(recipe.kind == .sudoku ? Sudoku.sizes : [6, 7, 8], id: \.self) { Text("\($0)×\($0)").tag($0) }
                     }
                     .pickerStyle(.segmented)
                 }
-                if recipe.kind != .rule {
+                // うずまきは答えだけで形が決まる
+                if recipe.kind != .rule, recipe.kind != .spiral {
                     Button { recipe.open = nil; recipe.seed = Int.random(in: 1...9999) } label: {
                         Label("別の紙にする", systemImage: "arrow.triangle.2.circlepath")
                     }
@@ -303,8 +411,16 @@ private struct PuzzleBuilder: View {
             } header: {
                 Text("答え")
             } footer: {
-                if recipe.kind == .sudoku { Text("①②…の ますの数字が答えになります。ひらがなの答えなら、数字を文字にかえる表も付きます。") }
+                if let note = recipe.kind.answerNote { Text(note) }
             }
+            if recipe.kind == .spiral {
+                Section {
+                    TextField("例：うみにいるほしは", text: Binding(get: { recipe.ask ?? "" }, set: { recipe.ask = $0.isEmpty ? nil : $0 }))
+                } header: { Text("なぞなぞの文（なくてもよい）") } footer: {
+                    Text("書くと、うずまきが なぞなぞになります（24文字まで）。書かないと「こたえは○○」と 読める紙になります。")
+                }
+            }
+            if recipe.kind.mayNeedInput { inputFields }
             if recipe.kind == .sudoku { SudokuFields(recipe: $recipe, draft: draft) }
             if let draft {
                 Section("遊ぶ人に見える紙") { PaperPreview(puzzle: draft.puzzle, text: draft.text) }
@@ -323,8 +439,78 @@ private struct PuzzleBuilder: View {
                 onUse(d)
             }
         }
+        .onChange(of: recipe.answer) {
+            if sample { sample = false; recipe.ask = nil }
+        }
         .onChange(of: recipe, initial: true) {
             do throws(PuzzleError) { draft = try PuzzleMaker.make(recipe) } catch { draft = nil; problem = error.message }
+        }
+    }
+
+    private func ask(clearing: Bool = false) -> Binding<String> {
+        Binding(get: { recipe.ask ?? "" }, set: { new in
+            guard new != recipe.ask ?? "" else { return }
+            recipe.ask = new.isEmpty ? nil : new
+            sample = false
+            if clearing { recipe.examples = nil }
+        })
+    }
+
+    /// 漢字や文を、作る人が書き足す欄。書かなければ、アプリが知っているものを使う
+    @ViewBuilder
+    private var inputFields: some View {
+        switch recipe.kind {
+        case .jukugo:
+            let list = PuzzleMaker.compass(recipe)
+            Section {
+                TextField(list.isEmpty ? "例：花火" : list.map(\.center).joined(), text: ask(clearing: true)).accessibilityLabel("まんなかの漢字")
+            } header: { Text("まんなかの漢字（答えを漢字で）") } footer: {
+                Text("「はなび」や「ほうせき」など、アプリが知っている答えなら 書かなくても 作れます。")
+            }
+            ForEach(list.indices, id: \.self) { i in
+                Section {
+                    around(list, i, 0, "上　□＋\(list[i].center)")
+                    around(list, i, 1, "左　□＋\(list[i].center)")
+                    around(list, i, 2, "右　\(list[i].center)＋□")
+                    around(list, i, 3, "下　\(list[i].center)＋□")
+                } header: { Text("「\(list[i].center)」と 2文字の熟語になる漢字") } footer: {
+                    if i == list.count - 1 { Text("□に入る漢字を 1文字ずつ。3つ以上 入れてね。") }
+                }
+            }
+        case .kanjiSum:
+            Section {
+                TextField("例：日＋生", text: ask())
+            } header: { Text("漢字の式") } footer: {
+                Text("「ほし」や「いわ」など、アプリが知っている答えなら 書かなくても 作れます。「時－寺＋生」のように ひき算も 使えます。")
+            }
+        case .kanjiSplit:
+            Section {
+                TextField("例：公", text: ask())
+            } header: { Text("われる漢字") } footer: {
+                Text("わけると カタカナの答えになる漢字（公 ＝ ハ ＋ ム）。アプリが知っている漢字で作れる答えなら 書かなくても だいじょうぶ。")
+            }
+        case .letter:
+            Section {
+                TextField("例：みなみの ぎゃくは、どっち？", text: ask(), axis: .vertical)
+            } header: { Text("なぞなぞの文") } footer: {
+                Text("答えが上の答えになる文を、ひらがなで 書いてね。「み」を「て」に かえるなど、アプリが 暗号にします。書かないと「あんごうは ○○」を 暗号にします。")
+            }
+        default:
+            EmptyView()
+        }
+    }
+
+    private func around(_ list: [PuzzleMaker.Compass], _ i: Int, _ k: Int, _ label: String) -> some View {
+        LabeledContent(label) {
+            TextField("なし", text: Binding(get: { list[i].around[k] }, set: { new in
+                // 欄を出入りしただけのときは、自動のままにする
+                guard new != list[i].around[k] else { return }
+                var all = list
+                all[i].around[k] = new
+                recipe.examples = PuzzleMaker.compassExamples(all)
+            }))
+            .multilineTextAlignment(.trailing)
+            .accessibilityLabel(label)
         }
     }
 

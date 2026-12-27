@@ -20,22 +20,43 @@ struct PuzzleView: View {
                         .fixedSize(horizontal: false, vertical: true)
                 }
                 if let rows = b.rows {
-                    grid(b, rows)
-                    if let n = b.input, let marks {
-                        if n > 0 { pad(n, marks) } else {
-                            HStack {
-                                Text("ますを タップすると 色が つくよ").font(.caption)
-                                if !marks.wrappedValue.isEmpty {
-                                    Button("色を けす") { marks.wrappedValue = [:] }
-                                        .buttonStyle(TextButtonStyle(color: MapPaper.red)).font(.caption.bold())
-                                }
-                            }
+                    if b.style == .plain, b.input == nil, rows.joined().contains(where: { ($0.text?.count ?? 0) > 6 }) {
+                        lines(rows)
+                    } else {
+                        grid(b, rows)
+                    }
+                }
+            }
+            // さわる道具は紙のいちばん下。紙の形が変わらないので、書きこみの位置がずれない
+            if let marks, let n = puzzle.blocks.lazy.compactMap(\.input).first {
+                if n > 0 { pad(n, marks) } else {
+                    HStack {
+                        Text("ますを タップすると 色が つくよ").font(.caption)
+                        if !marks.wrappedValue.isEmpty {
+                            Button("色を けす") { marks.wrappedValue = [:] }
+                                .buttonStyle(TextButtonStyle(color: MapPaper.red)).font(.caption.bold())
                         }
                     }
                 }
             }
         }
         .foregroundStyle(MapPaper.ink)
+    }
+
+    /// ますに入りきらない長い文がある表：ますにせず、折り返して書く
+    private func lines(_ rows: [[PuzzleCell]]) -> some View {
+        Grid(alignment: .leading, horizontalSpacing: side * 0.25, verticalSpacing: side * 0.3) {
+            ForEach(rows.indices, id: \.self) { r in
+                GridRow {
+                    ForEach(rows[r].indices, id: \.self) { c in
+                        Text(rows[r][c].text ?? "")
+                            .font(.custom("HiraMaruProN-W4", size: side * 0.42, relativeTo: .title3).bold())
+                            .fixedSize(horizontal: (rows[r][c].text?.count ?? 0) <= 6, vertical: true)
+                    }
+                }
+            }
+        }
+        .accessibilityElement(children: .combine)
     }
 
     private func grid(_ b: PuzzleBlock, _ rows: [[PuzzleCell]]) -> some View {
@@ -89,7 +110,8 @@ struct PuzzleView: View {
     private func key(_ text: String, _ label: String, action: @escaping () -> Void) -> some View {
         Button(action: action) {
             Text(text).font(.title3.bold())
-                .frame(maxWidth: .infinity, minHeight: PlayStyle.minTap)
+                // 紙ごと縮めて出しても、指で押せる大きさが残るようにする
+                .frame(maxWidth: .infinity, minHeight: PlayStyle.minTap * max(1, side / 52))
                 .background(.white.opacity(0.7), in: RoundedRectangle(cornerRadius: 8))
                 .overlay(RoundedRectangle(cornerRadius: 8).strokeBorder(MapPaper.ink.opacity(0.5)))
                 .contentShape(Rectangle())

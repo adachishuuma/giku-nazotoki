@@ -6,7 +6,9 @@ public enum PuzzleMaker {
         let answer = recipe.answer.trimmingCharacters(in: .whitespacesAndNewlines)
         let letters = Answers.letters(of: answer).map(String.init)
         guard !letters.isEmpty else { throw PuzzleError("答えを入れてね") }
-        if recipe.kind != .sudoku, recipe.kind != .rule {
+        if recipe.kind.isNumeric {
+            guard letters.allSatisfy({ $0 >= "0" && $0 <= "9" }) else { throw PuzzleError("答えは 数字で入れてね") }
+        } else if recipe.kind != .sudoku, recipe.kind != .rule {
             guard Answers.isHiragana(answer) else { throw PuzzleError("答えは ひらがなで入れてね") }
             guard letters.count <= 8 else { throw PuzzleError("答えは 8文字までにしてね") }
         }
@@ -60,6 +62,8 @@ public enum PuzzleMaker {
             blocks = rows.map { PuzzleBlock(text: "\($0.left) → \($0.right)") } + [PuzzleBlock(text: "\(ask) → ？")]
             text = "ルールを 見つけろ。"
             hints = ["左と右を くらべて、なにが かわったか 見てみよう"]
+        default:
+            (blocks, text, hints) = try pattern(recipe, letters, &rng)
         }
         var saved = recipe
         saved.answer = answer
@@ -115,7 +119,7 @@ public enum PuzzleMaker {
     static let order = table.joined().filter { $0 != " " }.map(String.init)
 
     /// 濁点を分ける：「ご」→「こ」と「゛」
-    private static func split(_ letter: String) throws(PuzzleError) -> (base: String, mark: String) {
+    static func split(_ letter: String) throws(PuzzleError) -> (base: String, mark: String) {
         let u = Array(letter.decomposedStringWithCanonicalMapping.unicodeScalars)
         let base = String(u[0])
         guard order.contains(base) else { throw PuzzleError("小さい字と のばす音（ー）は、この紙では使えません。ほかの紙を えらんでね") }
@@ -140,7 +144,7 @@ public enum PuzzleMaker {
     }
 
     /// 絵で例を 3 つ見せてから、答えを暗号で出す
-    private static func examples(_ letters: [String], _ rng: inout PuzzleRandom,
+    static func examples(_ letters: [String], _ rng: inout PuzzleRandom,
                                  _ encode: (String) throws(PuzzleError) -> String) throws(PuzzleError) -> [PuzzleBlock] {
         var code: [PuzzleCell] = []
         for l in letters { code.append(PuzzleCell(try encode(l), edges: "b")) }

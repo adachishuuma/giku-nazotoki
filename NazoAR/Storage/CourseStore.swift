@@ -164,8 +164,22 @@ final class CourseStore {
             && (try? data.write(to: file(id, "note.drawing"), options: .atomic)) != nil
     }
 
+    /// 謎カードに書きこんだもの（謎の ID → 絵）
+    func cardNotes(_ id: String) -> [String: Data] {
+        (try? Data(contentsOf: file(id, "cards.json"))).flatMap { try? JSONDecoder().decode([String: Data].self, from: $0) } ?? [:]
+    }
+
+    @discardableResult
+    func writeCardNotes(_ notes: [String: Data], for id: String) -> Bool {
+        guard let data = try? JSONEncoder().encode(notes) else { return false }
+        return (try? FileManager.default.createDirectory(at: folder(id), withIntermediateDirectories: true)) != nil
+            && (try? data.write(to: file(id, "cards.json"), options: .atomic)) != nil
+    }
+
+    /// ノートと、謎カードへの書きこみを消す
     func deleteNote(_ id: String) {
         try? FileManager.default.removeItem(at: file(id, "note.drawing"))
+        try? FileManager.default.removeItem(at: file(id, "cards.json"))
     }
 
     // MARK: 部屋の地図と写真

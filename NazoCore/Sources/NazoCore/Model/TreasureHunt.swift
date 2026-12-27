@@ -54,16 +54,20 @@ public enum TreasureHunt: String, CaseIterable, Sendable {
         question(n, title, try! PuzzleMaker.make(recipe))  // 決まった中身なので失敗しない（テストで確かめる）
     }
 
-    private static func card(_ n: Int, _ title: String, _ id: String) -> Question {
-        question(n, title, PuzzleLibrary.cards.first { $0.id == id }!.draft)
-    }
+    /// 「歌う石板」。答え「そら」は合言葉と大謎の計算に使うので、謎の一覧（PuzzleLibrary）を変えても変わらないよう、ここに持つ
+    private static let stone: PuzzleDraft = {
+        var d = try! PuzzleMaker.make(PuzzleRecipe(.rule, answer: "そら", examples: [PuzzleExample("1", "ど"), PuzzleExample("2", "れ"), PuzzleExample("3 3", "👂")], ask: "5 6"))
+        d.text = "石板から メロディーが 聞こえる…"
+        d.hints = ["1から順に 歌ってみよう", "ど れ み ふぁ そ ら し に、1から番号をつけよう"]
+        return d
+    }()
 
     private static let turn1 = Turn(
         id: "t_1", title: "ターン1",
         questions: [
             paper(1, "小問A", PuzzleRecipe(.pictures, answer: "たまご", seed: 2)),
             paper(2, "小問B", PuzzleRecipe(.rooms, answer: "かさ", seed: 1)),
-            card(3, "小問C", "doremi"),
+            question(3, "小問C", stone),
         ],
         join: JoinRule([JoinPick(question: "q_1", index: 1), JoinPick(question: "q_2", index: 1), JoinPick(question: "q_3", index: 2)]),
         answers: ["たから"], onSolved: [.nextTurn])
