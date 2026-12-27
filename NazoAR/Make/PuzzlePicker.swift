@@ -216,7 +216,9 @@ struct PuzzleSection: View {
             if !compact { Text("暗号の紙（なくてもよい）") }
         } footer: {
             if prompt.puzzle == nil, !compact { Text("紙を使うと、問題の文・正解・ヒントも その紙のものに入れかわります。あとで直せます。") }
+            if prompt.puzzle != nil, !compact { Text("正解を変えると、紙もその答えに合わせて作り直します。") }
         }
+        .modifier(FollowAnswer(prompt: $prompt, answers: $answers, hints: $hints))
     }
 
     private var current: String {
@@ -233,7 +235,7 @@ struct PuzzleSection: View {
 }
 
 /// 遊ぶ人に見える形
-private struct PaperPreview: View {
+struct PaperPreview: View {
     var puzzle: Puzzle
     var text = ""
 
@@ -615,5 +617,34 @@ private struct SudokuFields: View {
             }
         }
         .border(Color.primary, width: 2)
+    }
+}
+
+/// 正解を変えたら、暗号の紙もその答えに合わせて作り直す。
+/// 打っている途中で何度も作らないよう、少し待ってから作る。
+/// 問題の文とヒントは、紙が作ったままのときだけ入れかえる（自分で書きかえた文は残す）。
+/// 自分で作るルールの紙（rule）と、なぞなぞの文や漢字を書き足した紙（ask）は、書いたものが答えに結びついているので作り直さない（「この紙を直す」で直す）。
+struct FollowAnswer: ViewModifier {
+    @Binding var prompt: Prompt
+    @Binding var answers: [String]
+    @Binding var hints: [String]
+
+    func body(content: Content) -> some View {
+        content.task(id: answers) {
+            try? await Task.sleep(for: .milliseconds(700))
+            guard !Task.isCancelled, let p = prompt.puzzle, !p.matches(answers), p.recipe.kind != .rule, p.recipe.ask == nil,
+                  let answer = answers.first?.trimmingCharacters(in: .whitespaces), !answer.isEmpty,
+                  !CreationGuide.placeholderAnswers.contains(answer) else { return }
+            var recipe = p.recipe
+            recipe.answer = answer
+            // この答えでは作れない紙（数独に合わない・長すぎるなど）なら、そのままにして警告を出す
+            guard let draft = try? PuzzleMaker.make(recipe) else { return }
+            let old = try? PuzzleMaker.make(p.recipe)
+            var next = prompt
+            next.puzzle = draft.puzzle
+            if old == nil || prompt.text == old?.text || prompt.text.isEmpty { next.text = draft.text }
+            prompt = next
+            if old == nil || hints == old?.hints || hints.isEmpty { hints = draft.hints }
+        }
     }
 }

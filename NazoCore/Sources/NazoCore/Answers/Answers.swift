@@ -91,9 +91,9 @@ public enum Answers {
         return result
     }
 
-    /// 計算したつなぎ方の答えが、ターンの正式な答えと同じか
+    /// 計算したつなぎ方の答えが、ターンの正式な答え（ヒントの言葉があるターンでは、その言葉）と同じか
     public static func joinMatchesOfficial(_ turn: Turn) -> Bool {
-        guard let official = turn.answers.first, let j = try? joined(turn) else { return false }
+        guard let official = turn.clue ?? turn.answers.first, let j = try? joined(turn) else { return false }
         return normalize(official) == j
     }
 }

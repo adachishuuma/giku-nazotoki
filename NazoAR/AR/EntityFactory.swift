@@ -16,11 +16,12 @@ enum EntityFactory {
 
     /// 謎のありか：部屋にまぎれる小さな光。何の謎かはタップするまで分からない（探すわくわくのため）。
     /// 解けていない＝金色にきらきら ／ 解けた＝小さく淡い緑で動かない。大きさは ★仮
-    static func light(solved: Bool) -> Entity {
+    /// uv：ブラックライトで浮かんだ謎。見えないインクのように紫に光る
+    static func light(solved: Bool, uv: Bool = false) -> Entity {
         let root = Entity()
         root.name = lightName
         let size: Float = solved ? 0.035 : 0.08
-        let glow = ModelEntity(mesh: .generatePlane(width: size, height: size), materials: [lightMaterial(solved: solved)])
+        let glow = ModelEntity(mesh: .generatePlane(width: size, height: size), materials: [lightMaterial(solved: solved, uv: uv && !solved)])
         root.addChild(glow)
         if !solved { twinkle(glow) }
         // 見た目は小さくても、指では押しやすく
@@ -39,18 +40,19 @@ enum EntityFactory {
         }
     }
 
-    private static var lightMaterials: [Bool: UnlitMaterial] = [:]
+    private static var lightMaterials: [String: UnlitMaterial] = [:]
 
-    private static func lightMaterial(solved: Bool) -> UnlitMaterial {
-        if let m = lightMaterials[solved] { return m }
-        let color = solved ? UIColor(hex: 0x1F9A5A) : gold
+    private static func lightMaterial(solved: Bool, uv: Bool = false) -> UnlitMaterial {
+        let cacheKey = "\(solved)-\(uv)"
+        if let m = lightMaterials[cacheKey] { return m }
+        let color = solved ? UIColor(hex: 0x1F9A5A) : uv ? uvColor : gold
         var m = UnlitMaterial(color: color)
         if let image = lightImage(color: color, star: !solved).cgImage,
            let texture = try? TextureResource.generate(from: image, options: .init(semantic: .color)) {
             m.color = .init(tint: .white, texture: .init(texture))
             m.blending = .transparent(opacity: .init(floatLiteral: solved ? 0.6 : 1))
         }
-        lightMaterials[solved] = m
+        lightMaterials[cacheKey] = m
         return m
     }
 
@@ -83,6 +85,43 @@ enum EntityFactory {
             glow([.white, .white, UIColor.white.withAlphaComponent(0)], [0, 0.45, 1], radius: c * 0.24)
         }
     }
+
+    // MARK: ブラックライト
+
+    /// ブラックライトの紫
+    static let uvColor = UIColor(hex: 0xB061FF)
+
+    /// ブラックライトで照らした光のたまり。紫のにじみと、ふちの明るい輪。カメラの方を向けて使う
+    static func uvGlow() -> ModelEntity {
+        var m = UnlitMaterial(color: uvColor)
+        if let cg = uvImage.cgImage, let texture = try? TextureResource.generate(from: cg, options: .init(semantic: .color)) {
+            m.color = .init(tint: .white, texture: .init(texture))
+            m.blending = .transparent(opacity: .init(floatLiteral: 1))
+        }
+        let e = ModelEntity(mesh: .generatePlane(width: 0.36, height: 0.36), materials: [m])
+        e.name = "uvGlow"
+        return e
+    }
+
+    private static let uvImage: UIImage = {
+        let size: CGFloat = 256, c = size / 2
+        let format = UIGraphicsImageRendererFormat()
+        format.scale = 1
+        format.opaque = false
+        return UIGraphicsImageRenderer(size: CGSize(width: size, height: size), format: format).image { ctx in
+            let cg = ctx.cgContext
+            let center = CGPoint(x: c, y: c)
+            let colors = [UIColor(hex: 0xE6CCFF).withAlphaComponent(0.55), uvColor.withAlphaComponent(0.45),
+                          UIColor(hex: 0x6A1BFF).withAlphaComponent(0.25), UIColor(hex: 0x6A1BFF).withAlphaComponent(0)]
+            if let g = CGGradient(colorsSpace: CGColorSpaceCreateDeviceRGB(), colors: colors.map(\.cgColor) as CFArray, locations: [0, 0.35, 0.75, 1]) {
+                cg.drawRadialGradient(g, startCenter: center, startRadius: 0, endCenter: center, endRadius: c, options: [])
+            }
+            // 光の輪のふち
+            cg.setStrokeColor(UIColor(hex: 0xD9B3FF).withAlphaComponent(0.6).cgColor)
+            cg.setLineWidth(3)
+            cg.strokeEllipse(in: CGRect(x: c * 0.28, y: c * 0.28, width: c * 1.44, height: c * 1.44))
+        }
+    }()
 
     // MARK: 仕掛けの場所の吹き出し
 
@@ -192,6 +231,23 @@ enum EntityFactory {
             let seal = ModelEntity(mesh: .generateSphere(radius: 0.012), materials: [SimpleMaterial(color: .red, isMetallic: false)])
             seal.position.z = 0.006
             root.addChild(seal)
+        case "memo":
+            // メモ：少し傾いた紙に、線と赤いピン。立てて置き、遠くからでも紙と分かるように
+            let paper = Entity()
+            paper.orientation = simd_quatf(angle: 0.12, axis: [0, 0, 1])
+            paper.position.y = 0.075
+            paper.addChild(ModelEntity(mesh: .generateBox(width: 0.11, height: 0.14, depth: 0.003, cornerRadius: 0.004),
+                                       materials: [SimpleMaterial(color: UIColor(hex: 0xFFF8E1), isMetallic: false)]))
+            for k in 0..<5 {
+                let line = ModelEntity(mesh: .generateBox(width: 0.08, height: 0.003, depth: 0.001),
+                                       materials: [UnlitMaterial(color: UIColor(hex: 0x6B8EC9))])
+                line.position = [0, 0.04 - Float(k) * 0.02, 0.002]
+                paper.addChild(line)
+            }
+            let pin = ModelEntity(mesh: .generateSphere(radius: 0.008), materials: [SimpleMaterial(color: .red, isMetallic: false)])
+            pin.position = [0, 0.06, 0.004]
+            paper.addChild(pin)
+            root.addChild(paper)
         case "card":
             root.addChild(ModelEntity(mesh: .generateBox(width: 0.09, height: 0.12, depth: 0.004, cornerRadius: 0.008),
                                       materials: [SimpleMaterial(color: glow, isMetallic: false)]))
@@ -259,24 +315,6 @@ enum EntityFactory {
             root.addChild(t)
             return root
         }
-    }
-
-    // MARK: 線
-
-    /// 2 点を結ぶ光る線（太さ 1.5cm）
-    static func line(from a: SIMD3<Float>, to b: SIMD3<Float>) -> Entity {
-        let length = simd_distance(a, b)
-        let e = ModelEntity(mesh: .generateBox(width: 0.015, height: 0.015, depth: max(length, 0.001)),
-                            materials: [UnlitMaterial(color: glow)])
-        e.position = (a + b) / 2
-        if length > 0.001 {
-            e.look(at: b, from: e.position, relativeTo: nil)
-        }
-        return e
-    }
-
-    static func corner() -> Entity {
-        ModelEntity(mesh: .generateSphere(radius: 0.03), materials: [UnlitMaterial(color: .white)])
     }
 
     // MARK: 作るときの目印

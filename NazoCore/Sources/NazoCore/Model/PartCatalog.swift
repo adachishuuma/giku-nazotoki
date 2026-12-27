@@ -170,7 +170,7 @@ public enum PartCatalog {
         .init("forward", "前"), .init("back", "後ろ"), .init("left", "左"), .init("right", "右"), .init("faceDown", "裏返し"),
     ]
     static let textStyle: [FieldType.Choice] = [.init("plain", "ふつう"), .init("glow", "光る"), .init("handwritten", "手書き")]
-    static let effects: [FieldType.Choice] = [.init("open", "開く"), .init("glow", "光る"), .init("sparkle", "きらきら"), .init("shake", "揺れる")]
+    static let effects: [FieldType.Choice] = [.init("open", "開く"), .init("glow", "光る"), .init("sparkle", "きらきら"), .init("shake", "揺れる"), .init("blacklight", "紫の光（ブラックライト）")]
     static let haptics: [FieldType.Choice] = [.init("light", "軽く"), .init("success", "成功"), .init("error", "失敗")]
     /// アプリが用意した形
     public static let models: [FieldType.Choice] = [

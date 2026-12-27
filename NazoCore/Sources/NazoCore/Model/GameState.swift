@@ -46,6 +46,10 @@ public struct GameState: Codable, Equatable, Sendable {
     public var cleared: Bool
     public var hintsUsed: Int
     public var mistakes: Int
+    /// 道具・アイテムを合わない所に使った回数（前の版の途中保存にはないので、なしも可）
+    public var wrongUses: Int?
+    /// まちがった使い方が多すぎて、ゲームオーバーになった
+    public var gameOver: Bool?
     public var startedAt: Date?
 
     public init(

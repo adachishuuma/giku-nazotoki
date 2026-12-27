@@ -16,6 +16,8 @@ struct QuestionSheet: View {
     var body: some View {
         let q = vm.displayQuestion(questionID)
         let solved = vm.state.isSolved(questionID)
+        // ブラックライトで浮かんだ謎は、見えないインクが紫に光っているように見せる
+        let uv = vm.course.reveal(of: questionID)?.style == .blacklight
         GeometryReader { geo in
         ScrollView {
             VStack(alignment: .leading, spacing: 16) {
@@ -31,7 +33,7 @@ struct QuestionSheet: View {
                     let scale = max(0.1, (geo.size.width - 40) / ProblemPaper.width)
                     ProblemPaper(prompt: q.prompt, scale: scale, marks: solved ? nil : Binding(
                         get: { vm.puzzleMarks[questionID] ?? [:] }, set: { vm.puzzleMarks[questionID] = $0 }
-                    ), note: q.kind == .gimmick && !solved ? "部屋に ひみつが かくれているかも…" : nil)
+                    ), note: q.kind == .gimmick && !solved ? "部屋に ひみつが かくれているかも…" : nil, uv: uv)
                     // ノートの画面で問題に書きこんだもの。ここでは見るだけで、指は下のますに通す
                     .overlay {
                         if let data = vm.cardNote(questionID) {
@@ -318,7 +320,7 @@ private struct AnswersPage: View {
                 }
             }
             if current && solvedCount > 0 {
-                Text("印の文字を順に並べると…").font(PlayStyle.small).foregroundStyle(.secondary)
+                Text(turn.clue == nil ? "印の文字を順に並べると…" : "印の文字を順に並べると、ヒントが…").font(PlayStyle.small).foregroundStyle(.secondary)
                 Text(joinedPreview(turn))
                     .font(.system(size: 26, weight: .bold))
                     .kerning(6)
@@ -381,7 +383,18 @@ struct InventorySheet: View {
                             .accessibilityAddTraits(id == nil ? [] : .isButton)
                     }
                 }
-                if let s = selected, let def = vm.course.item(s), items.contains(s) {
+                if let s = selected, let def = vm.course.item(s), items.contains(s), Course.isMemo(s) {
+                    // メモは読むだけ（部屋で使わない。使うとまちがいに数えられてしまうため）
+                    VStack(alignment: .leading, spacing: 8) {
+                        Text("📝 メモ").font(.system(size: 17, weight: .bold))
+                        Text(def.text ?? "")
+                            .font(MapPaper.font(.title3))
+                            .lineSpacing(6)
+                            .frame(maxWidth: .infinity, alignment: .leading)
+                            .padding(16)
+                            .background { MapFrame() }
+                    }
+                } else if let s = selected, let def = vm.course.item(s), items.contains(s) {
                     HStack {
                         Text("\(def.icon) \(def.name)").font(.system(size: 17, weight: .bold))
                         Spacer()
@@ -480,5 +493,52 @@ struct PauseSheet: View {
             Button("最初からやり直す", role: .destructive) { vm.restart() }
             Button("やめる", role: .cancel) {}
         }
+    }
+}
+
+/// ブラックライトで光る見えないインク：紫に光り、にじむ。浮かぶときに、ふわっと明るくなる
+struct UVInk: ViewModifier {
+    static let ink = Color(red: 0.82, green: 0.62, blue: 1)
+    var on: Bool
+    @State private var shown = false
+
+    func body(content: Content) -> some View {
+        if on {
+            content
+                .foregroundStyle(Self.ink)
+                .shadow(color: Color(red: 0.69, green: 0.38, blue: 1), radius: shown ? 6 : 14)
+                .shadow(color: Color(red: 0.69, green: 0.38, blue: 1).opacity(0.6), radius: 2)
+                .opacity(shown ? 1 : 0.15)
+                .onAppear { withAnimation(.easeOut(duration: 1.4)) { shown = true } }
+        } else {
+            content
+        }
+    }
+}
+
+// MARK: - メモを読む
+
+/// 拾ったメモ。紙に書いた文を大きく読む（持ち物の中にも入っている）
+struct NoteSheet: View {
+    var vm: PlayViewModel
+    var itemID: String
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 16) {
+            HStack {
+                Text("📝 メモを拾った").font(PlayStyle.title)
+                Spacer()
+                SheetCloseButton { vm.sheet = nil }
+            }
+            Text(vm.course.item(itemID)?.text ?? "")
+                .font(MapPaper.font(.title3))
+                .lineSpacing(8)
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .padding(20)
+                .background { MapFrame() }
+            Text("持ち物（🎒）から、いつでも読み直せるよ").font(PlayStyle.small).foregroundStyle(.secondary)
+            Spacer(minLength: 0)
+        }
+        .padding(20)
     }
 }

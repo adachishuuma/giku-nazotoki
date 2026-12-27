@@ -17,6 +17,12 @@ enum WizardPage: Hashable {
     case place(String)
     /// カギの宝箱で、カギを部屋に隠すとき、そのカギを置く（謎の ID）
     case keyPlace(String)
+    /// ターンのヒントの言葉を先に決める（ターンの ID）
+    case turnWord(String)
+    /// ヒントの言葉で解いて出てくる、ターンの答えを決める（ターンの ID）
+    case turnAnswer(String)
+    /// 部屋に置くメモを置く（メモのアイテム ID）
+    case memoPlace(String)
     case join(String)
     case finale(QuestionStep)
     case finalePlace
@@ -26,7 +32,7 @@ enum WizardPage: Hashable {
     /// カメラの映像を出すページか
     var usesCamera: Bool {
         switch self {
-        case .place, .keyPlace, .finalePlace, .map: true
+        case .place, .keyPlace, .finalePlace, .map, .memoPlace: true
         default: false
         }
     }
@@ -45,6 +51,8 @@ struct CreationWizardView: View {
     /// キーボードが出ている間は、入力欄が隠れないように上の絵をしまう
     @State private var typing = false
     @State private var saveFailed = false
+    @State private var confirmLeave = false
+    @Environment(\.dismiss) private var dismiss
     @FocusState private var focus: StepField?
     /// 検証は重いので、コースが変わったときだけ行う
     @State private var report = ValidationReport(issues: [])
@@ -68,7 +76,11 @@ struct CreationWizardView: View {
         }
         .navigationTitle("")
         .navigationBarTitleDisplayMode(.inline)
+        .navigationBarBackButtonHidden(true)
         .toolbar {
+            ToolbarItem(placement: .topBarLeading) {
+                Button { confirmLeave = true } label: { Label("メニューに戻る", systemImage: "chevron.backward").labelStyle(.titleAndIcon) }
+            }
             ToolbarItemGroup(placement: .topBarTrailing) {
                 Button { showMap = true } label: { Label("全体を見る", systemImage: "list.bullet") }
                 Button { showGlossary = true } label: { Label("くわしい説明", systemImage: "questionmark.circle") }
@@ -80,6 +92,12 @@ struct CreationWizardView: View {
                 current = $0
                 showMap = false
             }
+        }
+        .alert("メニューに戻りますか？", isPresented: $confirmLeave) {
+            Button("戻る", role: .destructive, action: leaveWithoutSaving)
+            Button("このまま続ける", role: .cancel) {}
+        } message: {
+            Text("今戻ると、このページで入力した内容は保存されません。")
         }
         .alert("保存できませんでした", isPresented: $saveFailed) {
             Button("OK") {}
@@ -106,15 +124,22 @@ struct CreationWizardView: View {
         }
         var list: [WizardPage] = [.intro, .title, .story]
         for t in c.turns {
-            for q in t.questions { list += steps(q.kind).map { .question(q.id, $0) } + [.place(q.id)] + keyPage(q.id) }
-            list.append(.join(t.id))
+            list.append(.turnWord(t.id))
+            for q in t.questions { list += steps(q.kind).map { .question(q.id, $0) } + [.place(q.id)] + keyPage(q.id) + memoPages(q.id) }
+            // ヒントの言葉のターンは、つなぎ方は自動。代わりに、言葉で解いた答えを決める
+            list.append(t.clue != nil ? .turnAnswer(t.id) : .join(t.id))
         }
-        list += steps(c.finale.asQuestion.kind).map { .finale($0) } + [.finalePlace] + keyPage(c.finale.id) + [.map, .check]
+        list += steps(c.finale.asQuestion.kind).map { .finale($0) } + [.finalePlace] + keyPage(c.finale.id) + memoPages(c.finale.id) + [.map, .check]
         return list
 
         /// カギを部屋に隠す宝箱なら、カギを置くページ
         func keyPage(_ id: String) -> [WizardPage] {
             c.reveal(of: id)?.keyPlace == nil ? [] : [.keyPlace(id)]
+        }
+
+        /// この謎に付けたメモを置くページ
+        func memoPages(_ id: String) -> [WizardPage] {
+            c.memos(of: id).map { .memoPlace($0.id) }
         }
     }
 
@@ -131,7 +156,7 @@ struct CreationWizardView: View {
             case .story: pages[index] == .intro && isDone(.story)
             case .question(let id, let step): !isSame(pages[index], question: id) && (step == .prompt ? isThought(id) : true)
             case .finale(let step): !isFinale(pages[index]) && (step == .prompt ? CreationGuide.isThought(model.course.finale.asQuestion) : true)
-            case .place, .keyPlace, .finalePlace, .join, .map: isDone(pages[i])
+            case .place, .keyPlace, .finalePlace, .join, .map, .turnWord, .turnAnswer, .memoPlace: isDone(pages[i])
             default: false
             }
             if !skip { break }
@@ -144,6 +169,17 @@ struct CreationWizardView: View {
 
     private func isSame(_ page: WizardPage, question id: String) -> Bool {
         if case .question(id, _) = page { true } else { false }
+    }
+
+    /// 置くページのすぐあとに続く、カギを置くページ
+    private func following(_ page: WizardPage, in pages: [WizardPage]) -> [WizardPage] {
+        guard let i = pages.firstIndex(of: page) else { return [] }
+        return Array(pages[(i + 1)...].prefix {
+            switch $0 {
+            case .keyPlace, .memoPlace: true
+            default: false
+            }
+        })
     }
 
     private func isFinale(_ page: WizardPage) -> Bool {
@@ -162,15 +198,20 @@ struct CreationWizardView: View {
         let c = model.course
         var nodes: [MapNode] = [MapNode(id: "info", label: "名前と物語", icon: "book.fill", group: nil, pages: [.title, .story])]
         for t in c.turns {
+            nodes.append(MapNode(id: "word:" + t.id, label: "ヒントの言葉", icon: "key.horizontal.fill", group: t.title, pages: [.turnWord(t.id)]))
             for q in t.questions {
                 nodes.append(MapNode(id: q.id, label: q.title, icon: q.kind == .gimmick ? "gearshape.fill" : "questionmark.bubble.fill",
                                      group: t.title, pages: pages.filter { isSame($0, question: q.id) } + [.place(q.id)]
-                                        + pages.filter { $0 == .keyPlace(q.id) }))
+                                        + following(.place(q.id), in: pages)))
             }
-            nodes.append(MapNode(id: "join:" + t.id, label: "答えをつなぐ", icon: "link", group: t.title, pages: [.join(t.id)]))
+            if t.clue != nil {
+                nodes.append(MapNode(id: "answer:" + t.id, label: "ターンの答え", icon: "lock.open.fill", group: t.title, pages: [.turnAnswer(t.id)]))
+            } else {
+                nodes.append(MapNode(id: "join:" + t.id, label: "答えをつなぐ", icon: "link", group: t.title, pages: [.join(t.id)]))
+            }
         }
         nodes.append(MapNode(id: "finale", label: "大謎", icon: "flag.checkered", group: nil, pages: pages.filter(isFinale) + [.finalePlace]
-                                + pages.filter { $0 == .keyPlace(c.finale.id) }))
+                                + following(.finalePlace, in: pages)))
         nodes.append(MapNode(id: "map", label: "部屋の地図", icon: "map.fill", group: nil, pages: [.map]))
         nodes.append(MapNode(id: "check", label: "完成", icon: "checkmark.seal.fill", group: nil, pages: [.check]))
         return nodes.map { n in
@@ -188,7 +229,9 @@ struct CreationWizardView: View {
             let missing = CreationGuide.missing(q)
             return switch s {
             case .prompt: !missing.contains("問題の文")
+            // 合言葉を先に決めたターンでは、取り出す文字が答えに入っていること
             case .answer: !missing.contains("正解")
+                && (c.requiredLetter(for: q.id).map { ch in q.answers.first.map { Answers.letters(of: $0).contains(ch) } ?? false } ?? true)
             case .gimmick: q.gimmick != nil
             // 置き場所は、そのページを開いたときに用意する。考える前から「まだ」にしない
             case .extras: q.place == nil || hasNamedPlace(q.place)
@@ -207,6 +250,17 @@ struct CreationWizardView: View {
             return placed(c.question(id)?.place)
         case .keyPlace(let id):
             return placed(c.reveal(of: id)?.keyPlace)
+        case .turnWord(let id):
+            guard let t = c.turn(id) else { return true }
+            if t.clue != nil { return true }
+            // 前の作り方（答えを先に書いて、つなぎ方を選ぶ）でできているターンも、できたことにする
+            return Answers.joinMatchesOfficial(t) && !(t.answers.first.map { ["こ", ""].contains($0) } ?? true)
+        case .turnAnswer(let id):
+            guard let t = c.turn(id) else { return true }
+            guard let a = t.answers.first?.trimmingCharacters(in: .whitespaces), !a.isEmpty else { return false }
+            return Answers.normalize(a) != Answers.normalize(t.clue ?? "")
+        case .memoPlace(let id):
+            return placed(c.item(id)?.place)
         case .join(let id):
             guard let t = c.turn(id) else { return true }
             return Answers.joinMatchesOfficial(t) && !(t.answers.first.map { ["こ", ""].contains($0) } ?? true)
@@ -253,6 +307,9 @@ struct CreationWizardView: View {
         case .place, .finalePlace: return ("mappin.and.ellipse", done ? "置けた！" : CameraTodo.place(ar: ar))
         case .keyPlace: return ("key.fill", done ? "カギを隠せた！" : "宝箱のカギを、部屋のどこかに隠そう")
         case .join: return ("link", "文字をえらんで合言葉を作ろう")
+        case .turnWord: return ("key.horizontal.fill", done ? "ヒントの言葉が決まった！" : "先に、このターンのヒントの言葉を決めよう")
+        case .turnAnswer: return ("lock.open.fill", done ? "ターンの答えが決まった！" : "ヒントの言葉で解いた答えを決めよう")
+        case .memoPlace: return ("note.text", done ? "メモを置けた！" : "メモを部屋に置こう")
         case .map: return ("map.fill", done ? "地図を保存できた！" : CameraTodo.map(ar: ar))
         case .check: return ("checkmark.seal.fill", done ? "完成！" : "赤い所をタップして直そう")
         }
@@ -263,7 +320,8 @@ struct CreationWizardView: View {
         switch page {
         case .question(let id, _), .place(let id): model.course.question(id)?.title
         case .keyPlace(let id): id == model.course.finale.id ? "大謎のカギ" : "\(model.course.question(id)?.title ?? "")のカギ"
-        case .join(let id): model.course.turn(id)?.title
+        case .join(let id), .turnWord(let id), .turnAnswer(let id): model.course.turn(id)?.title
+        case .memoPlace(let id): model.course.question(ofMemo: id).map { "\($0.title)のメモ" }
         case .finale, .finalePlace: "大謎"
         default: nil
         }
@@ -296,10 +354,13 @@ struct CreationWizardView: View {
             Button {
                 if index > 0 { current = pages[index - 1] }
             } label: {
-                Image(systemName: "chevron.left").font(.headline).frame(width: 44, height: 44)
+                // アイコンだけだと戻れると気づきにくいので、ことばも出す
+                Label("戻る", systemImage: "chevron.left")
+                    .font(.system(size: 16, weight: .bold))
+                    .frame(minWidth: 88, minHeight: PlayStyle.minTap)
             }
             .buttonStyle(.bordered)
-            .accessibilityLabel("前のページへ")
+            .accessibilityLabel("前のページへ戻る")
             .opacity(index == 0 ? 0 : 1)
             .disabled(index == 0)
             if done {
@@ -365,6 +426,12 @@ struct CreationWizardView: View {
             placeContent(model.course.question(id)?.place, key: id)
         case .keyPlace(let id):
             placeContent(model.course.reveal(of: id)?.keyPlace, key: "key:" + id)
+        case .turnWord(let id):
+            WizardTurnWordForm(model: model, turnID: id).id(page)
+        case .turnAnswer(let id):
+            WizardTurnAnswerForm(model: model, turnID: id).id(page)
+        case .memoPlace(let id):
+            placeContent(model.course.item(id)?.place, key: id)
         case .join(let id):
             if let t = model.turn(id) {
                 WizardJoinForm(model: model, turn: t, isLastTurn: model.course.turns.last?.id == id) { current = .question($0, .prompt) }
@@ -415,6 +482,13 @@ struct CreationWizardView: View {
         }
     }
 
+    /// 保存せずにメニューへ戻る。最後に「次へ」で保存した所まで戻してから閉じる
+    private func leaveWithoutSaving() {
+        if let saved = store.course(model.course.id) { model.course = saved }
+        model.dirty = false
+        dismiss()
+    }
+
     /// 保存する。できなかったら知らせて、次へ進まない
     private func saveCourse() -> Bool {
         do {
@@ -457,6 +531,15 @@ private struct WizardQuestionStep: View {
                 .stepField(.prompt)
                 PuzzleSection(turn: nil, questionID: questionID, compact: true, prompt: $prompt, answers: $answers, hints: $hints)
             case .answer:
+                if let ch = model.course.requiredLetter(for: questionID) {
+                    let ok = answers.first.map { Answers.letters(of: $0).contains(ch) } ?? false
+                    Section {
+                        Label(ok ? "「\(String(ch))」が入っています。ヒントの言葉に使えます" : "答えに「\(String(ch))」を入れてね（何文字目でもOK）",
+                              systemImage: ok ? "checkmark.circle.fill" : "character.cursor.ibeam")
+                            .font(.headline)
+                            .foregroundStyle(ok ? PlayStyle.greenText : PlayStyle.goldText)
+                    }
+                }
                 Section {
                     TextField("例：きぼう", text: Binding(
                         get: { answers.filter { !CreationGuide.placeholderAnswers.contains($0) }.joined(separator: "、") },
@@ -465,7 +548,20 @@ private struct WizardQuestionStep: View {
                     .font(.title3)
                     .stepField(.answer)
                 } footer: {
-                    if let a = answers.first, !a.isEmpty, !Answers.isHiragana(a) { Text("ひらがなだけにすると、合言葉に使えるよ") }
+                    if prompt.puzzle != nil {
+                        Text("暗号の紙も、この答えに合わせて作り直します。")
+                    } else if let a = answers.first, !a.isEmpty, !Answers.isHiragana(a) { Text("ひらがなだけにすると、ヒントの言葉に使えるよ") }
+                }
+                .modifier(FollowAnswer(prompt: $prompt, answers: $answers, hints: $hints))
+                // 暗号の紙が、答えに合わせて変わるのを見せる
+                if let p = prompt.puzzle {
+                    Section("いまの暗号の紙") {
+                        PaperPreview(puzzle: p)
+                        if !p.matches(answers) {
+                            Label("紙を解くと「\(p.recipe.answer)」。この答えでは紙を作れないので、前のままです", systemImage: "exclamationmark.triangle.fill")
+                                .font(.footnote.bold()).foregroundStyle(PlayStyle.redText)
+                        }
+                    }
                 }
                 DisclosureGroup("ヒントも書く") {
                     TextField("1 行に 1 つ", text: Binding(
@@ -481,7 +577,9 @@ private struct WizardQuestionStep: View {
                     Button { gimmick = model.addGimmick() } label: { Label("仕掛けを作る", systemImage: "plus.circle.fill").font(.headline) }
                 }
             case .extras:
+                if questionID == model.course.finale.id { TrailSection(model: model, simple: true) }
                 RevealSection(model: model, questionID: questionID, simple: true)
+                MemoSection(model: model, questionID: questionID, simple: true)
                 DisclosureGroup("名前を変える") {
                     if let place = model.course.question(questionID)?.place, let i = model.course.places.firstIndex(where: { $0.id == place }) {
                         LabeledContent("場所") {
@@ -600,5 +698,155 @@ private struct LetterTile: View {
                         .offset(x: 4, y: -4)
                 }
             }
+    }
+}
+
+/// ターンのヒントの言葉を先に決めるページ。文字の数だけ小問を作り、それぞれの答えにその文字を入れてもらう
+private struct WizardTurnWordForm: View {
+    var model: EditorModel
+    var turnID: String
+    @State private var text = ""
+    @State private var error: String?
+
+    var body: some View {
+        let turn = model.course.turn(turnID)
+        let current = turn?.answers.first.flatMap { Answers.isHiragana($0) && $0 != "こ" ? $0 : nil }
+        Form {
+            Section {
+                TextField("例：つなげろ", text: $text)
+                    .font(.title2)
+                    .onSubmit(apply)
+                    .stepField(.answer)
+                Button(current == nil ? "このヒントの言葉にする" : "この言葉に変える", action: apply)
+                    .disabled(text.isEmpty || text == current)
+            } header: {
+                Text("ヒントの言葉（ひらがな \(Course.turnWordLength.lowerBound)〜\(Course.turnWordLength.upperBound) 文字）")
+            } footer: {
+                if let error {
+                    Text(error).foregroundStyle(PlayStyle.redText)
+                } else {
+                    Text("小問の答えから 1 文字ずつ取り出すと出てくる言葉です。これは答えではなく、次にやることのヒント（例：つなげろ → 空中ペンで光を結ぶ）。そうして出てきたものを、ターンの答えにします。")
+                }
+            }
+            if let current, let turn {
+                Section("この順で小問を作ります") {
+                    ForEach(Array(Answers.letters(of: current).enumerated()), id: \.offset) { i, ch in
+                        HStack {
+                            Text(String(ch)).font(.title3.bold()).frame(width: 36, height: 36)
+                                .background(PlayStyle.gold.opacity(0.25), in: RoundedRectangle(cornerRadius: 8))
+                            Text(i < turn.questions.count ? turn.questions[i].title : "小問").bold()
+                            Text("の答えに「\(String(ch))」を入れる").foregroundStyle(.secondary)
+                        }
+                    }
+                }
+            }
+        }
+        .onAppear { text = current ?? "" }
+    }
+
+    private func apply() {
+        let word = text.trimmingCharacters(in: .whitespaces)
+        guard Answers.isHiragana(word), Course.turnWordLength.contains(Answers.letters(of: word).count) else {
+            error = "ひらがな \(Course.turnWordLength.lowerBound)〜\(Course.turnWordLength.upperBound) 文字で書いてね"
+            return
+        }
+        error = nil
+        model.update { $0.setTurnWord(turnID, word) }
+    }
+}
+
+/// ヒントの言葉で解いて出てくる、ターンの答えを決めるページ。
+/// 例：小問の答えをつなぐと「つなげろ」→ 空中ペンで光を結ぶ → 浮かんだ「ほし」がターンの答え
+private struct WizardTurnAnswerForm: View {
+    var model: EditorModel
+    var turnID: String
+
+    var body: some View {
+        let course = model.course
+        if let ti = course.turns.firstIndex(where: { $0.id == turnID }) {
+            let turn = course.turns[ti]
+            let clue = turn.clue ?? ""
+            let trail = course.trail
+            let mine = trail?.afterTurn == turnID
+            // このターンの、部屋に置いた（結べる）小問
+            let candidates = course.trailCandidates.filter { q in turn.questions.contains { $0.id == q.id } }
+            Form {
+                Section {
+                    HStack {
+                        Text("ヒントの言葉").foregroundStyle(.secondary)
+                        Spacer()
+                        Text("「\(clue)」").font(.title3.bold())
+                    }
+                } footer: {
+                    Text("遊ぶ人は、小問の答えから「\(clue)」を見つけます。これは答えではありません。この言葉をヒントにして解いたときに出てくるものを、ターンの答えにします。")
+                }
+                Section {
+                    TextField("例：空中ペンで、解いた謎の光を結んでみよう。線の先に浮かぶ文字は？", text: Binding(
+                        get: { turn.prompt ?? "" },
+                        set: { v in model.update { $0.turns[ti].prompt = v.isEmpty ? nil : v } }
+                    ), axis: .vertical)
+                    .lineLimit(2...5)
+                    .stepField(.prompt)
+                    if (turn.prompt ?? "").isEmpty {
+                        Button {
+                            model.update { $0.turns[ti].prompt = "小問の答えから見つけた言葉の とおりにしてみよう。出てきた答えは？" }
+                        } label: { Label("例を入れる", systemImage: "text.insert") }
+                    }
+                } header: {
+                    Text("ヒントのあとの問題文")
+                } footer: {
+                    Text("遊ぶ人が小問を全部解いて、ヒントの言葉が分かったあとに、答えを入れるカードに出る文です。ヒントの言葉そのものは書かないほうが、ひらめく楽しさが残ります。")
+                }
+                Section {
+                    TextField("例：ほし", text: Binding(
+                        get: { turn.answers.joined(separator: "、") },
+                        set: { v in
+                            model.update { c in
+                                c.turns[ti].answers = EditorModel.split(v)
+                                // 光を結ぶと浮かぶ文字も、答えに合わせる
+                                if let t = c.trail, t.afterTurn == turnID { c.setTrail(t.with(revealText: c.turns[ti].answers.first ?? "")) }
+                            }
+                        }
+                    ))
+                    .font(.title3)
+                    .stepField(.answer)
+                } header: {
+                    Text("ターンの答え（打ち込む言葉）")
+                } footer: {
+                    if let a = turn.answers.first, Answers.normalize(a) == Answers.normalize(clue) {
+                        Text("ヒントの言葉と同じだと、並べるだけで解けてしまいます。ちがう言葉にしてね").foregroundStyle(PlayStyle.redText)
+                    }
+                }
+                Section {
+                    Toggle(isOn: Binding(
+                        get: { mine },
+                        set: { on in
+                            model.update { c in
+                                if on {
+                                    c.setTrail(Trail(order: candidates.map(\.id), pen: true, afterTurn: turnID,
+                                                     revealText: c.turns[ti].answers.first ?? ""))
+                                } else {
+                                    c.setTrail(nil)
+                                }
+                            }
+                        }
+                    )) {
+                        Label("🖊️ 空中ペンで光を結ぶと、この答えが浮かぶ", systemImage: "pencil.tip")
+                    }
+                    .disabled(!mine && candidates.count < Trail.minCount)
+                } header: {
+                    Text("答えの出し方")
+                } footer: {
+                    if !mine && candidates.count < Trail.minCount {
+                        Text("このターンに、部屋に置いた小問が \(Trail.minCount) つ以上あると使えます。")
+                    } else if trail != nil && !mine {
+                        Text("いまは別の所で光を結ぶ仕掛けを使っています。オンにすると、こちらに付け替えます。")
+                    } else {
+                        Text("ヒントの言葉が分かったら（小問を全部解いたら）、空中ペンで光を順に結べます。結ぶと、線の終わりに答えが浮かびます。")
+                    }
+                }
+                if mine { TrailSection(model: model, simple: true) }
+            }
+        }
     }
 }

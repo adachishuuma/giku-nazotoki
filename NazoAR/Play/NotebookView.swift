@@ -67,10 +67,11 @@ struct NotebookView: View {
     /// 問題の紙。全部が見えるように縮めて出す（書いている間に画面が動かないように、スクロールはさせない）
     @ViewBuilder
     private func problem(_ id: String, _ q: Question, in size: CGSize) -> some View {
+        let uv = vm.course.reveal(of: id)?.style == .blacklight
         let scale = max(0.1, min(size.width / ProblemPaper.width, size.height / max(paperHeight, 1)))
         ZStack {
             if paperHeight > 0 {
-                ProblemPaper(prompt: q.prompt, scale: scale)
+                ProblemPaper(prompt: q.prompt, scale: scale, uv: uv)
                     .overlay {
                         CanvasView(canvas: problemCanvas, data: vm.cardNote(id), tool: tool.pkTool, scale: scale) { vm.saveCardNote($0, for: id) }
                             .accessibilityLabel("問題の紙。指で書けます")
@@ -82,7 +83,7 @@ struct NotebookView: View {
         .frame(width: size.width, height: paperHeight > 0 ? paperHeight * scale : 0)
         .background {
             // 高さをはかるだけの、見えない紙
-            ProblemPaper(prompt: q.prompt, scale: 1)
+            ProblemPaper(prompt: q.prompt, scale: 1, uv: uv)
                 .fixedSize()
                 .background { GeometryReader { g in Color.clear.onChange(of: g.size.height, initial: true) { _, h in paperHeight = h } } }
                 .hidden()
@@ -104,6 +105,8 @@ struct ProblemPaper: View {
     var marks: Binding<[Int: Int]>?
     /// 紙のいちばん下に出す、小さな文
     var note: String?
+    /// ブラックライトで浮かんだ謎：見えないインクが紫に光っているように見せる
+    var uv = false
 
     var body: some View {
         ShrunkPaper(scale: scale) {
@@ -118,11 +121,17 @@ struct ProblemPaper: View {
             if let img = prompt.image, let ui = UIImage(named: img) {
                 Image(uiImage: ui).resizable().scaledToFit().frame(maxHeight: 160 * u)
             }
+            if uv {
+                Label("ブラックライトで浮かんだ文字", systemImage: "flashlight.on.fill")
+                    .font(.system(size: 12 * u, weight: .bold))
+                    .foregroundStyle(UVInk.ink.opacity(0.8))
+            }
             Text(prompt.text)
                 .font(.custom("HiraMaruProN-W4", size: 20 * u, relativeTo: .title3).bold())
                 .lineSpacing(8 * u)
                 .multilineTextAlignment(.center)
                 .fixedSize(horizontal: false, vertical: true)
+                .modifier(UVInk(on: uv))
             if let p = prompt.puzzle { PuzzleView(puzzle: p, marks: marks, side: 52 * u) }
             if let note { Text(note).font(.callout) }
         }
@@ -131,6 +140,16 @@ struct ProblemPaper: View {
         .frame(width: Self.width)
         .foregroundStyle(MapPaper.ink)
         .background { MapFrame() }
+        .overlay {
+            // 紙を暗くして、紫の光を当てているように見せる
+            if uv {
+                RoundedRectangle(cornerRadius: 12)
+                    .fill(RadialGradient(colors: [Color(red: 0.35, green: 0.1, blue: 0.6).opacity(0.25), Color(red: 0.08, green: 0.02, blue: 0.2).opacity(0.55)],
+                                         center: .center, startRadius: 20, endRadius: 260))
+                    .blendMode(.multiply)
+                    .allowsHitTesting(false)
+            }
+        }
     }
 }
 

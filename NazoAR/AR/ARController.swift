@@ -54,6 +54,8 @@ final class ARController {
     static let shakeAcceleration = 2.2
     /// 床が見つかっていないときの、始めたときのスマホの高さ（★仮）
     static let assumedStartHeight: Float = 1.3
+    /// 手元に置くとき、スマホの位置からどれだけ下に置くか（★仮、m）
+    static let handDrop: Float = 0.1
     /// 床からこれより高い横の面は、机・台とみなす（★仮、m）
     static let tableMinHeight: Float = 0.4
 
@@ -82,8 +84,6 @@ final class ARController {
     private(set) var canPlaceNow = false
     /// 作るとき：「ここに置く」で置かれる面の種類（机・床・壁・まだ見つけていない面）
     private(set) var aimSurface: AimSurface?
-    /// 手元に置くとき：真下の面がスマホから何 cm 下か（見つからなければ nil）
-    private(set) var aimDropCm: Int?
     /// 遊ぶとき：見つめる・近づくの「あと少し」（照準の輪に出す）
     private(set) var sensing: Sensing?
     /// 遊んでいる間だけ true（一時停止・シートの間は false）
@@ -134,7 +134,6 @@ final class ARController {
     /// この距離まで近づくと暗くなる（★仮、m）
     static let darkDistance = 1.3
     @ObservationIgnored private var markerSelection: String?
-    @ObservationIgnored private var drawnLineKeys: Set<String> = []
 
     // こする
     @ObservationIgnored private var rubTarget: String?
@@ -438,8 +437,8 @@ final class ARController {
                 updatePlaneVisual(plane)
             }
         }
-        // まとめられて消えた面の色を外す。置く画面でだけ見せる（机を面として見つけたかが分かるように）
-        let showPlanes = mode == .make && placementPreview != nil
+        // まとめられて消えた面の色を外す。面に置くときだけ見せる（手元に置くときは要らない）
+        let showPlanes = mode == .make && placementPreview?.mode == .surface
         let planeIDs = Set(anchors.compactMap { ($0 as? ARPlaneAnchor)?.identifier })
         for (id, v) in planeVisuals {
             if !planeIDs.contains(id) {
@@ -497,7 +496,7 @@ final class ARController {
         board.position = [plane.center.x, 0.002, plane.center.z]
         board.orientation = simd_quatf(angle: plane.planeExtent.rotationOnYAxis, axis: [0, 1, 0])
         anchor.addChild(board)
-        anchor.isEnabled = mode == .make && placementPreview != nil
+        anchor.isEnabled = mode == .make && placementPreview?.mode == .surface
         arView.scene.addAnchor(anchor)
         planeVisuals[plane.identifier] = (anchor, shape)
     }
@@ -524,7 +523,6 @@ final class ARController {
         anchorEntities = [:]
         contents = [:]
         billboards = []
-        drawnLineKeys = []
         for e in worldRoot.children { e.removeFromParent() }
     }
 
@@ -558,13 +556,9 @@ final class ARController {
             return surfaceHit()?.transform
         case .forward, .hand:
             let forward = -SIMD3<Float>(cam.columns.2.x, cam.columns.2.y, cam.columns.2.z)
-            var position = cam.translation + (mode == .forward ? forward * forwardMeters : .zero)
-            // 手元：スマホの真下の面（机など）に置く。面が見つからなければ、スマホの位置
-            if mode == .hand, let below = belowHit(frame: frame) { position = below.position }
-            // スマホを寝かせて下に向けているときは、前の向きが決まらないので、スマホの上の辺の向きを使う
-            let top = -SIMD3<Float>(cam.columns.0.x, cam.columns.0.y, cam.columns.0.z)
+            // 手元：スマホの位置から少し下に置く（持っている手より下、置きたい物の上あたりに出るように）
+            let position = cam.translation + (mode == .forward ? forward * forwardMeters : [0, -Self.handDrop, 0])
             var flat = SIMD3<Float>(forward.x, 0, forward.z)
-            if simd_length(flat) < 0.3 { flat = SIMD3(top.x, 0, top.z) }
             flat = simd_length(flat) > 0.001 ? simd_normalize(flat) : [0, 0, -1]
             // -Z を前に向ける
             let yaw = atan2(-flat.x, -flat.z)
@@ -572,22 +566,6 @@ final class ARController {
             t.columns.3 = SIMD4(position, 1)
             return t
         }
-    }
-
-    /// スマホの真下にある横の面。見つけた面（机など）を先にし、なければ推し量った面。
-    /// drop はスマホから何 m 下か
-    private func belowHit(frame: ARFrame) -> (position: SIMD3<Float>, surface: AimSurface, drop: Float)? {
-        let origin = frame.camera.transform.translation
-        let down = SIMD3<Float>(0, -1, 0)
-        for target in [ARRaycastQuery.Target.existingPlaneGeometry, .estimatedPlane] {
-            let query = ARRaycastQuery(origin: origin, direction: down, allowing: target, alignment: .horizontal)
-            if let hit = arView.session.raycast(query).first {
-                let p = hit.worldTransform.translation
-                let kind = (hit.anchor as? ARPlaneAnchor).map(surface(of:)) ?? .estimated
-                return (p, kind, origin.y - p.y)
-            }
-        }
-        return nil
     }
 
     /// 画面の真ん中の先にある面。見つけた面（机など）を先にする。
@@ -611,26 +589,15 @@ final class ARController {
             if previewEntity.isEnabled { previewEntity.isEnabled = false }
             if canPlaceNow { canPlaceNow = false }
             if aimSurface != nil { aimSurface = nil }
-            if aimDropCm != nil { aimDropCm = nil }
             return
         }
-        var aim: AimSurface?
-        var drop: Int?
-        switch preview.mode {
-        case .surface: aim = surfaceHit()?.surface
-        case .hand:
-            if let below = belowHit(frame: frame) {
-                aim = below.surface
-                drop = Int((below.drop * 100 / 5).rounded()) * 5  // 5cm きざみ（細かく変わると画面が重い）
-            }
-        case .forward: break
-        }
+        let aim = preview.mode == .surface ? surfaceHit()?.surface : nil
         if aimSurface != aim { aimSurface = aim }
-        if aimDropCm != drop { aimDropCm = drop }
+        // 手元はスマホそのものの位置なので、目印は出さない（置けるのは常に）
         let t = targetTransform(mode: preview.mode, forwardMeters: preview.forwardMeters, frame: frame)
         let can = t != nil && tracking == .normal
         if canPlaceNow != can { canPlaceNow = can }
-        if let t {
+        if let t, preview.mode != .hand {
             previewEntity.setTransformMatrix(t, relativeTo: nil)
             if !previewEntity.isEnabled { previewEntity.isEnabled = true }
         } else if previewEntity.isEnabled {
@@ -896,7 +863,8 @@ final class ARController {
                 guard let place = q.place else { continue }
                 let solved = input.state.isSolved(q.id)
                 let key = "q:\(q.id):\(solved)"
-                desired[key] = (place, { EntityFactory.light(solved: solved) }, true)
+                let uv = course.reveal(of: q.id)?.style == .blacklight
+                desired[key] = (place, { EntityFactory.light(solved: solved, uv: uv) }, true)
                 if let m = shaped[place] { heights[key] = m == "chest" ? 0.34 : 0.18 }
             }
             for entry in input.state.visible {
@@ -919,8 +887,9 @@ final class ARController {
                 case .magnify(let text, let place):
                     // 円の外ではとても小さくて読めない
                     desired[key] = (place, { EntityFactory.text(text, size: 0.006, color: .white) }, true)
-                case .drawLines(let places, let close):
-                    desired[key] = (nil, { [weak self] in self?.lines(places, close: close, key: key) ?? Entity() }, false)
+                case .drawLines:
+                    // 線は遊ぶ画面が 2D で描く（PenCanvas）。部屋の中に立体の線は出さない
+                    break
                 default:
                     break
                 }
@@ -965,43 +934,11 @@ final class ARController {
         return data + (entry.progress.map { String(format: "%.2f", $0) } ?? "")
     }
 
-    /// 置き場所を順につなぐ線。1 区間 0.6 秒で伸びる（初めて描くときだけ）
-    private func lines(_ places: [String], close: Bool, key: String) -> Entity {
-        let root = Entity()
-        var points = places.compactMap { anchorEntities[$0]?.position(relativeTo: nil) }
-        if close, let first = points.first { points.append(first) }
-        let animate = !drawnLineKeys.contains(key)
-        drawnLineKeys.insert(key)
-        for (i, p) in points.enumerated() {
-            let c = EntityFactory.corner()
-            c.position = p
-            if i > 0 {
-                let seg = EntityFactory.line(from: points[i - 1], to: p)
-                if animate {
-                    seg.isEnabled = false
-                    c.isEnabled = false
-                    Task { @MainActor in
-                        try? await Task.sleep(for: .seconds(0.6 * Double(i)))
-                        seg.isEnabled = true
-                        c.isEnabled = true
-                    }
-                }
-                root.addChild(seg)
-            }
-            root.addChild(c)
-        }
-        return root
-    }
-
-    /// 線を描き終わるまでの秒
-    static func lineDuration(_ places: [String], close: Bool) -> Double {
-        0.6 * Double(max(places.count - (close ? 0 : 1), 0))
-    }
-
     /// 見た目の効果（開く・光る・きらきら・揺れる）
     func playEffect(_ effect: EffectKind, place: String) {
         guard let anchor = anchorEntities[place] else { return }
         let targets = anchor.children.map { $0 }
+        if effect == .blacklight { uvSweep(on: anchor) }
         for e in targets {
             switch effect {
             case .open:
@@ -1016,6 +953,8 @@ final class ARController {
                 e.findEntity(named: "dust")?.removeFromParent()
                 (e.findEntity(named: "lamp") as? ModelEntity)?.model?.materials = [EntityFactory.lampMaterial(on: true)]
                 pulse(e, scale: 1.25)
+            case .blacklight:
+                pulse(e, scale: 1.35)
             case .shake:
                 var t = e.transform
                 t.translation.x += 0.02
@@ -1026,6 +965,42 @@ final class ARController {
                     e.move(to: back, relativeTo: e.parent, duration: 0.1)
                 }
             }
+        }
+    }
+
+    /// ブラックライトで照らす：紫の光のたまりが広がり、紫のライトが周りを照らして、ゆっくり消える
+    private func uvSweep(on anchor: Entity) {
+        let root = Entity()
+        root.position = [0, 0.06, 0]
+        let glow = EntityFactory.uvGlow()
+        glow.scale = [0.3, 0.3, 0.3]
+        root.addChild(glow)
+        var light = PointLightComponent(color: EntityFactory.uvColor, intensity: 0, attenuationRadius: 1.2)
+        light.attenuationRadius = 1.2
+        root.components.set(light)
+        // iOS 17 でも動くように、透け具合は材質で変える
+        let base = glow.model?.materials.first as? UnlitMaterial
+        anchor.addChild(root)
+        billboards.append(root)
+        Task { @MainActor in
+            let frames = 60  // 約 2 秒
+            for i in 0...frames {
+                let t = Float(i) / Float(frames)
+                // 0〜0.25 で広がって明るく、0.6 から消えていく
+                let grow = min(t / 0.25, 1)
+                let fade = t < 0.6 ? 1 : max(0, 1 - (t - 0.6) / 0.4)
+                let flicker: Float = t < 0.3 ? (i % 4 < 2 ? 1 : 0.75) : 1  // つける瞬間の、ちらつき
+                let s = 0.3 + 0.7 * grow
+                glow.scale = [s, s, s]
+                if var m = base {
+                    m.blending = .transparent(opacity: .init(floatLiteral: grow * fade * flicker))
+                    glow.model?.materials = [m]
+                }
+                light.intensity = 9000 * grow * fade * flicker
+                root.components.set(light)
+                try? await Task.sleep(for: .milliseconds(33))
+            }
+            root.removeFromParent()
         }
     }
 

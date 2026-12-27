@@ -62,6 +62,7 @@ struct CourseEditorView: View {
             if !report.isPlayable { fixSection }
             flowSection
             roomSection
+            memoSection
             gimmickSection
             Section {
                 NavigationLink(value: EditRoute.details) {
@@ -214,8 +215,41 @@ struct CourseEditorView: View {
         }
     }
 
+    /// 部屋に置くメモ（拾うと持ち物に入る手がかり）
+    private var memoSection: some View {
+        let course = model.course
+        return Section {
+            ForEach(course.memos, id: \.id) { m in
+                let placed = m.place.map { CreationGuide.isPlaced($0, course: course, ar: ar) } ?? false
+                NavigationLink(value: EditRoute.placement(m.place)) {
+                    EditorRow(icon: "note.text", color: PlayStyle.gold,
+                              title: (m.text ?? "").isEmpty ? "（まだ何も書いていないメモ）" : (m.text ?? ""),
+                              detail: "\(course.question(ofMemo: m.id)?.title ?? "")の手がかり・\(placed ? "部屋に置いた" : "まだ置いていない（タップして AR で置く）")")
+                }
+            }
+            .onDelete { idx in
+                let ids = idx.map { course.memos[$0].id }
+                model.update { c in ids.forEach { c.removeMemo($0) } }
+            }
+            Menu {
+                ForEach(course.allQuestions, id: \.id) { q in
+                    Button(q.title) {
+                        let place = model.addPlace(label: "\(q.title)のメモの場所")
+                        model.update { $0.addMemo(to: q.id, text: course.memoExample(for: q.id), place: place) }
+                    }
+                }
+            } label: {
+                Label("メモを足す（どの謎の手がかり？）", systemImage: "note.text.badge.plus")
+            }
+        } header: {
+            Text("持ち物のメモ")
+        } footer: {
+            Text("メモは部屋に置かれ、遊ぶ人がタップすると拾えて、持ち物に入ります。文は、それぞれの謎の画面の「手がかりのメモ」で直せます。")
+        }
+    }
+
     private var gimmickSection: some View {
-        let handMade = model.course.gimmicks.filter { !Reveal.isTemplateGimmick($0.id) }
+        let handMade = model.course.gimmicks.filter { !Reveal.isTemplateGimmick($0.id) && !Course.isMemoGimmick($0.id) }
         return Section {
             ForEach(model.course.allQuestions.filter { model.course.reveal(of: $0.id) != nil }, id: \.id) { q in
                 if let r = model.course.reveal(of: q.id) {

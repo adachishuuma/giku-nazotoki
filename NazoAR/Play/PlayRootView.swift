@@ -17,6 +17,8 @@ struct PlayRootView: View {
                 ClearView(vm: vm, onClose: close)
             case .timeUp:
                 TimeUpView(vm: vm, onClose: close)
+            case .gameOver:
+                GameOverView(vm: vm, onClose: close)
             default:
                 playLayer
             }
@@ -44,6 +46,9 @@ struct PlayRootView: View {
             case .pause:
                 PauseSheet(vm: vm, onQuit: close)
                     .presentationDetents([.medium, .large])
+            case .note(let id):
+                NoteSheet(vm: vm, itemID: id)
+                    .presentationDetents([.medium])
             }
             }
             // 後ろのカメラ映像が透けると文字が読みにくいので、透けない背景にする
@@ -88,6 +93,10 @@ struct PlayRootView: View {
             } else {
                 // まっくらな部屋：真ん中だけ、懐中電灯のように見える
                 if vm.inDark { DarkRoom().transition(.opacity) }
+                // ブラックライト：画面のふちが紫に光る
+                UVFlash(trigger: vm.uvFlash)
+                // 空中ペン：指で画面に線を描く（2D）
+                PenCanvas(vm: vm)
                 // 2. 照準
                 if !vm.isTrial { Crosshair(active: vm.ar.lookingAt != nil, sensing: vm.ar.sensing) }
                 // 4. 状態欄と操作バー
@@ -185,6 +194,10 @@ struct PlayActionBar: View {
                 vm.newItemDot = false
                 vm.open(.inventory)
             }
+            // 空中ペンは、いつでもすぐ持てる
+            if vm.state.inventory.contains(ToolKind.airPen.itemID) {
+                barButton("🖊️", "空中ペン") { vm.heldItem = ToolKind.airPen.itemID }
+            }
             barButton("💡", "ヒント") { vm.open(.hint(nil)) }
             barButton("🗺️", "地図") {
                 vm.memoTab = .map
@@ -223,7 +236,16 @@ struct HeldItemBar: View {
     var body: some View {
         let item = vm.heldItem.flatMap { vm.course.item($0) }
         VStack(alignment: .trailing, spacing: 10) {
-            if !vm.isTrial {
+            if vm.penMode {
+                // 空中ペンは、画面に指で描く。ドラッグして使う絵は出さない
+                if !vm.penStrokes.isEmpty {
+                    Button("線を消す") { vm.clearPen() }
+                        .font(.system(size: 14, weight: .bold))
+                        .buttonStyle(TextButtonStyle(color: PlayStyle.gold))
+                        .padding(.horizontal, 12)
+                        .background(PlayStyle.barBackground, in: Capsule())
+                }
+            } else if !vm.isTrial {
                 Text(item?.icon ?? "📦")
                     .font(.system(size: 40))
                     .frame(width: 56, height: 56)
@@ -252,7 +274,11 @@ struct HeldItemBar: View {
             .background(PlayStyle.barBackground, in: RoundedRectangle(cornerRadius: PlayStyle.barRadius))
         }
         .onAppear {
-            if let item { vm.enqueueBanner(vm.isTrial ? "\(item.name)を使う場所を選んでね" : "\(item.name)を部屋の物へドラッグ") }
+            if vm.penMode {
+                vm.enqueueBanner("指で 画面に 線を描こう。光を なぞると 結べるよ")
+            } else if let item {
+                vm.enqueueBanner(vm.isTrial ? "\(item.name)を使う場所を選んでね" : "\(item.name)を部屋の物へドラッグ")
+            }
         }
     }
 }
@@ -593,4 +619,80 @@ extension Action {
         default: nil
         }
     }
+}
+
+/// ブラックライトを当てたときの、画面の紫の光。真ん中は見えるまま、ふちから紫に染まって、ゆっくり消える
+struct UVFlash: View {
+    var trigger: Int
+    @State private var level = 0.0
+
+    var body: some View {
+        RadialGradient(colors: [Color(red: 0.69, green: 0.38, blue: 1).opacity(0.05),
+                                Color(red: 0.55, green: 0.2, blue: 1).opacity(0.35),
+                                Color(red: 0.25, green: 0.0, blue: 0.6).opacity(0.75)],
+                       center: .center, startRadius: 60, endRadius: 520)
+            .blendMode(.screen)
+            .opacity(level)
+            .ignoresSafeArea()
+            .allowsHitTesting(false)
+            .accessibilityHidden(true)
+            .onChange(of: trigger) {
+                Task { @MainActor in
+                    // つける瞬間に 2 回ちらついてから、ついたままになり、消える
+                    for v in [0.8, 0.3, 1.0, 0.5, 1.0] {
+                        level = v
+                        try? await Task.sleep(for: .milliseconds(70))
+                    }
+                    try? await Task.sleep(for: .seconds(0.8))
+                    withAnimation(.easeOut(duration: 1.2)) { level = 0 }
+                }
+            }
+    }
+}
+
+/// 空中ペンで描いた線（2D）。ペンを持っている間は、指で自由に描ける。
+/// 光を結べたら、線を金色に光らせて少し残す。タップで結んだときの線もここに出す
+struct PenCanvas: View {
+    var vm: PlayViewModel
+
+    var body: some View {
+        let color = vm.penSuccess ? PlayStyle.gold : Color(red: 0.6, green: 0.95, blue: 1)
+        Canvas { ctx, _ in
+            for stroke in vm.penStrokes where !stroke.isEmpty {
+                var path = Path()
+                path.move(to: stroke[0])
+                for p in stroke.dropFirst() { path.addLine(to: p) }
+                if stroke.count == 1 { path.addEllipse(in: CGRect(x: stroke[0].x - 3, y: stroke[0].y - 3, width: 6, height: 6)) }
+                let style = StrokeStyle(lineWidth: 6, lineCap: .round, lineJoin: .round)
+                // にじんだ光 → 白い芯
+                ctx.stroke(path, with: .color(color.opacity(0.35)), style: StrokeStyle(lineWidth: 18, lineCap: .round, lineJoin: .round))
+                ctx.stroke(path, with: .color(color), style: style)
+                ctx.stroke(path, with: .color(.white.opacity(0.9)), style: StrokeStyle(lineWidth: 2, lineCap: .round, lineJoin: .round))
+            }
+        }
+        .shadow(color: color.opacity(0.8), radius: 8)
+        .ignoresSafeArea()
+        .contentShape(Rectangle())
+        .gesture(
+            DragGesture(minimumDistance: 0, coordinateSpace: .global)
+                .onChanged { v in
+                    // 指を置き直したら、新しい線
+                    if v.startLocation != lastStart {
+                        lastStart = v.startLocation
+                        vm.penBegan(at: v.location)
+                    } else {
+                        vm.penMoved(to: v.location)
+                    }
+                }
+                .onEnded { _ in
+                    lastStart = nil
+                    vm.penEnded()
+                },
+            including: vm.penMode ? .all : .none
+        )
+        .allowsHitTesting(vm.penMode)
+        .accessibilityLabel("空中ペンで線を描く所")
+    }
+
+    @State private var lastStart: CGPoint?
 }

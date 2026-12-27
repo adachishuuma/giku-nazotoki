@@ -15,6 +15,11 @@ public enum RevealStyle: String, CaseIterable, Sendable {
     case keyChest
     /// まっくらな部屋のスイッチを押す
     case dark
+    // 道具を使うと出る（ToolKind と同じ名前）
+    case blacklight, mirror
+
+    /// 道具を使うと出るなら、その道具
+    public var tool: ToolKind? { ToolKind(rawValue: rawValue) }
 
     /// 地図に出す、はじめのことば。何をすればよいかは言わず、ためしたくなるように書く
     public var defaultGuide: String {
@@ -25,6 +30,7 @@ public enum RevealStyle: String, CaseIterable, Sendable {
         case .chest: "古い宝箱が ねむっている。カギは かかっていないようだ…"
         case .keyChest: "かたく 閉ざされた 宝箱。ぴったり合う カギは どこに…"
         case .dark: "まっくらな 部屋が ある。あかりさえ つけば、何か 見えそうだ…"
+        default: tool?.guide ?? ""
         }
     }
 
@@ -37,6 +43,7 @@ public enum RevealStyle: String, CaseIterable, Sendable {
         case .chest: "宝箱を タップしてみよう"
         case .keyChest: "カギは 謎を解いたり、部屋を さがしたりすると 見つかるよ（かけらは 持ち物の台で 合わせる）。カギは「部屋で使う」で 宝箱へ"
         case .dark: "近づいて、スイッチを タップしてみよう"
+        default: tool?.hint ?? ""
         }
     }
 
@@ -50,7 +57,7 @@ public enum RevealStyle: String, CaseIterable, Sendable {
         case .chest, .keyChest: "chest"
         case .rub: "dusty"
         case .dark: "switch"
-        case .look, .approach: nil
+        default: nil
         }
     }
 
@@ -59,7 +66,8 @@ public enum RevealStyle: String, CaseIterable, Sendable {
         switch self {
         case .chest, .keyChest: .open
         case .dark: .glow
-        case .look, .rub, .approach: .sparkle
+        case .blacklight: .blacklight
+        default: .sparkle
         }
     }
 
@@ -69,6 +77,7 @@ public enum RevealStyle: String, CaseIterable, Sendable {
         case .rub: "ピカピカになった！ 謎があらわれた！"
         case .dark: "パッと 明るくなった！ 謎があらわれた！"
         case .look, .approach: "謎があらわれた！"
+        default: tool?.message ?? "謎があらわれた！"
         }
     }
 }
@@ -129,7 +138,14 @@ extension Course {
             // 宝箱とスイッチは、どちらもタップ。置いてある形で見分ける
             let isSwitch = gimmick("box:\(questionID)")?.actions.contains { if case .show(_, .model("switch")) = $0 { true } else { false } } ?? false
             style = isSwitch ? .dark : .chest
-        case .use: style = .keyChest
+        case .use(let item, _):
+            if item.hasPrefix("tool:") {
+                // なくした道具（前の版の虫眼鏡など）は、ひな形として読まない
+                guard let tool = ToolKind(itemID: item), let s = RevealStyle(rawValue: tool.rawValue) else { return nil }
+                style = s
+            } else {
+                style = .keyChest
+            }
         default: return nil
         }
         let sources = gimmicks.filter { $0.id.hasPrefix("key:\(questionID):") }.compactMap { g -> String? in
@@ -169,6 +185,8 @@ extension Course {
     /// 謎やターンを足した・消した・動かした・場所を変えたあとに、ひな形の仕掛けを今の形に合わせて作り直す（何度呼んでも同じ）
     public mutating func refreshReveals() {
         rebuild(currentReveals())
+        refreshTrail()
+        refreshMemos()
     }
 
     public mutating func removeQuestion(_ id: String) {
@@ -214,6 +232,7 @@ extension Course {
             }
             build(r, question: q, place: p)
         }
+        refreshTools()
     }
 
     private mutating func build(_ r: Reveal, question q: Question, place p: String) {
@@ -237,6 +256,12 @@ extension Course {
             conditions.append(.has(item: key))
             actions.append(.take(item: key))
             buildKey(r, key: key, question: q, name: isFinale ? "宝箱のカギ" : "\(place(p)?.label ?? "")のカギ")
+        default:
+            // 道具を使う（使ってもなくならない）
+            let tool = r.style.tool ?? .blacklight
+            trigger = .use(item: tool.itemID, target: p)
+            conditions.append(.has(item: tool.itemID))
+            ensureToolItem(tool)
         }
         if let model = r.style.model {
             gimmicks.append(Gimmick(id: "box:\(q.id)", title: "\(q.title)の場所に形を置く", trigger: .start,
