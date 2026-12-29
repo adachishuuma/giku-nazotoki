@@ -273,14 +273,11 @@ private struct Checker {
         let needs = photoNeeds
         var usesCamera = needs.map(\.gimmick)
         var hasCapture: String?, hasRelease = false
-        var frontNeeded: [ValidationIssue.Location] = []
-        var watchingParts: [String] = []
         for g in course.gimmicks {
             if case .aligned = g.trigger { usesCamera.append(g.id) }
             func scan(_ c: Condition) {
                 switch c {
                 case .fromViewpoint: usesCamera.append(g.id)
-                case .watchingScreen: watchingParts.append(g.id)
                 case .anyOf(let l): l.forEach(scan)
                 case .not(let x): scan(x)
                 default: break
@@ -292,27 +289,12 @@ private struct Checker {
                 case .tagPhoto: usesCamera.append(g.id)
                 case .capture: usesCamera.append(g.id); hasCapture = hasCapture ?? g.id
                 case .release: hasRelease = true
-                case .setVisibility(_, .frontOnly): frontNeeded.append(.gimmick(g.id))
                 default: break
                 }
             }
         }
-        for (f, gid) in needs {
-            if f.camera == .front { frontNeeded.append(.gimmick(gid)) }
-            if f.notWatching == true { watchingParts.append(gid) }
-        }
-        for t in course.allThings where t.behavior.visibility == .frontOnly { frontNeeded.append(.thing(t.id)) }
-        for p in course.places where p.align?.visibility == .frontOnly { frontNeeded.append(.place(p.id)) }
 
-        let allActions = course.gimmicks.flatMap(\.actions) + course.turns.flatMap(\.onSolved) + course.finale.onSolved
-        let givesCamera = allActions.contains(.give(item: cameraItemID))
-        let givesPhoto = allActions.contains { if case .givePhoto = $0 { true } else { false } }
-        if let first = usesCamera.first, !givesCamera {
-            let onlyPresets = needs.allSatisfy { $0.filter.preset != nil } && givesPhoto
-            if !onlyPresets {
-                error(.gimmick(first), "\(name(.gimmick(first)))は写真を使いますが、カメラ（アイテム \(cameraItemID)）を渡す仕掛けも、写真を渡す仕掛けもありません")
-            }
-        }
+        // カメラは、どのコースでもはじめから持っているので、手に入らないエラーはない
         // 写せない置き場所・撮れない物（8・11）
         var reported = Set<String>()
         for (f, gid) in needs where f.preset == nil {
@@ -331,10 +313,6 @@ private struct Checker {
                 }
             }
         }
-        // 内カメが使えない（12）
-        if !course.frontCameraEnabled, let loc = frontNeeded.first {
-            error(loc, "\(name(loc))は内カメを使いますが、このコースでは内カメが使えません（カメラの設定）")
-        }
         // 放す所がない（13）
         if let g = hasCapture, !hasRelease {
             error(.gimmick(g), "\(name(.gimmick(g)))で閉じ込めた物を、放す（release）仕掛けがありません")
@@ -349,9 +327,6 @@ private struct Checker {
             if film < needed {
                 error(.course, "フィルムが \(film) 枚ですが、写真を使う所が \(needed) か所あります")
             }
-        }
-        for gid in Set(watchingParts).sorted() {
-            warn(.gimmick(gid), "\(name(.gimmick(gid)))は「画面を見ているか」を使います。顔の向きが取れない機種では動きません")
         }
     }
 
@@ -863,8 +838,7 @@ struct Reachability {
             tail = [.photo(shot)]
         case .aligned(let art):
             guard let p = course.place(art) else { return [] }
-            let side: CameraSide = (p.align?.visibility ?? .normal).inPhoto(.back) ? .back : .front
-            tail = [.photo(Self.viewShot(p, camera: side))]
+            tail = [.photo(Self.viewShot(p))]
         case .combine(let items, _, let conds) where !conds.isEmpty:
             guard conds.allSatisfy({ $0.preset == nil }) else { return [] }
             needs += conds
@@ -899,14 +873,9 @@ struct Reachability {
         return macro + tail
     }
 
-    /// 視点（置き場所の transform）から撮った写真。内カメなら、写る向きが視点の向きになるようにする
-    static func viewShot(_ p: Place, camera: CameraSide) -> PhotoShot {
-        var shot = PhotoShot(transform: p.transform)
-        if camera == .front, let q = Quat(shot.orientation) {
-            shot.orientation = (q * Quat.yaw(180)).array
-        }
-        shot.camera = camera == .front ? .front : nil
-        return shot
+    /// 視点（置き場所の transform）から撮った写真
+    static func viewShot(_ p: Place) -> PhotoShot {
+        PhotoShot(transform: p.transform)
     }
 
     /// 書いた置き場所・アイテムが全部写る写真（M7 の形）
@@ -919,15 +888,11 @@ struct Reachability {
         let st = state ?? GameState.initial(for: course)
         if let art = f.from {
             guard let p = course.place(art) else { return nil }
-            var shot = viewShot(p, camera: f.camera ?? .back)
-            shot.face = f.face
-            if f.notWatching == true { shot.watching = false }
-            return shot
+            return viewShot(p)
         }
         // 物のいる所とカメラを決める
         var points: [Vec3] = []
         var places: [Place] = []
-        var side = f.camera
         for t in f.targets {
             if let p = course.place(t) {
                 guard p.transform.count == 16 else { return nil }
@@ -936,13 +901,7 @@ struct Reachability {
             } else if course.thing(t) != nil {
                 guard let ts = st.thing(t, in: course), ts.inRoom,
                       let pos = ThingMath.position(ts, course: course, at: 0).flatMap(Vec3.init) else { return nil }
-                let vis = ts.behavior.effectiveVisibility
-                if let s = side {
-                    guard vis.inPhoto(s) else { return nil }
-                } else {
-                    side = vis.inPhoto(.back) ? .back : (vis.inPhoto(.front) ? .front : nil)
-                    guard side != nil else { return nil }
-                }
+                guard ts.behavior.effectiveVisibility.inPhoto else { return nil }
                 points.append(pos)
             } else if let p = st.visible.lazy.compactMap({ e -> Place? in
                 if case .show(let pid, .item(t)) = e.action { course.place(pid) } else { nil }
@@ -953,13 +912,8 @@ struct Reachability {
                 return nil
             }
         }
-        let camera = side ?? .back
-        if side == .front && !course.frontCameraEnabled { return nil }
         func make(_ pos: Vec3, _ dir: Vec3, _ h: Double?) -> PhotoShot {
-            var q = Quat.looking(dir)
-            if camera == .front { q = q * Quat.yaw(180) }
-            return PhotoShot(position: pos.array, orientation: q.array, phoneHeight: h, camera: camera == .front ? .front : nil,
-                             face: f.face, watching: f.notWatching == true ? false : nil)
+            PhotoShot(position: pos.array, orientation: Quat.looking(dir).array, phoneHeight: h)
         }
         let maxDist = course.photoDistance
         func ok(_ shot: PhotoShot) -> Bool {

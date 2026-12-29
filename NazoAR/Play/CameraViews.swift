@@ -103,19 +103,6 @@ struct CameraBar: View {
     var body: some View {
         VStack(spacing: 8) {
             HStack(spacing: 8) {
-                if vm.canUseFront {
-                    Button {
-                        vm.setCameraSide(vm.cameraSide == .back ? .front : .back)
-                        UIImpactFeedbackGenerator(style: .light).impactOccurred()
-                    } label: {
-                        Label(vm.cameraSide == .back ? "内カメにする" : "外カメにもどす", systemImage: "arrow.triangle.2.circlepath.camera")
-                            .font(.system(size: 13, weight: .bold))
-                            .padding(.horizontal, 10).padding(.vertical, 6)
-                            .background(.black.opacity(0.5), in: Capsule())
-                            .foregroundStyle(.white)
-                    }
-                    .accessibilityLabel("カメラを切り替える")
-                }
                 if let left = vm.filmLeft {
                     Text("のこり \(left) 枚")
                         .font(.system(size: 13, weight: .bold))
@@ -124,7 +111,7 @@ struct CameraBar: View {
                         .foregroundStyle(left > 0 ? .white : .red)
                 }
             }
-            if vm.cameraSide == .back { ZoomButtons(vm: vm) }
+            ZoomButtons(vm: vm)
             if !vm.canShoot && !vm.isTrial {
                 Badge(text: "ゆっくり動かしてから 撮ってね")
             }
@@ -403,7 +390,7 @@ struct CaptureOverlay: View {
     var body: some View {
         let thing = vm.course.thing(show.thing)
         let art = thing.flatMap { t in
-            ThingArt.composed(look: t.look, behavior: t.behavior, loader: vm.courseImage, mirrored: false, includeExtras: false)?.image
+            ThingArt.composed(look: t.look, behavior: t.behavior, loader: vm.courseImage, includeExtras: false)?.image
         }
         VStack(spacing: 14) {
             Group {
