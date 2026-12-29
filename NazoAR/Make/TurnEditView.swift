@@ -75,17 +75,7 @@ private struct TurnForm: View {
                 Text("文字の数はアプリが数えます。取り出しに使う答えはひらがなにしてね。")
             }
 
-            Section {
-                TextField(turn.clue == nil ? "例：印の文字を順につなぐと…？" : "例：空中ペンで結んだ線の先に、何が浮かぶ？", text: Binding(
-                    get: { turn.prompt ?? "" },
-                    set: { turn.prompt = $0.isEmpty ? nil : $0 }
-                ), axis: .vertical)
-                .lineLimit(2...5)
-            } header: {
-                Text("答えを入れるカードの問題文")
-            } footer: {
-                Text("書かなければ、決まった文を出します。")
-            }
+            TurnSheetSection(model: model, turnID: turn.id)
 
             Section("ターンの答え") {
                 TextField("答え（、で区切ると別の書き方も）", text: Binding(
@@ -96,6 +86,8 @@ private struct TurnForm: View {
                     if let j = try? Answers.joined(turn) { turn.answers = [j] + turn.answers.dropFirst().filter { $0 != j } }
                 }
             }
+
+            SpokenAnswerSection(model: model, answerID: turn.id)
 
             Section("解けたとき") {
                 ActionListEditor(actions: $turn.onSolved, course: model.course, editing: $actionEditing)
@@ -285,6 +277,7 @@ private struct QuestionFields: View {
         } footer: {
             Text("最初の書き方が正式な答え。カタカナ・全角・空白の違いは自動で同じとみなします。")
         }
+        SpokenAnswerSection(model: model, answerID: questionID)
         Section {
             TextField("ヒント（1 行に 1 つ）", text: Binding(
                 get: { hints.joined(separator: "\n") },

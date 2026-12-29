@@ -12,7 +12,7 @@ struct ToolTests {
         return c
     }
 
-    @Test("道具の出し方は、はじめから持っている道具を使うと謎が出る。道具はなくならない", arguments: RevealStyle.allCases.filter { $0.tool != nil })
+    @Test("道具の出し方は、はじめから持っている道具を使うと謎が出る。道具はなくならない", arguments: RevealStyle.allCases.filter { $0.tool?.usedOnPlace == true })
     func revealByTool(style: RevealStyle) throws {
         let tool = try #require(style.tool)
         var c = course()
@@ -44,7 +44,7 @@ struct ToolTests {
         #expect(try JSONDecoder().decode(Action.self, from: data) == .effect(effect: .blacklight, place: "p2"))
     }
 
-    @Test("道具を 1 つでも使うと、3 つ全部はじめから持つ。使わなくなると消える")
+    @Test("道具を 1 つでも使うと、全部はじめから持つ。使わなくなると消える")
     func allToolsHeld() {
         var c = course()
         c.setReveal(Reveal(.blacklight), for: "q3")

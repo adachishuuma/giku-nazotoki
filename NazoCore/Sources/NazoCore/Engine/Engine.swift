@@ -88,8 +88,8 @@ struct Run {
     /// 持っているアイテムを使ったのに、何も変わらなければ「合わない使い方」。決めた回数でゲームオーバー
     private mutating func countWrongUse(_ event: Event, before: GameState) {
         guard case .use(let item, _) = event, before.has(item), state == before else { return }
-        // いつでも使える道具（空中ペン）は、何も起きなくても、まちがいに数えない
-        if ToolKind(itemID: item)?.anytime == true { return }
+        // いつでも使える道具（空中ペン）と、場所に使わない道具（拡声器）は、何も起きなくても、まちがいに数えない
+        if let tool = ToolKind(itemID: item), tool.anytime || !tool.usedOnPlace { return }
         let count = (state.wrongUses ?? 0) + 1
         state.wrongUses = count
         outputs.append(.wrongUse(count: count, limit: Engine.maxWrongUses))
@@ -119,6 +119,12 @@ struct Run {
             guard state.has(item) else {
                 log.append("持っていないアイテム \(item) は使えない")
                 return
+            }
+        case .speak(let texts):
+            // 叫んで答える謎：言葉が合えば、その謎に正解を入れたのと同じにする
+            if let hit = Engine(course: course).spokenAnswers(in: state).first(where: { SpokenWords.matches($0.answers, heard: texts) }),
+               let answer = hit.answers.first {
+                enqueue(.answer(id: hit.id, text: answer))
             }
         case .combine(let items):
             guard !items.isEmpty, items.allSatisfy({ state.has($0) }) else {
@@ -285,6 +291,8 @@ struct Run {
             return ordered ? items == es : items.sorted() == es.sorted()
         case (.use(let item, let a), .use(let ei, let b)):
             return item == ei && (ig || a == b)
+        case (.speak(let words), .speak(let texts)):
+            return SpokenWords.matches(words, heard: texts)
         case (.answer(let q, let c), .answer(let id, _)):
             return q == id && (c == nil || c == correct)
         case (.solved(let st), .solved(let id)):

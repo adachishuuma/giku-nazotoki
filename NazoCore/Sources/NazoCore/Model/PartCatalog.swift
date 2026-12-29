@@ -78,6 +78,8 @@ public enum FieldType: Sendable, Equatable {
     case flag
     case counter
     case text
+    /// 言葉の列（「、」で区切って書く）
+    case words
     case number(ClosedRange<Double>)
     case integer(ClosedRange<Int>)
     case bool
@@ -151,7 +153,7 @@ public struct PartSpec: Sendable, Equatable, Identifiable {
             case .integer(let r): o[f.key] = .number(Double(r.lowerBound))
             case .bool: o[f.key] = .bool(f.key == "value")
             case .choice(let cs): o[f.key] = .string(cs.first?.value ?? "")
-            case .places, .items: o[f.key] = .array([])
+            case .places, .items, .words: o[f.key] = .array([])
             case .what: o[f.key] = .object(["model": .string("box")])
             case .slots: o[f.key] = .object([:])
             case .tapSteps: o[f.key] = .array([])
@@ -197,6 +199,8 @@ public enum PartCatalog {
                  [PartField("items", "アイテム", .items), PartField("ordered", "順番も見る", .bool)]),
         PartSpec(.trigger, "use", "持ち物を物に使った", "持ち物を部屋の物へドラッグしたとき",
                  [PartField("item", "アイテム", .item), PartField("target", "物", .place)]),
+        PartSpec(.trigger, "speak", "言葉を唱えた", "拡声器を持って、決めた言葉を声に出したとき（どれか 1 つを言えばよい）。場所を決めたいときは「もし」に「見ている」を足す",
+                 [PartField("words", "言葉（「、」で区切る）", .words)]),
         PartSpec(.trigger, "answer", "答えを入力した", "謎カードに答えを入れたとき（正解・まちがいで分けられる）",
                  [PartField("question", "小問", .questionOrTurn), PartField("correct", "正解のときだけ", .bool, optional: true)]),
         PartSpec(.trigger, "solved", "謎が解けた", "小問・ターンが解けたとき", [PartField("question", "小問・ターン", .questionOrTurn)]),
@@ -294,6 +298,7 @@ public enum PartCatalog {
         case .number(let n): return n == n.rounded() ? String(Int(n)) : String(n)
         case .bool(let b): return b ? "はい" : "いいえ"
         case .array(let a):
+            if case .words = t { return SpokenWords.usable(a.compactMap(\.string)).map { "「\($0)」" }.joined(separator: "か") }
             return a.map { x in
                 if case .object(let o) = x, let target = o["target"]?.string { return label(target) }
                 return x.string.map(label) ?? ""

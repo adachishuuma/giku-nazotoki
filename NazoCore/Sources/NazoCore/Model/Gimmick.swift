@@ -97,6 +97,8 @@ public enum Trigger: Equatable, Sendable {
     case tilt(direction: TiltDirection)
     case combine(items: [String], ordered: Bool)
     case use(item: String, target: String)
+    /// 拡声器を持って、言葉のどれかを声に出した
+    case speak(words: [String])
     /// correct が nil なら正誤どちらでも合う
     case answer(question: String, correct: Bool?)
     case solved(SolvedTarget)
@@ -119,6 +121,7 @@ public enum Trigger: Equatable, Sendable {
         case .tilt: "tilt"
         case .combine: "combine"
         case .use: "use"
+        case .speak: "speak"
         case .answer: "answer"
         case .solved: "solved"
         case .itemGot: "itemGot"
@@ -142,7 +145,7 @@ public enum Trigger: Equatable, Sendable {
 extension Trigger: Codable {
     enum K: String, CodingKey {
         case kind, target, seconds, distance, to, count, shape, direction, items, ordered
-        case item, question, correct, turn, flag, from
+        case item, question, correct, turn, flag, from, words
     }
 
     public init(from decoder: Decoder) throws {
@@ -165,6 +168,7 @@ extension Trigger: Codable {
             self = .combine(items: try c.decode([String].self, forKey: .items),
                             ordered: try c.decodeIfPresent(Bool.self, forKey: .ordered) ?? false)
         case "use": self = .use(item: try s(.item), target: try s(.target))
+        case "speak": self = .speak(words: try c.decode([String].self, forKey: .words))
         case "answer":
             self = .answer(question: try s(.question), correct: try c.decodeIfPresent(Bool.self, forKey: .correct))
         case "solved":
@@ -208,6 +212,8 @@ extension Trigger: Codable {
         case .use(let item, let t):
             try c.encode(item, forKey: .item)
             try c.encode(t, forKey: .target)
+        case .speak(let words):
+            try c.encode(words, forKey: .words)
         case .answer(let q, let correct):
             try c.encode(q, forKey: .question)
             try c.encodeIfPresent(correct, forKey: .correct)

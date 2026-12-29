@@ -7,11 +7,7 @@ import SwiftUI
 struct QuestionSheet: View {
     var vm: PlayViewModel
     var questionID: String
-    @State private var text = ""
-    @State private var shake: CGFloat = 0
-    @State private var wrong = false
     @State private var canvas = PKCanvasView()
-    @FocusState private var focused: Bool
 
     var body: some View {
         let q = vm.displayQuestion(questionID)
@@ -29,6 +25,9 @@ struct QuestionSheet: View {
                     Spacer()
                     SheetCloseButton { vm.sheet = nil }
                 }
+                if !solved, let turn = vm.course.turn(questionID), let sheet = vm.answerSheet(questionID) {
+                    TurnSheetView(vm: vm, turn: turn, sheet: sheet)
+                } else {
                 if let q {
                     let scale = max(0.1, (geo.size.width - 40) / ProblemPaper.width)
                     ProblemPaper(prompt: q.prompt, scale: scale, marks: solved ? nil : Binding(
@@ -62,30 +61,7 @@ struct QuestionSheet: View {
                     }
                     .frame(maxWidth: .infinity)
                 } else {
-                    HStack(spacing: 10) {
-                        TextField("", text: $text, prompt: Text("答えを入れてね").foregroundStyle(MapPaper.ink.opacity(0.6)))
-                            .font(.headline)
-                            .kerning(2)
-                            .padding(.horizontal, 12)
-                            .frame(minHeight: 48)
-                            .background(.white.opacity(0.65), in: RoundedRectangle(cornerRadius: 10))
-                            .overlay(RoundedRectangle(cornerRadius: 10).strokeBorder(MapPaper.ink.opacity(0.6), lineWidth: 1.5))
-                            .focused($focused)
-                            .submitLabel(.done)
-                            .onSubmit(submit)
-                            .modifier(ShakeEffect(amount: shake))
-                        let empty = text.trimmingCharacters(in: .whitespaces).isEmpty
-                        Button(action: submit) {
-                            Text("答える").font(.headline).foregroundStyle(.white)
-                                .padding(.horizontal, 18)
-                                .frame(minHeight: 48)
-                                .background(MapPaper.red.opacity(empty ? 0.45 : 1), in: RoundedRectangle(cornerRadius: 10))
-                        }
-                        .disabled(empty)
-                    }
-                    if wrong {
-                        Label("ちがうみたい", systemImage: "xmark.circle.fill").font(.footnote.bold()).foregroundStyle(MapPaper.red)
-                    }
+                    AnswerInput(vm: vm, id: questionID)
                     HStack {
                         Spacer()
                         if let q, !q.hints.isEmpty {
@@ -95,6 +71,7 @@ struct QuestionSheet: View {
                     .buttonStyle(TextButtonStyle(color: MapPaper.ink))
                     .padding(.horizontal, -12)
                 }
+                }
             }
             .padding(20)
             .foregroundStyle(MapPaper.ink)
@@ -102,16 +79,6 @@ struct QuestionSheet: View {
         }
         // 紙はいつも明るい色なので、暗い画面の設定でも文字を濃いままにする
         .environment(\.colorScheme, .light)
-        .onChange(of: vm.wrongCount) {
-            wrong = true
-            withAnimation(.linear(duration: 0.4)) { shake += 1 }
-        }
-    }
-
-    private func submit() {
-        guard !text.trimmingCharacters(in: .whitespaces).isEmpty else { return }
-        wrong = false
-        vm.answer(questionID, text: text)
     }
 }
 
@@ -177,7 +144,7 @@ struct HintSheet: View {
             } else {
                 let list = openQuestions
                 if list.isEmpty {
-                    Text("出ている謎は全部解けたよ。地図の「こたえ」を見てみよう").foregroundStyle(.secondary)
+                    Text("出ている謎は全部解けたよ。問題用紙を見てみよう").foregroundStyle(.secondary)
                 }
                 ForEach(list, id: \.id) { q in
                     Button {
@@ -260,7 +227,7 @@ struct MemoSheet: View {
     }
 }
 
-/// 解いた答えと、ターンの答えに使う印の文字
+/// ターンの問題用紙と、解いた答えの一覧。つなぐのは遊ぶ人が自分でする（自動ではつながない）
 private struct AnswersPage: View {
     var vm: PlayViewModel
     @State private var expanded: Set<String> = []
@@ -268,7 +235,14 @@ private struct AnswersPage: View {
     var body: some View {
         ScrollView {
             VStack(alignment: .leading, spacing: 16) {
-                Text("\(vm.memoTurn?.title ?? "")のこたえ").font(PlayStyle.title)
+                if let turn = vm.currentTurn, let sheet = vm.answerSheet(turn.id) {
+                    Text("\(turn.title)の問題用紙").font(PlayStyle.title)
+                    TurnSheetView(vm: vm, turn: turn, sheet: sheet)
+                        .padding(14)
+                        .background(MapPaper.base, in: RoundedRectangle(cornerRadius: 12))
+                        .environment(\.colorScheme, .light)
+                }
+                Text("\(vm.memoTurn?.title ?? "")で解いた答え").font(.headline)
                 if let turn = vm.memoTurn {
                     turnMemo(turn, current: true)
                 }
@@ -305,13 +279,10 @@ private struct AnswersPage: View {
                         .font(.system(size: 12, weight: .bold))
                         .frame(width: 80, alignment: .leading)
                     if vm.state.isSolved(q.id) {
-                        let picked = turn.join.picks.filter { $0.question == q.id }.map { $0.index - 1 }
-                        ForEach(Array(Answers.letters(of: q.answers.first ?? "").enumerated()), id: \.offset) { i, ch in
+                        ForEach(Array(Answers.letters(of: q.answers.first ?? "").enumerated()), id: \.offset) { _, ch in
                             Text(String(ch))
                                 .font(.system(size: 18, weight: .bold))
                                 .frame(minWidth: 26, minHeight: 30)
-                                .foregroundStyle(picked.contains(i) ? .black : .primary)
-                                .background(picked.contains(i) ? PlayStyle.gold : .clear, in: RoundedRectangle(cornerRadius: 5))
                         }
                     } else {
                         Text("？？？").foregroundStyle(.secondary)
@@ -319,30 +290,12 @@ private struct AnswersPage: View {
                     Spacer()
                 }
             }
-            if current && solvedCount > 0 {
-                Text(turn.clue == nil ? "印の文字を順に並べると…" : "印の文字を順に並べると、ヒントが…").font(PlayStyle.small).foregroundStyle(.secondary)
-                Text(joinedPreview(turn))
-                    .font(.system(size: 26, weight: .bold))
-                    .kerning(6)
-                    .foregroundStyle(PlayStyle.blueText)
-                    .frame(maxWidth: .infinity)
-                    .padding(12)
-                    .background(Color(.secondarySystemBackground), in: RoundedRectangle(cornerRadius: 12))
-                if !vm.state.isSolved(turn.id) && vm.state.currentTurn == turn.id {
-                    Button("ひらめいた！ 入力する") { vm.open(.question(turn.id)) }
-                        .buttonStyle(PrimaryButtonStyle())
-                }
+            // マスを作れないターンは、ふつうのカードで答える
+            if current, vm.currentTurn?.id == turn.id, vm.answerSheet(turn.id) == nil {
+                Button("ひらめいた！ 入力する") { vm.open(.question(turn.id)) }
+                    .buttonStyle(PrimaryButtonStyle())
             }
         }
-    }
-
-    /// 解けた小問の印の文字だけ並べる（★並べた結果まで見せるかは難しさの設定で。今は見せる）
-    private func joinedPreview(_ turn: Turn) -> String {
-        turn.join.picks.map { p in
-            guard vm.state.isSolved(p.question), let q = turn.questions.first(where: { $0.id == p.question }),
-                  let ch = try? Answers.pick(from: q, index: p.index) else { return "？" }
-            return String(ch)
-        }.joined()
     }
 }
 
@@ -401,7 +354,7 @@ struct InventorySheet: View {
                         Button("台に置く") { if table.count < 4 && !table.contains(s) { table.append(s) } }
                             .buttonStyle(.bordered)
                             .disabled(table.count >= 4 || table.contains(s))
-                        Button("部屋で使う") {
+                        Button(s == ToolKind.megaphone.itemID ? "持って話す" : "部屋で使う") {
                             vm.heldItem = s
                             vm.sheet = nil
                         }

@@ -36,7 +36,7 @@ struct CourseCodingTests {
             .start, .tap(target: "p"), .lookAt(target: "p", seconds: 2), .approach(target: "p", distance: 0.5),
             .peek(target: "p"), .rub(target: "p", count: 1), .pinch(target: "p"),
             .trace(target: "p", shape: "star"), .shake, .tilt(direction: .faceDown),
-            .combine(items: ["a", "b"], ordered: true), .use(item: "a", target: "p"),
+            .combine(items: ["a", "b"], ordered: true), .use(item: "a", target: "p"), .speak(words: ["ひらけごま", "オープン"]),
             .answer(question: "q", correct: true), .answer(question: "q", correct: nil),
             .solved(.question("q")), .solved(.turn("t")), .itemGot(item: "a"), .flagSet(flag: "f"),
             .timer(seconds: 5, from: "start"),

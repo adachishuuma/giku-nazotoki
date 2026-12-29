@@ -19,6 +19,8 @@ public enum Event: Equatable, Sendable {
     /// 合わせる台に置いたアイテム（置いた順）
     case combine(items: [String])
     case use(item: String, target: String)
+    /// 声に出した言葉。音声認識の候補を全部渡す（どれかに言葉が入っていれば合う）
+    case speak(texts: [String])
     /// 答えを入力した。id は小問・ターン・大謎のどれか
     case answer(id: String, text: String)
     /// ヒントを見た（記録だけ。仕掛けは動かない）
@@ -41,6 +43,7 @@ public enum Event: Equatable, Sendable {
         case .tilt: "tilt"
         case .combine: "combine"
         case .use: "use"
+        case .speak: "speak"
         case .answer: "answer"
         case .hintUsed: "hintUsed"
         case .solved: "solved"

@@ -12,6 +12,7 @@ extension RevealStyle {
         case .dark: "lightbulb.fill"
         case .blacklight: "flashlight.on.fill"
         case .mirror: "rectangle.portrait.on.rectangle.portrait.angled"
+        case .megaphone: "megaphone.fill"
         }
     }
 
@@ -23,6 +24,7 @@ extension RevealStyle {
         case .chest: "宝箱をタップすると出る"
         case .keyChest: "カギで宝箱を開けると出る"
         case .dark: "まっくらな部屋で あかりをつけると出る"
+        case .megaphone: "拡声器を持って、決めた言葉を唱えると出る"
         default: "\(tool?.name ?? "道具")を使うと出る（\(tool?.use ?? "")）"
         }
     }
@@ -87,6 +89,25 @@ struct RevealSection: View {
         } footer: {
             if !simple { Text("全部の謎に仕掛けを付けなくて大丈夫。ときどき入れると、わくわくするよ。") }
         }
+        if let reveal, reveal.style == .megaphone {
+            Section {
+                TextField("例：ひらけごま、オープンセサミ", text: Binding(
+                    get: { SpokenWords.join(reveal.words) },
+                    set: { set(reveal.with(words: SpokenWords.split($0))) }
+                ))
+                Toggle("謎の場所を 映しながら 言う", isOn: Binding(
+                    get: { reveal.facing }, set: { set(reveal.with(facing: $0)) }
+                ))
+            } header: {
+                Text("謎を出すために 唱える言葉")
+            } footer: {
+                if SpokenWords.usable(reveal.words).isEmpty {
+                    Text("言葉を 1つ以上 書いてね。このままだと謎が出ません。").foregroundStyle(PlayStyle.redText)
+                } else {
+                    Text("これは謎の正解ではなく、謎を出すための言葉です。「、」で区切ると、どれを言っても動きます。3文字以上がおすすめ。遊ぶ人には、前の謎の答えやメモで伝えよう。")
+                }
+            }
+        }
         if let reveal, simple {
             DisclosureGroup("ことばとヒントを変える") {
                 TextField("なぞめいたことば", text: Binding(
@@ -125,7 +146,7 @@ struct RevealSection: View {
         }
         if let tool = reveal?.style.tool {
             Section {
-                Label("遊ぶ人は、はじめから\(tool.emoji) \(tool.name)を持っています。この場所で使うと謎が出ます。", systemImage: "info.circle")
+                Label("遊ぶ人は、はじめから\(tool.emoji) \(tool.name)を持っています。\(tool.usedOnPlace ? "この場所で使うと謎が出ます。" : "持って言葉を唱えると謎が出ます。")", systemImage: "info.circle")
                     .font(.footnote).foregroundStyle(.secondary)
             }
         }

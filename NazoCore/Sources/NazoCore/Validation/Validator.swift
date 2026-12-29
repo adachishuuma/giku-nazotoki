@@ -232,6 +232,12 @@ private struct Checker {
                 }
             case "count" where kind == "rub", "n":
                 if let n = value as? Double { checkRange(n, Validator.countRange, "回数", "回", loc) }
+            case "words":
+                let words = SpokenWords.usable(value as? [String] ?? [])
+                if words.isEmpty { error(loc, "\(name(loc))の、声で唱える言葉がありません") }
+                for w in words where SpokenWords.reading(w).count == 2 {
+                    warn(loc, "\(name(loc))の唱える言葉「\(w)」は短いので、ふつうの話し声でも動くかもしれません。\(SpokenWords.shortLength) 文字以上がおすすめです")
+                }
             case "seconds":
                 if let n = value as? Double { checkRange(n, Validator.secondsRange, "秒", "秒", loc) }
             case "distance":
@@ -349,6 +355,14 @@ private struct Checker {
         for q in course.turns.flatMap(\.questions) + [course.finale.asQuestion] {
             if let p = q.prompt.puzzle, !p.matches(q.answers) {
                 warn(questionLocation(q.id), "暗号の紙を解くと「\(p.recipe.answer)」になりますが、正解とちがいます。紙を作り直してください")
+            }
+        }
+        // 拡声器で叫んで答える謎
+        for id in course.answerIDs where course.isSpoken(id) {
+            let loc: ValidationIssue.Location = course.turn(id) != nil ? .turn(id) : questionLocation(id)
+            // 1 文字だけの答えは、その文字だけを言ったときに合う（ふつうの話し声では動かない）
+            for a in SpokenWords.usable(course.turn(id)?.answers ?? course.question(id)?.answers ?? []) where SpokenWords.reading(a).count == 2 {
+                warn(loc, "\(name(loc))は叫んで答えますが、「\(a)」は短いので、ふつうの話し声でも正解になるかもしれません。\(SpokenWords.shortLength) 文字以上がおすすめです")
             }
         }
         // 使う・取る・渡すアイテム
@@ -574,6 +588,7 @@ struct Reachability {
         case .tilt(let d): .tilt(direction: d)
         case .combine(let items, _): .combine(items: items)
         case .use(let i, let x): .use(item: i, target: target ?? x)
+        case .speak(let words): .speak(texts: words)
         case .answer(let q, _):
             // 正解のときは謎の正解入力の手で起きるので、ここではまちがいを送る
             .answer(id: q, text: "\u{1}")

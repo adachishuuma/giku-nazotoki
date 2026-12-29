@@ -4,6 +4,7 @@ import SwiftUI
 /// 遊ぶ画面の土台。AR は 1 枚だけで、段階とシートで出し分ける（play-screens.md 1 章）。
 struct PlayRootView: View {
     @Environment(\.dismiss) private var dismiss
+    @Environment(\.scenePhase) private var scenePhase
     @Bindable var vm: PlayViewModel
     /// 遊ぶ画面を閉じる（出した側が playing = nil にする）。dismiss だけに頼ると閉じないことがあるため
     var onExit: (() -> Void)? = nil
@@ -31,7 +32,7 @@ struct PlayRootView: View {
             case .question(let id):
                 QuestionSheet(vm: vm, questionID: id)
                     // 暗号の紙は背が高いので、はじめから大きく開く
-                    .presentationDetents(vm.displayQuestion(id)?.prompt.puzzle == nil ? [.medium, .large] : [.large])
+                    .presentationDetents(vm.displayQuestion(id)?.prompt.puzzle == nil && vm.answerSheet(id) == nil ? [.medium, .large] : [.large])
             case .inventory:
                 InventorySheet(vm: vm)
                     .presentationDetents([.large])
@@ -60,6 +61,11 @@ struct PlayRootView: View {
             get: { vm.saveError != nil }, set: { if !$0 { vm.saveError = nil } }
         )) { Button("OK") {} }
         .statusBarHidden(vm.phase != .start)
+        // 拡声器を持っている間だけ、マイクを使う
+        .onChange(of: vm.wantsVoice) { vm.syncVoice(active: scenePhase != .background) }
+        // 許可の窓が出ている間（inactive）は止めない
+        .onChange(of: scenePhase) { vm.syncVoice(active: scenePhase != .background) }
+        .onDisappear { vm.voice.stop() }
     }
 
     private func close() {
@@ -116,6 +122,7 @@ struct PlayRootView: View {
                     if vm.heldItem != nil {
                         HeldItemBar(vm: vm)
                     } else {
+                        PaperButton(vm: vm)
                         PlayActionBar(vm: vm)
                     }
                 }
@@ -176,6 +183,54 @@ struct PlayHUD: View {
             }
         } else {
             Badge(text: "⏱ \(vm.remainingText)")
+        }
+    }
+}
+
+// MARK: - 問題用紙
+
+/// 今のターンの問題用紙を開くボタン。操作バーのすぐ上に、いつも出しておく。教えたいときは吹き出しを付ける
+struct PaperButton: View {
+    var vm: PlayViewModel
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @State private var bounce = false
+
+    var body: some View {
+        if let turn = vm.currentPaper {
+            let tip = vm.paperTip
+            VStack(spacing: 0) {
+                if let tip {
+                    VStack(spacing: 0) {
+                        Text(tip).font(.subheadline.bold()).foregroundStyle(.black)
+                            .multilineTextAlignment(.center)
+                            .padding(.horizontal, 14)
+                            .padding(.vertical, 9)
+                            .background(.white, in: RoundedRectangle(cornerRadius: 12))
+                        Image(systemName: "arrowtriangle.down.fill").font(.system(size: 13)).foregroundStyle(.white)
+                            .offset(y: -3)
+                    }
+                    .offset(y: bounce ? -5 : 0)
+                    .onAppear {
+                        guard !reduceMotion else { return }
+                        withAnimation(.easeInOut(duration: 0.6).repeatForever(autoreverses: true)) { bounce = true }
+                    }
+                    .onDisappear { bounce = false }
+                    .accessibilityHidden(true)
+                }
+                Button { vm.open(.question(turn.id)) } label: {
+                    Label("\(turn.title)の問題用紙", systemImage: "doc.text.fill")
+                        .font(.system(size: 15, weight: .bold))
+                        .lineLimit(1)
+                        .foregroundStyle(MapPaper.ink)
+                        .padding(.horizontal, 18)
+                        .frame(minHeight: PlayStyle.minTap)
+                        .background(MapPaper.base, in: Capsule())
+                        .overlay(Capsule().strokeBorder(tip == nil ? MapPaper.ink.opacity(0.6) : PlayStyle.gold, lineWidth: tip == nil ? 1.5 : 3))
+                        .contentShape(Capsule())
+                }
+                .buttonStyle(.plain)
+                .accessibilityHint(tip ?? "")
+            }
         }
     }
 }
@@ -245,6 +300,8 @@ struct HeldItemBar: View {
                         .padding(.horizontal, 12)
                         .background(PlayStyle.barBackground, in: Capsule())
                 }
+            } else if vm.holdsMegaphone {
+                MegaphonePanel(vm: vm)
             } else if !vm.isTrial {
                 Text(item?.icon ?? "📦")
                     .font(.system(size: 40))
@@ -276,10 +333,92 @@ struct HeldItemBar: View {
         .onAppear {
             if vm.penMode {
                 vm.enqueueBanner("指で 画面に 線を描こう。光を なぞると 結べるよ")
+            } else if vm.holdsMegaphone {
+                if !vm.isTrial { vm.enqueueBanner("拡声器に むかって、ことばを 声に出してみよう") }
             } else if let item {
                 vm.enqueueBanner(vm.isTrial ? "\(item.name)を使う場所を選んでね" : "\(item.name)を部屋の物へドラッグ")
             }
         }
+    }
+}
+
+/// 拡声器を持っている間：聞いているしるし・声の大きさ・聞こえたことば。試しモードでは文字を打って試す
+struct MegaphonePanel: View {
+    var vm: PlayViewModel
+    @State private var typed = ""
+
+    var body: some View {
+        Group {
+            if vm.isTrial {
+                typeRow
+            } else {
+                switch vm.voice.status {
+                case .off, .preparing:
+                    HStack(spacing: 10) {
+                        ProgressView().tint(.white)
+                        Text("マイクを 準備しています…")
+                    }
+                case .listening:
+                    HStack(spacing: 10) {
+                        Image(systemName: "mic.fill").foregroundStyle(PlayStyle.red)
+                        VoiceBars(level: vm.voice.level)
+                        Text(vm.voice.heard.isEmpty ? "聞いています… 声に出してみよう" : "「\(vm.voice.heard)」")
+                            .lineLimit(1)
+                            // 長いときは、いま言ったばかりの後ろの方を見せる
+                            .truncationMode(.head)
+                    }
+                    .accessibilityElement(children: .combine)
+                case .failed(let reason, let settings):
+                    VStack(alignment: .leading, spacing: 6) {
+                        Text(reason).fixedSize(horizontal: false, vertical: true)
+                        if settings, let url = URL(string: UIApplication.openSettingsURLString) {
+                            Link("設定を開く", destination: url).foregroundStyle(PlayStyle.gold)
+                        }
+                        // マイクが使えなくても先へ進めるように、文字でも唱えられる
+                        typeRow
+                    }
+                }
+            }
+        }
+        .font(.system(size: 14, weight: .bold))
+        .foregroundStyle(.white)
+        .frame(maxWidth: .infinity, minHeight: 32, alignment: .leading)
+        .padding(.horizontal, 14)
+        .padding(.vertical, 10)
+        .background(PlayStyle.barBackground, in: RoundedRectangle(cornerRadius: PlayStyle.barRadius))
+    }
+
+    private var typeRow: some View {
+        HStack {
+            TextField("", text: $typed, prompt: Text("唱える言葉を 文字で書く").foregroundStyle(.gray))
+                .textFieldStyle(.roundedBorder)
+                .environment(\.colorScheme, .light)
+                .foregroundStyle(.black)
+                .onSubmit(say)
+            Button("唱える", action: say).buttonStyle(.borderedProminent).tint(PlayStyle.blue)
+        }
+    }
+
+    private func say() {
+        guard !typed.isEmpty else { return }
+        vm.speak([typed])
+        typed = ""
+    }
+}
+
+/// 声の大きさで伸び縮みする棒
+struct VoiceBars: View {
+    var level: Double
+
+    var body: some View {
+        HStack(spacing: 3) {
+            ForEach(Array([0.5, 0.8, 1, 0.7, 0.4].enumerated()), id: \.offset) { _, weight in
+                Capsule().fill(PlayStyle.gold).frame(width: 4, height: 5 + 21 * level * weight)
+            }
+        }
+        .frame(height: 26)
+        .animation(.easeOut(duration: 0.12), value: level)
+        .accessibilityHidden(true)
     }
 }
 
@@ -392,7 +531,6 @@ struct CorrectOverlay: View {
     var body: some View {
         let q = vm.course.question(questionID)
         let letters = Answers.letters(of: q?.answers.first ?? "")
-        let picked = vm.pickedIndices(questionID)
         ZStack {
             Color.black.opacity(0.45).ignoresSafeArea()
             VStack(spacing: 14) {
@@ -407,15 +545,16 @@ struct CorrectOverlay: View {
                     .accessibilityElement(children: .combine)
                 }
                 HStack(spacing: 6) {
-                    ForEach(Array(letters.enumerated()), id: \.offset) { i, ch in
+                    ForEach(Array(letters.enumerated()), id: \.offset) { _, ch in
                         Text(String(ch))
                             .font(.system(size: 24, weight: .bold))
                             .frame(minWidth: 34, minHeight: 40)
-                            .background(picked.contains(i) ? PlayStyle.gold : .clear, in: RoundedRectangle(cornerRadius: 6))
                     }
                 }
                 if vm.isUsedInJoin(questionID) {
-                    Text("この答えは、あとでターンの答えに使うよ")
+                    Text(vm.course.turn(containing: questionID)?.questions.allSatisfy { vm.state.isSolved($0.id) } == true
+                         ? "全部そろった！ 問題用紙をうめよう" : "この答えを、問題用紙に書いておこう")
+                        .multilineTextAlignment(.center)
                         .font(.system(size: 13))
                         .foregroundStyle(.secondary)
                 }
@@ -424,6 +563,13 @@ struct CorrectOverlay: View {
                     Text("\(turn.title)　\(n)/\(turn.questions.count) 解けた")
                         .font(.system(size: 13, weight: .bold))
                         .foregroundStyle(PlayStyle.blue)
+                }
+                if let turn = vm.currentPaper, turn.questions.contains(where: { $0.id == questionID }) {
+                    Button("📄 問題用紙に書く") {
+                        vm.closeCorrect()
+                        vm.open(.question(turn.id))
+                    }
+                    .buttonStyle(PrimaryButtonStyle(color: PlayStyle.gold, textColor: .black))
                 }
                 Button("続ける") { vm.closeCorrect() }
                     .buttonStyle(PrimaryButtonStyle())
@@ -533,7 +679,7 @@ struct TrialBoardView: View {
                 }
                 .padding(.horizontal, 14)
                 .padding(.top, 50)
-                .padding(.bottom, 110)
+                .padding(.bottom, 200)
             }
         }
     }
@@ -567,7 +713,7 @@ struct TrialBoardView: View {
             }
             ScrollView(.horizontal, showsIndicators: false) {
                 HStack {
-                    if vm.heldItem != nil {
+                    if vm.heldItem != nil, !vm.holdsMegaphone {
                         chip("🗝️ ここに使う") { vm.use(on: place.id) }
                     }
                     chip("👆 タップ") { vm.trialTap(place.id) }

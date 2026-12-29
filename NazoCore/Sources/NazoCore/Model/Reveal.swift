@@ -16,7 +16,7 @@ public enum RevealStyle: String, CaseIterable, Sendable {
     /// まっくらな部屋のスイッチを押す
     case dark
     // 道具を使うと出る（ToolKind と同じ名前）
-    case blacklight, mirror
+    case blacklight, mirror, megaphone
 
     /// 道具を使うと出るなら、その道具
     public var tool: ToolKind? { ToolKind(rawValue: rawValue) }
@@ -91,22 +91,33 @@ public struct Reveal: Equatable, Sendable {
     public var keyFrom: [String]
     /// カギを隠しておく置き場所（keyChest だけ）。遊ぶ人が部屋で見つけてタップすると拾える。nil なら部屋には置かない
     public var keyPlace: String?
+    /// 唱える言葉（megaphone だけ）。どれか 1 つを言えばよい
+    public var words: [String]
+    /// 謎の場所を映しながら唱えるか（megaphone だけ）。false なら、部屋のどこで言ってもよい
+    public var facing: Bool
 
-    public init(_ style: RevealStyle, guide: String? = nil, hint: String? = nil, keyFrom: [String] = [], keyPlace: String? = nil) {
+    /// 拡声器の、はじめの言葉
+    public static let defaultWords = ["ひらけごま"]
+
+    public init(_ style: RevealStyle, guide: String? = nil, hint: String? = nil, keyFrom: [String] = [], keyPlace: String? = nil,
+                words: [String]? = nil, facing: Bool = false) {
         self.style = style
         self.guide = guide ?? style.defaultGuide
         self.hint = hint ?? style.defaultHint
         self.keyFrom = keyFrom
         self.keyPlace = keyPlace
+        self.words = words ?? (style == .megaphone ? Self.defaultWords : [])
+        self.facing = facing
     }
 
     /// カギの出どころの数（謎＋部屋）
     public var keySourceCount: Int { keyFrom.count + (keyPlace == nil ? 0 : 1) }
 
     /// 同じ出し方で、一部だけ変えたもの
-    public func with(guide: String? = nil, hint: String? = nil, keyFrom: [String]? = nil, keyPlace: String?? = nil) -> Reveal {
+    public func with(guide: String? = nil, hint: String? = nil, keyFrom: [String]? = nil, keyPlace: String?? = nil,
+                     words: [String]? = nil, facing: Bool? = nil) -> Reveal {
         Reveal(style, guide: guide ?? self.guide, hint: hint ?? self.hint, keyFrom: keyFrom ?? self.keyFrom,
-               keyPlace: keyPlace ?? self.keyPlace)
+               keyPlace: keyPlace ?? self.keyPlace, words: words ?? self.words, facing: facing ?? self.facing)
     }
 
     /// 合わせる台に置ける数
@@ -130,6 +141,7 @@ extension Course {
     public func reveal(of questionID: String) -> Reveal? {
         guard question(questionID)?.appearsWhen == "show:\(questionID)", let g = gimmick("show:\(questionID)") else { return nil }
         let style: RevealStyle
+        var words: [String]?
         switch g.trigger {
         case .lookAt: style = .look
         case .rub: style = .rub
@@ -146,6 +158,9 @@ extension Course {
             } else {
                 style = .keyChest
             }
+        case .speak(let w):
+            style = .megaphone
+            words = w
         default: return nil
         }
         let sources = gimmicks.filter { $0.id.hasPrefix("key:\(questionID):") }.compactMap { g -> String? in
@@ -155,7 +170,8 @@ extension Course {
             if case .tap(let p) = g.trigger { p } else { nil }
         }
         let guide = g.guide.map { RevealStyle.oldGuides.contains($0) ? style.defaultGuide : $0 } ?? ""
-        return Reveal(style, guide: guide, hint: g.hint, keyFrom: sources, keyPlace: keyPlace)
+        return Reveal(style, guide: guide, hint: g.hint, keyFrom: sources, keyPlace: keyPlace, words: words,
+                      facing: style == .megaphone && g.conditions.contains { if case .lookingAt = $0 { true } else { false } })
     }
 
     /// ひな形が作った仕掛け・旗が、どの謎のものか
@@ -225,7 +241,11 @@ extension Course {
         items.removeAll { Reveal.isTemplateItem($0.id) }
         flags.removeAll { Reveal.isTemplateFlag($0) }
         for q in allQuestions {
-            guard let r = all[q.id] else { continue }
+            guard let r = all[q.id] else {
+                // なくした出し方（虫眼鏡など）で隠れたままの謎は、出せなくなってしまうので最初から出す
+                if q.appearsWhen == "show:\(q.id)" { setAppearsWhen(nil, for: q.id) }
+                continue
+            }
             guard let p = q.place, place(p) != nil else {
                 setAppearsWhen(nil, for: q.id)  // 場所がなくなったら、最初から出す
                 continue
@@ -256,6 +276,12 @@ extension Course {
             conditions.append(.has(item: key))
             actions.append(.take(item: key))
             buildKey(r, key: key, question: q, name: isFinale ? "宝箱のカギ" : "\(place(p)?.label ?? "")のカギ")
+        case .megaphone:
+            // 拡声器を持って唱える（言葉は、どれか 1 つを言えばよい）
+            trigger = .speak(words: r.words)
+            conditions.append(.has(item: ToolKind.megaphone.itemID))
+            if r.facing { conditions.append(.lookingAt(target: p)) }
+            ensureToolItem(.megaphone)
         default:
             // 道具を使う（使ってもなくならない）
             let tool = r.style.tool ?? .blacklight

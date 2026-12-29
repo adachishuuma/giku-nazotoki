@@ -816,6 +816,8 @@ final class ARController {
         return arView.project(a.position(relativeTo: nil))
     }
 
+    func isOnScreen(_ point: CGPoint) -> Bool { arView.bounds.contains(point) }
+
     // MARK: 遊ぶときに出す物
 
     /// 遊びの状態から、AR の中の物をそろえる（何度呼んでもよい）

@@ -74,7 +74,7 @@ struct TreasureMapView: View {
                     .accessibilityLabel("\(s.title)のヒント")
                 }
                 if s.kind == .gate, s.status == .open {
-                    Button { vm.open(.question(s.id)) } label: { Text(vm.course.turn(s.id)?.clue == nil ? "合言葉を入れる" : "答えを入れる").font(.caption.bold()).foregroundStyle(.white) }
+                    Button { vm.open(.question(s.id)) } label: { Text(vm.answerSheet(s.id) == nil ? "答えを入れる" : "問題用紙を開く").font(.caption.bold()).foregroundStyle(.white) }
                         .buttonStyle(.borderedProminent)
                         .tint(PlayStyle.blue)
                 }
@@ -126,7 +126,7 @@ struct TreasureMapView: View {
         case .open:
             guard s.kind == .gate else { return "部屋のどこかで 光っているよ" }
             // ヒントの言葉のターン：並べた文字はヒント。そのとおりにやると答えが出る
-            return vm.course.turn(s.id)?.clue == nil ? "「こたえ」の印の文字を つなごう" : "印の文字を つなぐと ヒントになる。そのとおりに やってみよう"
+            return "解いた答えを、問題用紙の マスに 書いてみよう"
         case .solved: return [place, gem.map { "\($0.name)をゲット！" } ?? "先へ進んだ！"].compactMap { $0 }.joined(separator: "\n")
         }
     }

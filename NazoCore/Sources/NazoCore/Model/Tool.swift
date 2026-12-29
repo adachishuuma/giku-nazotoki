@@ -8,6 +8,8 @@ public enum ToolKind: String, CaseIterable, Sendable {
     case mirror
     /// 光を結ぶ（場所を結ぶ）ときに使う
     case airPen
+    /// 持っている間、遊ぶ人の声を聞く（きっかけ speak）
+    case megaphone
 
     public var itemID: String { "tool:\(rawValue)" }
 
@@ -16,6 +18,7 @@ public enum ToolKind: String, CaseIterable, Sendable {
         case .blacklight: "ブラックライト"
         case .mirror: "手鏡"
         case .airPen: "空中ペン"
+        case .megaphone: "拡声器"
         }
     }
 
@@ -24,6 +27,7 @@ public enum ToolKind: String, CaseIterable, Sendable {
         case .blacklight: "🟣"
         case .mirror: "🪞"
         case .airPen: "🖊️"
+        case .megaphone: "📢"
         }
     }
 
@@ -33,6 +37,7 @@ public enum ToolKind: String, CaseIterable, Sendable {
         case .blacklight: "見えないインクで書かれた文字を照らす"
         case .mirror: "鏡文字（反対向きの文字）を映して読む"
         case .airPen: "解いた謎の光を、空中に線を引いて結ぶ"
+        case .megaphone: "謎の答えや合言葉を、声に出して叫ぶ"
         }
     }
 
@@ -42,11 +47,17 @@ public enum ToolKind: String, CaseIterable, Sendable {
         case .blacklight: "なにも 書かれていない 紙。でも かすかに インクの においが…"
         case .mirror: "読めない 字が ならんでいる。反対の 世界の ことば…？"
         case .airPen: ""
+        case .megaphone: "ひみつの ことばを 待っている。大きな 声が とどけば…"
         }
     }
 
     /// ヒントを開いたときのやり方
-    var hint: String { "持ち物の「\(name)」を、ここで 使ってみよう" }
+    var hint: String {
+        switch self {
+        case .megaphone: "持ち物の「\(name)」を 持って、ひみつの ことばを 声に出して 言ってみよう"
+        default: "持ち物の「\(name)」を、ここで 使ってみよう"
+        }
+    }
 
     /// 使ったときのことば
     var message: String {
@@ -54,6 +65,7 @@ public enum ToolKind: String, CaseIterable, Sendable {
         case .blacklight: "ライトを当てると、文字が 光って 浮かんだ！ 謎があらわれた！"
         case .mirror: "鏡に映すと、文字が 読めた！ 謎があらわれた！"
         case .airPen: "空中ペンで 線を 引いた！"
+        case .megaphone: "ことばが ひびきわたった！ 謎があらわれた！"
         }
     }
 
@@ -62,6 +74,9 @@ public enum ToolKind: String, CaseIterable, Sendable {
     /// いつでも使える道具：どのコースでも最初から持っていて、どこに使っても、まちがいに数えない（人の判断）
     public var anytime: Bool { self == .airPen }
 
+    /// 部屋の場所に使う道具か。拡声器は、持って話すだけ（場所には使わない）
+    public var usedOnPlace: Bool { self != .megaphone }
+
     public init?(itemID: String) {
         guard itemID.hasPrefix("tool:") else { return nil }
         self.init(rawValue: String(itemID.dropFirst("tool:".count)))
@@ -69,17 +84,37 @@ public enum ToolKind: String, CaseIterable, Sendable {
 }
 
 extension Course {
-    /// このコースで使っている道具（謎の出し方・場所を結ぶ）
+    /// このコースで使っている道具（謎の出し方・場所を結ぶ・声で唱える）
     public var toolsInUse: [ToolKind] {
         let used = Set(gimmicks.flatMap { g -> [String] in
             var ids: [String] = []
-            if case .use(let item, _) = g.trigger { ids.append(item) }
-            if case .sequence(let steps, _)? = g.memory {
-                for case .use(let item, _) in steps { ids.append(item) }
+            var triggers = [g.trigger]
+            if case .sequence(let steps, _)? = g.memory { triggers += steps }
+            for t in triggers {
+                if case .use(let item, _) = t { ids.append(item) }
+                if case .speak = t { ids.append(ToolKind.megaphone.itemID) }
             }
             return ids
         })
-        return ToolKind.allCases.filter { used.contains($0.itemID) }
+        let spoken = answerIDs.contains(where: isSpoken)
+        return ToolKind.allCases.filter { used.contains($0.itemID) || $0 == .megaphone && spoken }
+    }
+
+    /// 答えを入れるもの（小問・ターン・大謎）の ID
+    var answerIDs: [String] { turns.flatMap { $0.questions.map(\.id) + [$0.id] } + [finale.id] }
+
+    /// 拡声器で叫んで答える謎か（小問・ターン・大謎のどれでも）
+    public func isSpoken(_ id: String) -> Bool { (turn(id)?.spoken ?? question(id)?.spoken) == true }
+
+    /// 拡声器で叫んで答えるかを決める。拡声器は自動で持ち物に入る
+    public mutating func setSpoken(_ on: Bool, for id: String) {
+        let value: Bool? = on ? true : nil
+        if finale.id == id { finale.spoken = value }
+        for t in turns.indices {
+            if turns[t].id == id { turns[t].spoken = value }
+            for i in turns[t].questions.indices where turns[t].questions[i].id == id { turns[t].questions[i].spoken = value }
+        }
+        refreshTools()
     }
 
     /// 道具のアイテムがなければ足す

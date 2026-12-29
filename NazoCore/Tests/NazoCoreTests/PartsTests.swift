@@ -22,6 +22,7 @@ struct TriggerTests {
         (.trace(target: "p1", shape: "star"), .trace(target: "p1", shape: "star"), .trace(target: "p1", shape: "circle")),
         (.shake, .shake, .start),
         (.tilt(direction: .faceDown), .tilt(direction: .faceDown), .tilt(direction: .left)),
+        (.speak(words: ["ひらけごま"]), .speak(texts: ["開けゴマ"]), .speak(texts: ["こんにちは"])),
     ]
 
     @Test("合うときは動き、合わないときは動かない", arguments: 0..<cases.count)

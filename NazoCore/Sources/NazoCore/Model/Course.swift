@@ -123,12 +123,16 @@ public struct Turn: Codable, Equatable, Sendable {
     /// ヒントの言葉（なしも可）。先に決めて、i 番目の小問の答えから i 番目の文字を取り出すと、この言葉になる。
     /// これは答えではない。遊ぶ人はこの言葉をヒントにして解き（例：つなげろ → 空中ペンで光を結ぶ）、出てきた答え（answers）を打ち込む
     public var clue: String?
-    /// ターンの答えを入れるカードに出す問題文（なしも可。なければアプリが決まった文を出す）。
+    /// ターンの問題用紙で、マス（解答用紙）の上に出す文（なしも可。上も下もなければアプリが決まった文を出す）。
     /// 例：ヒントの言葉が分かったあと「空中ペンで結んだ線の先に、何が浮かぶ？」
     public var prompt: String?
+    /// マスの下に出す文（なしも可）。例：「現れた一文字を言え」
+    public var promptBelow: String?
+    /// 拡声器で叫んで答えるか（なければ、文字で答える）
+    public var spoken: Bool?
 
     public init(id: String, title: String, questions: [Question], join: JoinRule, answers: [String], onSolved: [Action] = [],
-                clue: String? = nil, prompt: String? = nil) {
+                clue: String? = nil, prompt: String? = nil, promptBelow: String? = nil, spoken: Bool? = nil) {
         self.id = id
         self.title = title
         self.questions = questions
@@ -137,6 +141,17 @@ public struct Turn: Codable, Equatable, Sendable {
         self.onSolved = onSolved
         self.clue = clue
         self.prompt = prompt
+        self.promptBelow = promptBelow
+        self.spoken = spoken
+    }
+
+    /// 問題用紙の、マスの上と下に出す文
+    public var sheetTexts: (above: String, below: String) {
+        let above = prompt?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+        let below = promptBelow?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+        if !above.isEmpty || !below.isEmpty { return (above, below) }
+        return ("解いた答えを マスに書こう。矢印の行を 横に読むと…？",
+                clue == nil ? "" : "出てきた言葉の とおりにやってみよう。見つけた答えは…？")
     }
 }
 
@@ -205,11 +220,13 @@ public struct Question: Codable, Equatable, Sendable {
     public var place: String?
     public var appearsWhen: String?
     public var gimmick: String?
+    /// 拡声器で叫んで答えるか（なければ、文字で答える）
+    public var spoken: Bool?
 
     public init(
         id: String, kind: QuestionKind = .solve, title: String, prompt: Prompt,
         answers: [String], hints: [String] = [], place: String? = nil,
-        appearsWhen: String? = nil, gimmick: String? = nil
+        appearsWhen: String? = nil, gimmick: String? = nil, spoken: Bool? = nil
     ) {
         self.id = id
         self.kind = kind
@@ -220,6 +237,7 @@ public struct Question: Codable, Equatable, Sendable {
         self.place = place
         self.appearsWhen = appearsWhen
         self.gimmick = gimmick
+        self.spoken = spoken
     }
 }
 
@@ -236,6 +254,8 @@ public struct Finale: Codable, Equatable, Sendable {
     public var place: String?
     public var appearsWhen: String?
     public var gimmick: String?
+    /// 拡声器で叫んで答えるか（なければ、文字で答える）
+    public var spoken: Bool?
     /// 伏線として使うもの（置き場所・小問・アイテムの ID）
     public var uses: [String]
     public var onSolved: [Action]
@@ -244,7 +264,7 @@ public struct Finale: Codable, Equatable, Sendable {
         id: String, kind: QuestionKind = .solve, title: String, prompt: Prompt,
         answers: [String], hints: [String] = [], place: String? = nil,
         appearsWhen: String? = nil, gimmick: String? = nil,
-        uses: [String] = [], onSolved: [Action] = [.clear]
+        uses: [String] = [], onSolved: [Action] = [.clear], spoken: Bool? = nil
     ) {
         self.id = id
         self.kind = kind
@@ -257,12 +277,13 @@ public struct Finale: Codable, Equatable, Sendable {
         self.gimmick = gimmick
         self.uses = uses
         self.onSolved = onSolved
+        self.spoken = spoken
     }
 
     /// 謎カードとして見せるための小問の形
     public var asQuestion: Question {
         Question(id: id, kind: kind, title: title, prompt: prompt, answers: answers,
-                 hints: hints, place: place, appearsWhen: appearsWhen, gimmick: gimmick)
+                 hints: hints, place: place, appearsWhen: appearsWhen, gimmick: gimmick, spoken: spoken)
     }
 }
 

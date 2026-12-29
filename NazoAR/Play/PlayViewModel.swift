@@ -74,7 +74,6 @@ final class PlayViewModel {
     private(set) var banner: Banner?
     @ObservationIgnored private var bannerQueue: [String] = []
     @ObservationIgnored private var bannerTask: Task<Void, Never>?
-    /// 部屋の物に使うために持っているアイテム
     /// ブラックライトで謎が浮かんだ回数。変わるたびに、画面を紫に光らせる
     var uvFlash = 0
     /// 空中ペンで画面に描いた線（2D。画面の座標）
@@ -88,7 +87,15 @@ final class PlayViewModel {
 
     /// 空中ペンを持っているか（指で画面に線を描ける）
     var penMode: Bool { heldItem == ToolKind.airPen.itemID && !isTrial }
+    /// 部屋の物に使うために持っているアイテム
     var heldItem: String?
+    /// 拡声器を持っている間、声を聞く係
+    let voice = VoiceListener()
+    var holdsMegaphone: Bool { heldItem == ToolKind.megaphone.itemID }
+    /// 声を聞いてよいとき：拡声器を持って遊んでいる間だけ（シートを開いた・一時停止・閉じたときは聞かない）
+    var wantsVoice: Bool {
+        holdsMegaphone && phase == .playing && sheet == nil && correct == nil && !stopped && !isTrial
+    }
     var newItemDot = false
     /// 地図のシートで開いているページ
     var memoTab: MemoTab = .map
@@ -126,6 +133,12 @@ final class PlayViewModel {
         self.ar = ar
         engine = Engine(course: course)
         save = SaveFile(state: .initial(for: course, startedAt: Date()))
+        voice.expectedWords = { [weak self] in self.map { $0.engine.spokenWords(in: $0.state) } ?? [] }
+        voice.onHeard = { [weak self] texts in
+            guard let self, self.wantsVoice, self.engine.hears(texts, in: self.state) else { return false }
+            self.speak(texts)
+            return true
+        }
     }
 
     var hasSave: Bool { store.hasSave(course.id) }
@@ -246,6 +259,7 @@ final class PlayViewModel {
         clockTask?.cancel()
         alignTask?.cancel()
         bannerTask?.cancel()
+        voice.stop()
         ar.eventsEnabled = false
         ar.onEvent = nil
         ar.onTapPlace = nil
@@ -254,8 +268,10 @@ final class PlayViewModel {
 
     // MARK: できごと（ここ 1 か所で処理する）
 
-    func send(_ event: GameEvent, sensors: Sensors = Sensors()) {
-        guard phase == .playing || phase == .timeUp || (phase == .aligning && event == .start) else { return }
+    /// 何か起きたら true
+    @discardableResult
+    func send(_ event: GameEvent, sensors: Sensors = Sensors()) -> Bool {
+        guard phase == .playing || phase == .timeUp || (phase == .aligning && event == .start) else { return false }
         var s = sensors
         s.elapsed = save.elapsed
         if s.lookingAt == nil { s.lookingAt = isTrial ? trialLookingAt : ar.lookingAt }
@@ -269,6 +285,7 @@ final class PlayViewModel {
         reflect(result.outputs)
         if phase != .cleared { persist() }
         refreshAR()
+        return !result.outputs.isEmpty
     }
 
     /// 結果ごとの反映（play-screens.md 3 章の表）
@@ -311,13 +328,15 @@ final class PlayViewModel {
                 case .drawLines(let places, let close):
                     // 空中ペンで描いた線を金色にして残す。タップで結んだときは、光と光を 2D の線でつなぐ
                     penFadeID += 1
-                    if penStrokes.isEmpty {
+                    // 光が全部画面に入っていれば、手描きの線を、光と光を結ぶまっすぐな線に替える（N などの形がはっきり見えるように）
+                    let seen = places.compactMap { ar.screenPoint(of: $0) }.filter { ar.isOnScreen($0) }
+                    if penStrokes.isEmpty || seen.count == places.count {
                         var points = places.compactMap { ar.screenPoint(of: $0) }
                         if close, let first = points.first { points.append(first) }
                         if points.count > 1 { penStrokes = [points] }
                     }
                     withAnimation(.easeOut(duration: 0.3)) { penSuccess = true }
-                    schedulePenFade(after: 6)
+                    schedulePenFade(after: 10)
                     enqueueBanner("謎を置いていた場所が、光る線でつながった…")
                 case .nextTurn:
                     if let t = state.currentTurn, let turn = course.turn(t) {
@@ -378,6 +397,7 @@ final class PlayViewModel {
         case .peek: "覗く"
         case .lookAt: "見る"
         case .use: "置く"
+        case .speak: "唱える"
         default: course.gimmick(gimmick)?.title ?? ""
         }
     }
@@ -567,6 +587,30 @@ final class PlayViewModel {
         return happened
     }
 
+    // MARK: 拡声器（声で唱える）
+
+    /// 声を聞く・やめるを、今の画面に合わせる。active はアプリが前に出ているか
+    func syncVoice(active: Bool) {
+        if wantsVoice && active { voice.start() } else { voice.stop() }
+    }
+
+    /// 言葉を唱えた。試しモードでは、打ちこんだ文字で呼ぶ
+    func speak(_ texts: [String]) {
+        guard engine.hears(texts, in: state) else {
+            enqueueBanner("しーん… 何も起きない")
+            return
+        }
+        let solved = state.solved.count
+        if send(.speak(texts: texts)) {
+            // 叫んで謎が解けたら、拡声器をしまう（続けて叫ぶときは、また持つ）
+            if state.solved.count > solved { heldItem = nil }
+            UINotificationFeedbackGenerator().notificationOccurred(.success)
+        } else {
+            // 言葉は合ったが、見ている場所などの条件が合わない
+            enqueueBanner("ことばに 何かが こたえた… でも、ここでは ないみたい")
+        }
+    }
+
     // MARK: 空中ペン（指で画面に描く）
 
     func penBegan(at point: CGPoint) {
@@ -581,7 +625,8 @@ final class PlayViewModel {
     }
 
     func penMoved(to point: CGPoint) {
-        guard !penStrokes.isEmpty else { return }
+        // 結べたあとは、まだ指が動いていても、できた形をくずさない
+        guard !penStrokes.isEmpty, !penSuccess else { return }
         penStrokes[penStrokes.count - 1].append(point)
         penTouch(at: point)
     }
@@ -688,21 +733,39 @@ final class PlayViewModel {
     func displayQuestion(_ id: String) -> Question? {
         if let q = course.question(id) { return q }
         guard let t = course.turn(id) else { return nil }
-        let written = t.prompt?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
-        let text = !written.isEmpty ? written
-            : t.clue == nil ? "「こたえ」の印の文字を順につなぐと…？"
-            : "印の文字を順につなぐと、ヒントが出てくる。そのとおりにやって、出てきた答えは…？"
+        let texts = t.sheetTexts
+        let text = [texts.above, texts.below].filter { !$0.isEmpty }.joined(separator: "\n")
         return Question(id: t.id, title: "\(t.title)の答え", prompt: Prompt(text: text),
                         answers: t.answers, hints: [])
     }
 
-    /// 小問の答えのうち、ターンの答えに使う文字の位置（0 始まり）
-    func pickedIndices(_ questionID: String) -> Set<Int> {
-        var set = Set<Int>()
-        for t in course.turns {
-            for p in t.join.picks where p.question == questionID { set.insert(p.index - 1) }
+    /// ターンの問題用紙のマス。文字を取り出せないターンでは nil（ふつうのカードを出す）
+    func answerSheet(_ id: String) -> AnswerSheet? {
+        course.turn(id).flatMap { AnswerSheet(turn: $0) }
+    }
+
+    /// 今のターンの問題用紙（遊ぶ画面のボタンから開く）
+    var currentPaper: Turn? { currentTurn.flatMap { answerSheet($0.id) == nil ? nil : $0 } }
+
+    /// 問題用紙のボタンに付ける吹き出し。はじめて開くまでと、答えが全部そろってマスをうめるまでの間だけ出す
+    var paperTip: String? {
+        guard let turn = currentPaper else { return nil }
+        if turn.questions.allSatisfy({ state.isSolved($0.id) }) {
+            return answerSheet(turn.id)?.row(entries: sheetEntries(turn.id)) == nil ? "答えが全部そろった！ この紙をうめよう" : nil
         }
-        return set
+        return save.sheetsSeen?.contains(turn.id) == true ? nil : "解いた答えは、この紙に書いていこう"
+    }
+
+    func markPaperSeen(_ turn: String) {
+        guard save.sheetsSeen?.contains(turn) != true else { return }
+        save.sheetsSeen = (save.sheetsSeen ?? []) + [turn]
+    }
+
+    /// 問題用紙に書いたもの
+    func sheetEntries(_ turn: String) -> [String: String] { save.sheetEntries?[turn] ?? [:] }
+
+    func setSheetEntry(_ text: String, turn: String, question: String) {
+        save.sheetEntries = (save.sheetEntries ?? [:]).merging([turn: [question: text]]) { old, new in old.merging(new) { $1 } }
     }
 
     func isUsedInJoin(_ questionID: String) -> Bool {

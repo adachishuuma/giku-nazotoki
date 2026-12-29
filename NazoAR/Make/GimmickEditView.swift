@@ -335,6 +335,10 @@ struct PartEditorView: View {
             idPicker(f.label, string(f.key), course.counters.map { ($0, $0) })
         case .text:
             TextField(f.label, text: string(f.key))
+        case .words:
+            let words = list(f.key)
+            TextField(f.label, text: Binding(get: { SpokenWords.join(words.wrappedValue) },
+                                             set: { words.wrappedValue = SpokenWords.split($0) }))
         case .number(let r):
             if f.optional {
                 optionalNumber(f, r)

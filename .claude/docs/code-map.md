@@ -47,6 +47,8 @@
 | `PlayRootView.swift` | **遊んでいる間のメイン画面**。カメラの映像の上に、上の帯（時間・進み具合）、下のボタン（メモ・持ち物・ヒント・メニュー）、照準、正解の演出、お知らせを重ねる。「閉じる」の処理（`close()`）もここ |
 | `PlaySheets.swift` | 下から出てくる画面。謎のカード（答えを入れる）、ヒント、メモ、持ち物、一時停止メニュー |
 | `PlayFullScreens.swift` | 全画面で出る画面。はじめる前、カメラが使えないとき、クリア、時間切れ |
+| `TurnSheetView.swift` | ターンの問題用紙（マスに書く）と、答えを入れる所（叫んで答える謎では出さない） |
+| `VoiceListener.swift` | 拡声器を持っている間だけ、マイクの声を文字にする。許可の確認、聞き取りのやり直し、マイクの開け閉め。言葉が合うかは NazoCore の `SpokenWords` が決める |
 
 ## 3. 作る画面（`NazoAR/Make/`）
 
@@ -71,6 +73,9 @@
 | `GimmickEditView.swift` | 仕掛け（もし・いつ・どうなる）の編集画面と、部品を選んで中身を決める画面。「▶︎ 試す」で仕掛けを試せる |
 | `PlacementView.swift` | **AR で部屋に置く画面**。黄色の輪で置く場所を見せ、「ここに置く」で置く。部屋の地図の保存もここ |
 | `ValidationView.swift` | 検証の結果（詰み・矛盾のチェック）を一覧で見せる |
+| `TurnSheetSection.swift` | ターンの問題用紙の、上と下の文を書く欄と、できあがりの見本 |
+| `LetterShapeGuide.swift` | 光を結んだ線の形（N など）を答えにするときの、小問の置き方の見本 |
+| `SpokenAnswerSection.swift` | 「拡声器で叫んで答える」のスイッチ。小問・ターンの答え・大謎で同じ部品を使う |
 
 ## 4. AR（`NazoAR/AR/`）
 
@@ -90,6 +95,7 @@
 
 | ファイル | 何をしているか |
 |---|---|
+| `AnswerGrid.swift` | 問題用紙のマス（`AnswerGrid`）と、上下の文が付いた紙（`TurnSheetPaper`）。遊ぶ画面と作る画面の見本で使う |
 | `PlayStyle.swift` | 色・ボタンの形など、見た目の共通の決まり |
 | `KeyboardDismisser.swift` | 入力欄の外をタップしたらキーボードを閉じる |
 
@@ -109,6 +115,8 @@
 | `Engine/Engine.swift` | **ルールエンジン**。できごとと今の状態を受け取り、仕掛けを調べて「どうなるか」を返す |
 | `Engine/Event.swift` | エンジンに渡すできごと（見つめた・タップした・答えた…）と、返す結果の形 |
 | `Answers/Answers.swift` | 答えの判定（ひらがな・カタカナ・空白の違いを吸収する）と、文字の取り出し |
+| `Answers/AnswerSheet.swift` | 問題用紙のマスの並び（取り出す文字が矢印の行にそろうように列をずらす） |
+| `Answers/SpokenWords.swift` | 声で唱えた言葉の比べ方（読み・漢字・聞きまちがいのゆれを吸収する） |
 | `Validation/Validator.swift` | **検証**。詰み（先に進めなくなる）や矛盾がないかを調べる |
 | `Validation/GimmickTester.swift` | 作る画面の「▶︎ 試す」で、仕掛けを 1 つだけ動かしてみる |
 | `Resources/sample-course.json` | 見本のコース |

@@ -15,6 +15,10 @@ struct SaveFile: Codable, Equatable {
     var hintsShown: [String: Int] = [:]
     /// 答えを見た数
     var answersShown = 0
+    /// 問題用紙に書いた文字（ターンの ID → 小問の ID → 文字）。前の版の保存にはないので、なしも可
+    var sheetEntries: [String: [String: String]]?
+    /// 問題用紙を 1 回でも開いたターン（はじめだけ吹き出しで場所を教えるため）
+    var sheetsSeen: [String]?
 }
 
 /// アプリの書類フォルダの中に、コースごとのフォルダを作って保存する（data-model.md）。

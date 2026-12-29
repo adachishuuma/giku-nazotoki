@@ -205,7 +205,7 @@ struct CreationWizardView: View {
                                         + following(.place(q.id), in: pages)))
             }
             if t.clue != nil {
-                nodes.append(MapNode(id: "answer:" + t.id, label: "ターンの答え", icon: "lock.open.fill", group: t.title, pages: [.turnAnswer(t.id)]))
+                nodes.append(MapNode(id: "answer:" + t.id, label: "問題用紙", icon: "doc.text.fill", group: t.title, pages: [.turnAnswer(t.id)]))
             } else {
                 nodes.append(MapNode(id: "join:" + t.id, label: "答えをつなぐ", icon: "link", group: t.title, pages: [.join(t.id)]))
             }
@@ -308,7 +308,7 @@ struct CreationWizardView: View {
         case .keyPlace: return ("key.fill", done ? "カギを隠せた！" : "宝箱のカギを、部屋のどこかに隠そう")
         case .join: return ("link", "文字をえらんで合言葉を作ろう")
         case .turnWord: return ("key.horizontal.fill", done ? "ヒントの言葉が決まった！" : "先に、このターンのヒントの言葉を決めよう")
-        case .turnAnswer: return ("lock.open.fill", done ? "ターンの答えが決まった！" : "ヒントの言葉で解いた答えを決めよう")
+        case .turnAnswer: return ("doc.text.fill", done ? "問題用紙ができた！" : "このターンの問題用紙を作ろう")
         case .memoPlace: return ("note.text", done ? "メモを置けた！" : "メモを部屋に置こう")
         case .map: return ("map.fill", done ? "地図を保存できた！" : CameraTodo.map(ar: ar))
         case .check: return ("checkmark.seal.fill", done ? "完成！" : "赤い所をタップして直そう")
@@ -553,6 +553,7 @@ private struct WizardQuestionStep: View {
                     } else if let a = answers.first, !a.isEmpty, !Answers.isHiragana(a) { Text("ひらがなだけにすると、ヒントの言葉に使えるよ") }
                 }
                 .modifier(FollowAnswer(prompt: $prompt, answers: $answers, hints: $hints))
+                SpokenAnswerSection(model: model, answerID: questionID)
                 // 暗号の紙が、答えに合わせて変わるのを見せる
                 if let p = prompt.puzzle {
                     Section("いまの暗号の紙") {
@@ -710,7 +711,7 @@ private struct WizardTurnWordForm: View {
 
     var body: some View {
         let turn = model.course.turn(turnID)
-        let current = turn?.answers.first.flatMap { Answers.isHiragana($0) && $0 != "こ" ? $0 : nil }
+        let current = turn?.clue ?? turn?.answers.first.flatMap { Answers.isHiragana($0) && $0 != "こ" ? $0 : nil }
         Form {
             Section {
                 TextField("例：つなげろ", text: $text)
@@ -725,7 +726,7 @@ private struct WizardTurnWordForm: View {
                 if let error {
                     Text(error).foregroundStyle(PlayStyle.redText)
                 } else {
-                    Text("小問の答えから 1 文字ずつ取り出すと出てくる言葉です。これは答えではなく、次にやることのヒント（例：つなげろ → 空中ペンで光を結ぶ）。そうして出てきたものを、ターンの答えにします。")
+                    Text("小問の答えから 1 文字ずつ取り出すと出てくる言葉です。これは答えではなく、次にやることのヒント（例：つなげろ → 空中ペンで光を結ぶ）。そうして出てきたものを、ターンの答えにします。光を結んだ線の形（例：N）を答えにするときは、小問を その形になるように置いていこう。")
                 }
             }
             if let current, let turn {
@@ -755,7 +756,7 @@ private struct WizardTurnWordForm: View {
     }
 }
 
-/// ヒントの言葉で解いて出てくる、ターンの答えを決めるページ。
+/// 小問を全部書いたあと、ターンのまとめの問題用紙（マスと、上下の文）とターンの答えを決めるページ。
 /// 例：小問の答えをつなぐと「つなげろ」→ 空中ペンで光を結ぶ → 浮かんだ「ほし」がターンの答え
 private struct WizardTurnAnswerForm: View {
     var model: EditorModel
@@ -780,60 +781,61 @@ private struct WizardTurnAnswerForm: View {
                 } footer: {
                     Text("遊ぶ人は、小問の答えから「\(clue)」を見つけます。これは答えではありません。この言葉をヒントにして解いたときに出てくるものを、ターンの答えにします。")
                 }
+                TurnSheetSection(model: model, turnID: turnID)
                 Section {
-                    TextField("例：空中ペンで、解いた謎の光を結んでみよう。線の先に浮かぶ文字は？", text: Binding(
-                        get: { turn.prompt ?? "" },
-                        set: { v in model.update { $0.turns[ti].prompt = v.isEmpty ? nil : v } }
-                    ), axis: .vertical)
-                    .lineLimit(2...5)
-                    .stepField(.prompt)
-                    if (turn.prompt ?? "").isEmpty {
-                        Button {
-                            model.update { $0.turns[ti].prompt = "小問の答えから見つけた言葉の とおりにしてみよう。出てきた答えは？" }
-                        } label: { Label("例を入れる", systemImage: "text.insert") }
-                    }
-                } header: {
-                    Text("ヒントのあとの問題文")
-                } footer: {
-                    Text("遊ぶ人が小問を全部解いて、ヒントの言葉が分かったあとに、答えを入れるカードに出る文です。ヒントの言葉そのものは書かないほうが、ひらめく楽しさが残ります。")
-                }
-                Section {
-                    TextField("例：ほし", text: Binding(
+                    TextField("例：ほし、N", text: Binding(
                         get: { turn.answers.joined(separator: "、") },
                         set: { v in
                             model.update { c in
+                                let old = c.turns[ti].answers.first ?? ""
                                 c.turns[ti].answers = EditorModel.split(v)
-                                // 光を結ぶと浮かぶ文字も、答えに合わせる
-                                if let t = c.trail, t.afterTurn == turnID { c.setTrail(t.with(revealText: c.turns[ti].answers.first ?? "")) }
+                                // 光を結ぶと浮かぶ文字も、答えに合わせる（自分で別の文字や空にしていたら、変えない）
+                                if let t = c.trail, t.afterTurn == turnID, !old.isEmpty, t.revealText == old { c.setTrail(t.with(revealText: c.turns[ti].answers.first ?? "")) }
                             }
                         }
                     ))
                     .font(.title3)
                     .stepField(.answer)
                 } header: {
-                    Text("ターンの答え（打ち込む言葉）")
+                    Text("ターンの答え")
                 } footer: {
                     if let a = turn.answers.first, Answers.normalize(a) == Answers.normalize(clue) {
                         Text("ヒントの言葉と同じだと、並べるだけで解けてしまいます。ちがう言葉にしてね").foregroundStyle(PlayStyle.redText)
                     }
                 }
+                SpokenAnswerSection(model: model, answerID: turnID)
                 Section {
                     Toggle(isOn: Binding(
                         get: { mine },
                         set: { on in
                             model.update { c in
                                 if on {
-                                    c.setTrail(Trail(order: candidates.map(\.id), pen: true, afterTurn: turnID,
-                                                     revealText: c.turns[ti].answers.first ?? ""))
+                                    // はじめは、結んだ線の形そのものが答え（文字は浮かべない）
+                                    c.setTrail(Trail(order: candidates.map(\.id), pen: true, afterTurn: turnID))
                                 } else {
                                     c.setTrail(nil)
                                 }
                             }
                         }
                     )) {
-                        Label("🖊️ 空中ペンで光を結ぶと、この答えが浮かぶ", systemImage: "pencil.tip")
+                        Label("🖊️ 空中ペンで光を結ぶと、この答えが分かる", systemImage: "pencil.tip")
                     }
                     .disabled(!mine && candidates.count < Trail.minCount)
+                    if mine, let trail {
+                        let answer = turn.answers.first ?? ""
+                        Picker("答えの見せ方", selection: Binding(
+                            get: { trail.revealText.isEmpty },
+                            set: { shape in model.update { $0.setTrail(trail.with(revealText: shape ? "" : answer)) } }
+                        )) {
+                            Text("線の形が答え").tag(true)
+                            Text("文字が浮かぶ").tag(false)
+                        }
+                        .pickerStyle(.segmented)
+                        .disabled(answer.isEmpty)
+                        if trail.revealText.isEmpty, !answer.isEmpty {
+                            LetterShapeGuide(letter: answer, names: trail.order.compactMap { course.question($0)?.title })
+                        }
+                    }
                 } header: {
                     Text("答えの出し方")
                 } footer: {
@@ -841,6 +843,8 @@ private struct WizardTurnAnswerForm: View {
                         Text("このターンに、部屋に置いた小問が \(Trail.minCount) つ以上あると使えます。")
                     } else if trail != nil && !mine {
                         Text("いまは別の所で光を結ぶ仕掛けを使っています。オンにすると、こちらに付け替えます。")
+                    } else if mine, trail?.revealText.isEmpty == true {
+                        Text("小問を全部解いたら、空中ペンで光を順に結べます。結んだ線が「\(turn.answers.first ?? "")」に見えるように、小問を置こう。遊ぶ人が立つ所から、全部の光が一度に画面に入る広さがおすすめ。場所は、右上の一覧から小問を開いて置き直せます。")
                     } else {
                         Text("ヒントの言葉が分かったら（小問を全部解いたら）、空中ペンで光を順に結べます。結ぶと、線の終わりに答えが浮かびます。")
                     }
