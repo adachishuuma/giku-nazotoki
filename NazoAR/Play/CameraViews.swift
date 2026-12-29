@@ -45,12 +45,64 @@ struct ShutterFlash: View {
     }
 }
 
+/// 2 本指でアップ・もどす
+struct ZoomPinchLayer: View {
+    var vm: PlayViewModel
+    @State private var base: CGFloat?
+
+    var body: some View {
+        Color.clear
+            .contentShape(Rectangle())
+            .ignoresSafeArea()
+            .gesture(MagnifyGesture()
+                .onChanged { v in
+                    if base == nil { base = vm.zoom }
+                    vm.setZoom((base ?? 1) * v.magnification)
+                }
+                .onEnded { _ in base = nil })
+    }
+}
+
+/// アップの倍率を選ぶボタン（1× 2× 4×）。ピンチで決めた倍率も出す
+struct ZoomButtons: View {
+    var vm: PlayViewModel
+
+    var body: some View {
+        HStack(spacing: 8) {
+            ForEach([1, 2, 4] as [CGFloat], id: \.self) { z in
+                let near = abs(vm.zoom - z) < 0.05
+                Button {
+                    withAnimation(.easeOut(duration: 0.2)) { vm.setZoom(z) }
+                } label: {
+                    Text(near ? "\(Int(z))×" : (isCurrentRange(z) ? String(format: "%.1f×", vm.zoom) : "\(Int(z))"))
+                        .font(.system(size: 13, weight: .bold))
+                        .foregroundStyle(near || isCurrentRange(z) ? PlayStyle.gold : .white)
+                        .frame(width: 44, height: 44)
+                        .background(.black.opacity(0.45), in: Circle())
+                }
+                .accessibilityLabel("\(Int(z)) 倍")
+            }
+        }
+    }
+
+    /// 今の倍率を、どのボタンの所に出すか（1〜2 未満は 1、2〜4 未満は 2、4 以上は 4）
+    private func isCurrentRange(_ z: CGFloat) -> Bool {
+        guard [1, 2, 4].allSatisfy({ abs(vm.zoom - $0) >= 0.05 }) else { return false }
+        switch z {
+        case 1: return vm.zoom < 2
+        case 2: return vm.zoom >= 2 && vm.zoom < 4
+        default: return vm.zoom >= 4
+        }
+    }
+}
+
 /// 操作バーの代わりに出す：やめる・シャッター・最後に撮った写真
 struct CameraBar: View {
     var vm: PlayViewModel
 
     var body: some View {
         VStack(spacing: 8) {
+            ZoomButtons(vm: vm)
             if !vm.canShoot && !vm.isTrial {
                 Badge(text: "ゆっくり動かしてから 撮ってね")
             }

@@ -92,7 +92,14 @@ struct PlayRootView: View {
             if vm.isTrial {
                 TrialBoardView(vm: vm)
             } else {
-                ARContainerView(controller: vm.ar).ignoresSafeArea()
+                ARContainerView(controller: vm.ar)
+                    .ignoresSafeArea()
+                    // カメラのアップ：画面の真ん中を大きく見せる（撮る写真も同じ範囲になる）
+                    .scaleEffect(vm.cameraMode ? vm.zoom : 1)
+                if vm.cameraMode {
+                    // 2 本指で広げる・つまむとアップ・もどす（カメラモードでは部屋の物は反応しないので、上にかぶせてよい）
+                    ZoomPinchLayer(vm: vm)
+                }
             }
 
             if vm.phase == .aligning || vm.phase == .alignFailed {

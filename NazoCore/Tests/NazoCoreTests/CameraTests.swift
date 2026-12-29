@@ -36,6 +36,17 @@ struct PhotoVisibilityTests {
         #expect(!PhotoMath.isVisible(outside, in: s))
     }
 
+    @Test("アップ（画角を狭く）すると、端の物は写らなくなる")
+    func zoom() {
+        let side = Place(id: "s", label: "s", mode: .surface, transform: Place.translation(0.3, 1, -1))
+        var s = shot(at: [0, 1, 0], yaw: 0)
+        #expect(PhotoMath.isVisible(side, in: s))
+        // 2 倍のアップ：縦の画角 60° → 約 32°
+        s.fovDeg = 2 * atan(tan(30.0 * .pi / 180) / 2) * 180 / .pi
+        #expect(!PhotoMath.isVisible(side, in: s))
+        #expect(PhotoMath.isVisible(place, in: s))
+    }
+
     @Test("見え方の条件も満たさないと写らない")
     func viewRule() {
         let low = Place(id: "u", label: "u", mode: .hand, transform: Place.translation(0, 0.5, -1),

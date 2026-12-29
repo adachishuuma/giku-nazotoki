@@ -602,7 +602,16 @@ final class PlayViewModel {
 
     func exitCamera() {
         cameraMode = false
+        zoom = 1
         refreshAR()
+    }
+
+    /// カメラのアップ（デジタルズーム。1〜5 倍 ★仮）
+    var zoom: CGFloat = 1
+    static let zoomRange: ClosedRange<CGFloat> = 1...5
+
+    func setZoom(_ z: CGFloat) {
+        zoom = min(Self.zoomRange.upperBound, max(Self.zoomRange.lowerBound, z))
     }
 
     /// シャッターを押せるか
@@ -618,10 +627,13 @@ final class PlayViewModel {
             trialPhoto()
             return
         }
-        guard let shot = ar.currentShot() else {
+        guard var shot = ar.currentShot() else {
             enqueueBanner("ゆっくり動かしてから 撮ってね")
             return
         }
+        // アップした分だけ、写る範囲（縦の画角）を狭くする。写っていた物の判定もそれに合わせる
+        let zoom = self.zoom
+        shot.fovDeg = 2 * atan(tan(shot.fovDeg * .pi / 360) / Double(zoom)) * 180 / .pi
         takingPhoto = true
         shutterFlash += 1
         AudioServicesPlaySystemSound(1108)
@@ -634,8 +646,17 @@ final class PlayViewModel {
                 self.enqueueBanner("写真を保存できませんでした")
                 return
             }
-            self.record(shot, image: image)
+            self.record(shot, image: Self.cropCenter(image, zoom: zoom))
         }
+    }
+
+    /// 画面の真ん中を 1/zoom の大きさで切り出す（アップした見た目と同じ写真にする）
+    private static func cropCenter(_ image: UIImage, zoom: CGFloat) -> UIImage {
+        guard zoom > 1.01, let cg = image.cgImage else { return image }
+        let w = CGFloat(cg.width) / zoom, h = CGFloat(cg.height) / zoom
+        let rect = CGRect(x: (CGFloat(cg.width) - w) / 2, y: (CGFloat(cg.height) - h) / 2, width: w, height: h).integral
+        guard let cropped = cg.cropping(to: rect) else { return image }
+        return UIImage(cgImage: cropped, scale: image.scale, orientation: image.imageOrientation)
     }
 
     /// 撮った写真をエンジンに渡し、画像を保存する
