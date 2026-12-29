@@ -17,6 +17,11 @@ public enum RevealStyle: String, CaseIterable, Sendable {
     case dark
     // 道具を使うと出る（ToolKind と同じ名前）
     case blacklight, mirror
+    /// 時間で変わる物（氷・影・日付）に、道具の時計を使って針を進める
+    case clock
+
+    /// 「この時刻の間だけ」を付けられるか（時計は、それ自体が時間の決まりなので付けない）
+    public var canLimitHours: Bool { self != .clock }
 
     /// 道具を使うと出るなら、その道具
     public var tool: ToolKind? { ToolKind(rawValue: rawValue) }
@@ -30,6 +35,7 @@ public enum RevealStyle: String, CaseIterable, Sendable {
         case .chest: "古い宝箱が ねむっている。カギは かかっていないようだ…"
         case .keyChest: "かたく 閉ざされた 宝箱。ぴったり合う カギは どこに…"
         case .dark: "まっくらな 部屋が ある。あかりさえ つけば、何か 見えそうだ…"
+        case .clock: ClockSetting().guide
         default: tool?.guide ?? ""
         }
     }
@@ -43,13 +49,17 @@ public enum RevealStyle: String, CaseIterable, Sendable {
         case .chest: "宝箱を タップしてみよう"
         case .keyChest: "カギは 謎を解いたり、部屋を さがしたりすると 見つかるよ（かけらは 持ち物の台で 合わせる）。カギは「部屋で使う」で 宝箱へ"
         case .dark: "近づいて、スイッチを タップしてみよう"
+        case .clock: ClockSetting().hint
         default: tool?.hint ?? ""
         }
     }
 
     /// 前の版の、やり方まで言ってしまうことば。残っていたら新しいことばに替える
     static let oldGuides: Set<String> = ["ここを じーっと 見つめてみよう", "ここを 指で こすってみよう", "もっと 近づいてみよう",
-                                         "宝箱だ！ タップしてみよう", "カギが かかっている。カギを あつめて 使おう"]
+                                         "宝箱だ！ タップしてみよう", "カギが かかっている。カギを あつめて 使おう",
+                                         // なくした出し方「くり返す1日」のことば（宝箱として読む）
+                                         "鳥が 鳴きはじめる ころだけ、目を さます ものが いる…", "影が いちばん 短い ころだけ、目を さます ものが いる…",
+                                         "空が オレンジ色に そまる ころだけ、目を さます ものが いる…", "月が のぼる ころだけ、目を さます ものが いる…"]
 
     /// 謎が出るまで場所に置いておく形（アプリが用意した形の名前）
     var model: String? {
@@ -76,6 +86,7 @@ public enum RevealStyle: String, CaseIterable, Sendable {
         case .chest, .keyChest: "宝箱が開いて、謎があらわれた！"
         case .rub: "ピカピカになった！ 謎があらわれた！"
         case .dark: "パッと 明るくなった！ 謎があらわれた！"
+        case .clock: "時が 動いた！ 謎があらわれた！"
         case .look, .approach: "謎があらわれた！"
         default: tool?.message ?? "謎があらわれた！"
         }
@@ -91,11 +102,18 @@ public struct Reveal: Equatable, Sendable {
     public var keyFrom: [String]
     /// カギを隠しておく置き場所（keyChest だけ）。遊ぶ人が部屋で見つけてタップすると拾える。nil なら部屋には置かない
     public var keyPlace: String?
+    /// 時計の決まり（clock だけ）
+    public var clock: ClockSetting
+    /// 謎が出る、部屋の時刻。nil ならいつでも（部屋の時刻を使うコースだけ。時計の出し方には付けない）
+    public var hours: RoomHours?
 
-    public init(_ style: RevealStyle, guide: String? = nil, hint: String? = nil, keyFrom: [String] = [], keyPlace: String? = nil) {
+    public init(_ style: RevealStyle, guide: String? = nil, hint: String? = nil, keyFrom: [String] = [], keyPlace: String? = nil,
+                clock: ClockSetting = ClockSetting(), hours: RoomHours? = nil) {
         self.style = style
-        self.guide = guide ?? style.defaultGuide
-        self.hint = hint ?? style.defaultHint
+        self.clock = clock
+        self.hours = style.canLimitHours ? hours : nil
+        self.guide = guide ?? Self.defaultGuide(style, clock)
+        self.hint = hint ?? Self.defaultHint(style, clock)
         self.keyFrom = keyFrom
         self.keyPlace = keyPlace
     }
@@ -103,10 +121,26 @@ public struct Reveal: Equatable, Sendable {
     /// カギの出どころの数（謎＋部屋）
     public var keySourceCount: Int { keyFrom.count + (keyPlace == nil ? 0 : 1) }
 
-    /// 同じ出し方で、一部だけ変えたもの
-    public func with(guide: String? = nil, hint: String? = nil, keyFrom: [String]? = nil, keyPlace: String?? = nil) -> Reveal {
-        Reveal(style, guide: guide ?? self.guide, hint: hint ?? self.hint, keyFrom: keyFrom ?? self.keyFrom,
-               keyPlace: keyPlace ?? self.keyPlace)
+    /// 謎が出るまで場所に置いておく形。時計を使う物は、選んだ物（氷・日時計・日めくり）の形
+    var model: String? { style == .clock ? clock.scene.model : style.model }
+
+    /// 時計に合わせた、はじめのことばとヒント
+    public var defaultGuide: String { Self.defaultGuide(style, clock) }
+    public var defaultHint: String { Self.defaultHint(style, clock) }
+
+    private static func defaultGuide(_ s: RevealStyle, _ c: ClockSetting) -> String {
+        s == .clock ? c.guide : s.defaultGuide
+    }
+
+    private static func defaultHint(_ s: RevealStyle, _ c: ClockSetting) -> String {
+        s == .clock ? c.hint : s.defaultHint
+    }
+
+    /// 同じ出し方で、一部だけ変えたもの。時計を変えたら、書き直していないことばも新しくする
+    public func with(guide: String? = nil, hint: String? = nil, keyFrom: [String]? = nil, keyPlace: String?? = nil,
+                     clock: ClockSetting? = nil, hours: RoomHours?? = nil) -> Reveal {
+        Reveal(style, guide: guide ?? (self.guide == defaultGuide ? nil : self.guide), hint: hint ?? (self.hint == defaultHint ? nil : self.hint),
+               keyFrom: keyFrom ?? self.keyFrom, keyPlace: keyPlace ?? self.keyPlace, clock: clock ?? self.clock, hours: hours ?? self.hours)
     }
 
     /// 合わせる台に置ける数
@@ -130,6 +164,7 @@ extension Course {
     public func reveal(of questionID: String) -> Reveal? {
         guard question(questionID)?.appearsWhen == "show:\(questionID)", let g = gimmick("show:\(questionID)") else { return nil }
         let style: RevealStyle
+        var clock = ClockSetting()
         switch g.trigger {
         case .lookAt: style = .look
         case .rub: style = .rub
@@ -138,6 +173,9 @@ extension Course {
             // 宝箱とスイッチは、どちらもタップ。置いてある形で見分ける
             let isSwitch = gimmick("box:\(questionID)")?.actions.contains { if case .show(_, .model("switch")) = $0 { true } else { false } } ?? false
             style = isSwitch ? .dark : .chest
+        case .setClock(_, let start, let hours, let scene):
+            clock = ClockSetting(start: start, hours: hours, scene: scene)
+            style = .clock
         case .use(let item, _):
             if item.hasPrefix("tool:") {
                 // なくした道具（前の版の虫眼鏡など）は、ひな形として読まない
@@ -155,7 +193,8 @@ extension Course {
             if case .tap(let p) = g.trigger { p } else { nil }
         }
         let guide = g.guide.map { RevealStyle.oldGuides.contains($0) ? style.defaultGuide : $0 } ?? ""
-        return Reveal(style, guide: guide, hint: g.hint, keyFrom: sources, keyPlace: keyPlace)
+        let hours = g.conditions.compactMap { if case .roomTime(let r) = $0 { r } else { nil } }.first
+        return Reveal(style, guide: guide, hint: g.hint?.hasPrefix("画面の上で 時間が ぐるぐる") == true ? nil : g.hint, keyFrom: sources, keyPlace: keyPlace, clock: clock, hours: hours)
     }
 
     /// ひな形が作った仕掛け・旗が、どの謎のものか
@@ -177,7 +216,7 @@ extension Course {
         if reveal != nil, q.place.flatMap({ place($0) }) == nil { return false }
         var all = currentReveals()
         all[questionID] = reveal
-        if reveal == nil, q.appearsWhen == "show:\(questionID)" { setAppearsWhen(nil, for: questionID) }
+        if reveal == nil, q.appearsWhen == "show:\(questionID)" || q.appearsWhen?.hasPrefix(Self.propPrefix) == true { setAppearsWhen(nil, for: questionID) }
         rebuild(all)
         return true
     }
@@ -186,6 +225,7 @@ extension Course {
     public mutating func refreshReveals() {
         rebuild(currentReveals())
         refreshTrail()
+        refreshTimedClues()
         refreshMemos()
     }
 
@@ -213,7 +253,7 @@ extension Course {
         return all
     }
 
-    private mutating func setAppearsWhen(_ flag: String?, for id: String) {
+    mutating func setAppearsWhen(_ flag: String?, for id: String) {
         if finale.id == id { finale.appearsWhen = flag }
         for t in turns.indices {
             for i in turns[t].questions.indices where turns[t].questions[i].id == id { turns[t].questions[i].appearsWhen = flag }
@@ -225,13 +265,20 @@ extension Course {
         items.removeAll { Reveal.isTemplateItem($0.id) }
         flags.removeAll { Reveal.isTemplateFlag($0) }
         for q in allQuestions {
-            guard let r = all[q.id] else { continue }
+            guard var r = all[q.id] else { continue }
+            if let roomStart {
+                // 部屋の時刻は 1 つなので、氷なども部屋の始まりの時刻から数える
+                if r.style == .clock, eras == nil { r = r.with(clock: ClockSetting(start: roomStart, hours: r.clock.hours, scene: r.clock.scene)) }
+            } else if r.hours != nil {
+                r = r.with(hours: .some(nil))
+            }
             guard let p = q.place, place(p) != nil else {
                 setAppearsWhen(nil, for: q.id)  // 場所がなくなったら、最初から出す
                 continue
             }
             build(r, question: q, place: p)
         }
+        refreshProps()  // カギなどのアイテムを作り直したあとに
         refreshTools()
     }
 
@@ -251,6 +298,9 @@ extension Course {
         case .rub: trigger = .rub(target: p, count: 3)
         case .approach: trigger = .approach(target: p, distance: 0.5)
         case .chest, .dark: trigger = .tap(target: p)
+        case .clock: trigger = .setClock(target: p, start: r.clock.start, hours: r.clock.hours, scene: r.clock.scene)
+            conditions.append(.has(item: ToolKind.clock.itemID))
+            ensureToolItem(.clock)
         case .keyChest:
             trigger = .use(item: key, target: p)
             conditions.append(.has(item: key))
@@ -263,7 +313,8 @@ extension Course {
             conditions.append(.has(item: tool.itemID))
             ensureToolItem(tool)
         }
-        if let model = r.style.model {
+        if let hours = r.hours { conditions.append(.roomTime(hours)) }
+        if let model = r.model {
             gimmicks.append(Gimmick(id: "box:\(q.id)", title: "\(q.title)の場所に形を置く", trigger: .start,
                                     actions: [.show(place: p, what: .model(model))]))
         }

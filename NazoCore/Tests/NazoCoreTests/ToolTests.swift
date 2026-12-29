@@ -26,7 +26,8 @@ struct ToolTests {
         p.send(.start)
         #expect(p.state.inventory.contains(tool.itemID))
         #expect(!p.engine.isAvailable("q2", in: p.state))
-        p.send(.use(item: tool.itemID, target: "p2"))
+        #expect(p.engine.useTargets(of: tool.itemID, in: p.state) == ["p2"])
+        p.send(tool == .clock ? .clockSet(target: "p2", hours: ClockSetting().hours) : .use(item: tool.itemID, target: "p2"))
         #expect(p.engine.isAvailable("q2", in: p.state))
         #expect(p.state.inventory.contains(tool.itemID))
     }
@@ -44,7 +45,7 @@ struct ToolTests {
         #expect(try JSONDecoder().decode(Action.self, from: data) == .effect(effect: .blacklight, place: "p2"))
     }
 
-    @Test("道具を 1 つでも使うと、3 つ全部はじめから持つ。使わなくなると消える")
+    @Test("道具を 1 つでも使うと、全部はじめから持つ。使わなくなると消える")
     func allToolsHeld() {
         var c = course()
         c.setReveal(Reveal(.blacklight), for: "q3")

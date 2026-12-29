@@ -248,6 +248,13 @@ struct PartEditorView: View {
 
     private var spec: PartSpec? { PartCatalog.spec(family, object["kind"]?.string ?? "") }
 
+    /// 選べる部品。部屋の時刻の部品は、「時間で変わる部屋」がオンのコースだけ
+    private var choices: [PartSpec] {
+        let all = PartCatalog.specs(family)
+        if course.roomStart != nil || object["kind"]?.string == "roomTime" { return all }
+        return all.filter { $0.kind != "roomTime" }
+    }
+
     var body: some View {
         Form {
             Section {
@@ -255,7 +262,7 @@ struct PartEditorView: View {
                     get: { object["kind"]?.string ?? "" },
                     set: { k in if let s = PartCatalog.spec(family, k) { object = s.draft(course: course) } }
                 )) {
-                    ForEach(PartCatalog.specs(family)) { Text($0.name).tag($0.kind) }
+                    ForEach(choices) { Text($0.name).tag($0.kind) }
                 }
                 if let spec { Text(spec.help).font(PlayStyle.small).foregroundStyle(.secondary) }
             }
@@ -308,12 +315,24 @@ struct PartEditorView: View {
     @ViewBuilder
     private func field(_ f: PartField) -> some View {
         switch f.type {
+        // 部屋の時刻は「午前9時」「100年前」から選ぶ
+        case .integer where object["kind"]?.string == "roomTime":
+            HourPicker(course: course, title: f.label, hour: Int(object[f.key]?.number ?? 0)) { object[f.key] = .number(Double($0)) }
         case .place:
             idPicker(f.label, string(f.key), course.places.map { ($0.id, $0.label) })
         case .item:
             idPicker(f.label, string(f.key), course.items.map { ($0.id, "\($0.icon) \($0.name)") })
         case .question:
             idPicker(f.label, string(f.key), allQuestions)
+        case .questionOrTurn where f.key == "from":
+            // timer の「いつから」。なしなら遊び始めから
+            Picker(f.label, selection: Binding(
+                get: { object[f.key]?.string ?? "" }, set: { object[f.key] = $0.isEmpty ? nil : .string($0) }
+            )) {
+                Text("遊び始めから").tag("")
+                ForEach(allQuestions, id: \.0) { Text("\($0.1)を開いてから").tag($0.0) }
+                ForEach(course.turns, id: \.id) { Text("\($0.title)が始まってから").tag($0.id) }
+            }
         case .questionOrTurn:
             let key = object["turn"] != nil ? "turn" : "question"
             Picker(f.label, selection: Binding(

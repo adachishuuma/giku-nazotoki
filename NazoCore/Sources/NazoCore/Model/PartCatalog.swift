@@ -171,11 +171,14 @@ public enum PartCatalog {
     ]
     static let textStyle: [FieldType.Choice] = [.init("plain", "ふつう"), .init("glow", "光る"), .init("handwritten", "手書き")]
     static let effects: [FieldType.Choice] = [.init("open", "開く"), .init("glow", "光る"), .init("sparkle", "きらきら"), .init("shake", "揺れる"), .init("blacklight", "紫の光（ブラックライト）")]
+    static let scenes: [FieldType.Choice] = ClockScene.allCases.map { .init($0.rawValue, $0.label) }
+    static let hourFields = [PartField("from", "何時から", .integer(RoomHours.range)), PartField("to", "何時まで", .integer(RoomHours.range))]
     static let haptics: [FieldType.Choice] = [.init("light", "軽く"), .init("success", "成功"), .init("error", "失敗")]
     /// アプリが用意した形
     public static let models: [FieldType.Choice] = [
         .init("box", "箱"), .init("envelope", "封筒"), .init("key", "鍵"), .init("card", "カード"), .init("chest", "宝箱"),
         .init("dusty", "ほこりをかぶった宝"), .init("switch", "あかりのスイッチ"),
+        .init("ice", "氷"), .init("sundial", "日時計"), .init("calendar", "日めくりカレンダー"),
     ]
 
     public static let triggers: [PartSpec] = [
@@ -202,6 +205,12 @@ public enum PartCatalog {
         PartSpec(.trigger, "solved", "謎が解けた", "小問・ターンが解けたとき", [PartField("question", "小問・ターン", .questionOrTurn)]),
         PartSpec(.trigger, "itemGot", "アイテムを手に入れた", "アイテムを手に入れたとき", [PartField("item", "アイテム", .item)]),
         PartSpec(.trigger, "flagSet", "旗が立った", "旗が立ったとき", [PartField("flag", "旗", .flag)]),
+        PartSpec(.trigger, "timer", "時間がたった", "決めた秒がたったとき。謎を選ぶとカードをはじめて開いた時から、ターンなら始まった時から、なしなら遊び始めから",
+                 [PartField("seconds", "秒", .number(0.5...600)), PartField("from", "いつから", .questionOrTurn, optional: true)]),
+        PartSpec(.trigger, "setClock", "時計を合わせた", "道具の時計を物に使い、針を決めた時間だけ進めたとき",
+                 [PartField("target", "物の場所", .place), PartField("start", "はじめの時刻（時）", .integer(ClockSetting.startRange)),
+                  PartField("hours", "何時間 進める", .integer(ClockSetting.hoursRange)), PartField("scene", "変わるもの", .choice(scenes))]),
+        PartSpec(.trigger, "roomTime", "部屋の時刻を合わせた", "道具の時計で、部屋の時刻をこの範囲に合わせたとき（「時間で変わる部屋」を使うコースだけ）", hourFields),
     ]
 
     public static let conditions: [PartSpec] = [
@@ -220,6 +229,7 @@ public enum PartCatalog {
         PartSpec(.condition, "inTurn", "このターンの間", "決めたターンを遊んでいる間", [PartField("turn", "ターン", .turn)]),
         PartSpec(.condition, "elapsed", "始めてからの時間", "遊び始めてからの秒を比べる",
                  [PartField("op", "比べ方", .choice(compare)), PartField("seconds", "秒", .number(0.5...600))]),
+        PartSpec(.condition, "roomTime", "部屋の時刻", "部屋の時刻がこの範囲の間だけ（「時間で変わる部屋」を使うコースだけ）。18〜4 のように夜をまたいでもよい", hourFields),
     ]
 
     public static let memories: [PartSpec] = [
@@ -255,6 +265,8 @@ public enum PartCatalog {
         PartSpec(.action, "haptic", "振動", "スマホを振動させる", [PartField("style", "振動", .choice(haptics))]),
         PartSpec(.action, "drawLines", "光る線でつなぐ", "置き場所を光る線でつなぐ",
                  [PartField("places", "場所", .places), PartField("close", "最後と最初もつなぐ", .bool)]),
+        PartSpec(.action, "clue", "手がかりを足す", "謎カードに手がかりを 1 つ足す",
+                 [PartField("question", "小問", .question), PartField("text", "手がかり", .text)]),
         PartSpec(.action, "nextTurn", "次のターンへ", "次のターンへ進む"),
         PartSpec(.action, "clear", "脱出成功", "ゲームクリア"),
     ]
@@ -278,6 +290,8 @@ public enum PartCatalog {
         guard let spec = spec(family, kind) else { return kind }
         let args = spec.fields.compactMap { f -> String? in
             guard let v = object[f.key] ?? (f.key == "question" ? object["turn"] : nil) else { return nil }
+            // 部屋の時刻は「午前9時」「100年前」のように出す
+            if kind == "roomTime", let n = v.number { return course.timeLabel(Int(n)) }
             return describe(v, f.type, course)
         }.filter { !$0.isEmpty }
         return args.isEmpty ? spec.name : "\(spec.name)（\(args.joined(separator: "・"))）"

@@ -43,6 +43,7 @@ struct QuestionSheet: View {
                         }
                     }
                 }
+                if !solved, vm.course.timedClues(of: questionID) != nil { TimedCluePanel(vm: vm, questionID: questionID) }
                 if !solved {
                     Button { vm.openNote(for: questionID) } label: {
                         Label("問題やノートに書く", systemImage: "pencil.tip.crop.circle").font(.subheadline.bold())
@@ -402,6 +403,8 @@ struct InventorySheet: View {
                             .buttonStyle(.bordered)
                             .disabled(table.count >= 4 || table.contains(s))
                         Button(ToolKind(itemID: s) == nil ? "部屋で使う" : "道具を使う") {
+                            // 部屋の時刻を使うコースの時計は、部屋全体に使う（どこかへ持っていかなくてよい）
+                            if s == ToolKind.clock.itemID, vm.roomHour != nil { vm.open(.roomClock); return }
                             vm.heldItem = s
                             vm.sheet = nil
                         }

@@ -25,7 +25,7 @@ extension Engine {
         var t = PlaceTargets()
         guard !state.cleared else { return t }
         t.cards = Set(availableQuestions(in: state).filter { !state.isSolved($0.id) }.compactMap(\.place))
-        t.hints = Set(guides(in: state).map(\.place))
+        t.hints = Set(guides(in: state).map(\.place) + props(in: state).map(\.place))
         for g in course.gimmicks where isReady(g, in: state) {
             t.tapGimmicks.formUnion(places(of: g, kind: "tap", in: state))
             t.rub.formUnion(places(of: g, kind: "rub", in: state))
@@ -44,26 +44,29 @@ extension Engine {
         return t
     }
 
-    /// そのアイテムを使うと仕掛けが動く場所
-    public func useTargets(of item: String, in state: GameState) -> Set<String> {
+    /// そのアイテムを使うと仕掛けが動く場所。anyTime なら、部屋の時刻がちがう場所も入れる
+    public func useTargets(of item: String, in state: GameState, anyTime: Bool = false) -> Set<String> {
         guard !state.cleared else { return [] }
-        return course.gimmicks.filter { isReady($0, in: state) }.reduce(into: []) { set, g in
+        return course.gimmicks.filter { isReady($0, in: state, anyTime: anyTime) }.reduce(into: []) { set, g in
             if case .slots(let map) = g.memory {
                 set.formUnion(map.keys.filter { map[$0] == item })
             } else if case .sequence(let steps, _)? = g.memory {
                 for case .use(item, let p) in steps { set.insert(p) }
             } else if case .use(item, let p) = g.trigger {
                 set.insert(p)
+            } else if case .setClock(let p, _, _, _) = g.trigger, item == ToolKind.clock.itemID {
+                set.insert(p)
             }
         }
     }
 
     /// まだ終わっていなくて、持ち物も話の進みも足りている（見る向きや距離は、その場で変わるので数えない）
-    private func isReady(_ g: Gimmick, in state: GameState) -> Bool {
-        isPending(g, in: state) && g.conditions.allSatisfy { c in
+    private func isReady(_ g: Gimmick, in state: GameState, anyTime: Bool = false) -> Bool {
+        let hour = anyTime ? nil : roomHour(in: state)
+        return isPending(g, in: state) && g.conditions.allSatisfy { c in
             switch c {
             case .has, .notHas: Run(course: course, state: state, sensors: Sensors()).check(c, sensors: Sensors())
-            default: true
+            default: hour.map { c.holds(atRoomHour: $0) != false } ?? true
             }
         }
     }

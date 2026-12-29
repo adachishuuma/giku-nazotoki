@@ -49,10 +49,21 @@ struct PlayRootView: View {
             case .note(let id):
                 NoteSheet(vm: vm, itemID: id)
                     .presentationDetents([.medium])
+            case .clock(let id):
+                ClockSheet(vm: vm, gimmickID: id)
+                    .presentationDetents([.large])
+            case .roomClock:
+                RoomClockSheet(vm: vm)
+                    .presentationDetents([.large])
             }
             }
             // 後ろのカメラ映像が透けると文字が読みにくいので、透けない背景にする
-            .presentationBackground { if case .question = sheet { MapPaper() } else { Color(.systemBackground) } }
+            .presentationBackground {
+                switch sheet {
+                case .question, .clock, .roomClock: MapPaper()
+                default: Color(.systemBackground)
+                }
+            }
             // 後ろの画面とそろえる。違うままだと、ホームボタンのある iPhone でシートを引き上げたときに画面が固まる
             .statusBarHidden()
         }
@@ -91,6 +102,8 @@ struct PlayRootView: View {
             if vm.phase == .aligning || vm.phase == .alignFailed {
                 AlignOverlay(vm: vm, onClose: close)
             } else {
+                // 部屋の時間に合わせて、色が変わる
+                if let hour = vm.roomHour { DayTint(color: vm.course.timeTint(hour)) }
                 // まっくらな部屋：真ん中だけ、懐中電灯のように見える
                 if vm.inDark { DarkRoom().transition(.opacity) }
                 // ブラックライト：画面のふちが紫に光る
@@ -102,6 +115,7 @@ struct PlayRootView: View {
                 // 4. 状態欄と操作バー
                 VStack(spacing: 8) {
                     PlayHUD(vm: vm)
+                    if let hour = vm.roomHour { RoomTimeBadge(course: vm.course, time: hour) }
                     // 5. お知らせ
                     if let b = vm.banner {
                         BannerView(text: b.text)
@@ -402,6 +416,7 @@ struct CorrectOverlay: View {
                     }
                     .accessibilityElement(children: .combine)
                 }
+                if let stars = vm.engine.stars(for: questionID, in: vm.state) { StarRow(count: stars, size: 26) }
                 HStack(spacing: 6) {
                     ForEach(Array(letters.enumerated()), id: \.offset) { i, ch in
                         Text(String(ch))
@@ -539,6 +554,7 @@ struct TrialBoardView: View {
         let visible = vm.state.visible.filter { $0.action.placeID == place.id }
         let hidden = place.view != nil && vm.trialPeeking != place.id
         let guides = vm.engine.guides(in: vm.state).filter { $0.place == place.id }
+        let props = vm.engine.props(in: vm.state).filter { $0.place == place.id }
         return VStack(alignment: .leading, spacing: 6) {
             HStack {
                 Text("📍 \(place.label)").font(.system(size: 15, weight: .bold))
@@ -549,6 +565,13 @@ struct TrialBoardView: View {
             if !hidden {
                 ForEach(guides, id: \.gimmick) { g in
                     Text("📜 \(g.text)").font(.system(size: 14, weight: .bold)).foregroundStyle(Color(hex: 0xF3E2B8))
+                }
+                ForEach(props) { p in
+                    HStack {
+                        Text(p.emoji).font(.system(size: 34))
+                        Text(p.name).font(.system(size: 14, weight: .bold))
+                        if let item = p.item { Text(vm.course.item(item)?.icon ?? "📦").font(.system(size: 24)) }
+                    }
                 }
                 ForEach(questions, id: \.id) { q in
                     Label(q.title, systemImage: vm.state.isSolved(q.id) ? "checkmark.seal.fill" : "questionmark.square.fill")

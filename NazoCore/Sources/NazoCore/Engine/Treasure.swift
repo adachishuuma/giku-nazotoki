@@ -82,6 +82,11 @@ extension Engine {
     /// 地図の印（遊ぶ順）：小問 → ターンの合言葉 → … → 大謎
     public func mapSpots(in state: GameState) -> [MapSpot] {
         let current = state.currentTurn.flatMap { cur in course.turns.firstIndex { $0.id == cur } } ?? course.turns.count
+        /// 部屋の時刻の決まりがあれば、いつかも伝える
+        func hint(_ g: Gimmick?) -> String? {
+            guard course.roomStart != nil, let hours = g?.conditions.compactMap({ if case .roomTime(let r) = $0 { r } else { nil } }).first else { return g?.hint }
+            return [g?.hint ?? "", "（部屋の時間が「\(course.timeLabel(hours))」のときだけ）"].joined()
+        }
         func spot(_ q: Question, kind: MapSpot.Kind, reached: Bool) -> MapSpot {
             if state.isSolved(q.id) {
                 return MapSpot(id: q.id, kind: kind, status: .solved, title: q.title, placeLabel: label(q.place))
@@ -92,7 +97,7 @@ extension Engine {
                 g.actions.contains(.openQuestion(question: q.id)) || q.appearsWhen.map { g.actions.contains(.setFlag(flag: $0, value: true)) } ?? false
             }
             return MapSpot(id: q.id, kind: kind, status: .gimmick, title: q.title, placeLabel: label(g.flatMap(guidePlace) ?? q.place),
-                           guide: g?.guide, hint: g?.hint)
+                           guide: g?.guide, hint: hint(g))
         }
         var list: [MapSpot] = []
         for (i, t) in course.turns.enumerated() {

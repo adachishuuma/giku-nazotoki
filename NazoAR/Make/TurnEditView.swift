@@ -332,6 +332,7 @@ private struct QuestionFields: View {
             Text("置き場所を作ったら「この謎を部屋に置く」で、実際の部屋に置こう。")
         }
         RevealSection(model: model, questionID: questionID)
+        TimedClueSection(model: model, questionID: questionID)
         MemoSection(model: model, questionID: questionID)
         let flags = model.course.flags.filter { !Reveal.isTemplateFlag($0) }
         // 自分で組み立てた仕掛けを使う人だけに出す
@@ -346,7 +347,7 @@ private struct QuestionFields: View {
                 if kind == .gimmick {
                     Picker("答えを出す仕掛け", selection: $gimmick) {
                         Text("なし").tag(String?.none)
-                        ForEach(model.course.gimmicks.filter { !Reveal.isTemplateGimmick($0.id) }, id: \.id) { Text($0.title).tag(Optional($0.id)) }
+                        ForEach(model.course.gimmicks.filter { !Reveal.isTemplateGimmick($0.id) && !Course.isClueGimmick($0.id) && !Course.isPropGimmick($0.id) }, id: \.id) { Text($0.title).tag(Optional($0.id)) }
                     }
                 }
             }

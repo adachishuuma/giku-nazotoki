@@ -6,6 +6,8 @@ import Foundation
 public enum ToolKind: String, CaseIterable, Sendable {
     case blacklight
     case mirror
+    /// 部屋の氷・影・日めくりに使い、針を進めて時間を変える（TimeGimmick）
+    case clock
     /// 光を結ぶ（場所を結ぶ）ときに使う
     case airPen
 
@@ -15,6 +17,7 @@ public enum ToolKind: String, CaseIterable, Sendable {
         switch self {
         case .blacklight: "ブラックライト"
         case .mirror: "手鏡"
+        case .clock: "ふしぎな時計"
         case .airPen: "空中ペン"
         }
     }
@@ -23,6 +26,7 @@ public enum ToolKind: String, CaseIterable, Sendable {
         switch self {
         case .blacklight: "🟣"
         case .mirror: "🪞"
+        case .clock: "🕰️"
         case .airPen: "🖊️"
         }
     }
@@ -32,6 +36,7 @@ public enum ToolKind: String, CaseIterable, Sendable {
         switch self {
         case .blacklight: "見えないインクで書かれた文字を照らす"
         case .mirror: "鏡文字（反対向きの文字）を映して読む"
+        case .clock: "氷・影・日めくりの 時間を進める"
         case .airPen: "解いた謎の光を、空中に線を引いて結ぶ"
         }
     }
@@ -41,6 +46,7 @@ public enum ToolKind: String, CaseIterable, Sendable {
         switch self {
         case .blacklight: "なにも 書かれていない 紙。でも かすかに インクの においが…"
         case .mirror: "読めない 字が ならんでいる。反対の 世界の ことば…？"
+        case .clock: ClockSetting().guide
         case .airPen: ""
         }
     }
@@ -53,6 +59,7 @@ public enum ToolKind: String, CaseIterable, Sendable {
         switch self {
         case .blacklight: "ライトを当てると、文字が 光って 浮かんだ！ 謎があらわれた！"
         case .mirror: "鏡に映すと、文字が 読めた！ 謎があらわれた！"
+        case .clock: "時が 動いた！ 謎があらわれた！"
         case .airPen: "空中ペンで 線を 引いた！"
         }
     }
@@ -74,12 +81,14 @@ extension Course {
         let used = Set(gimmicks.flatMap { g -> [String] in
             var ids: [String] = []
             if case .use(let item, _) = g.trigger { ids.append(item) }
+            if case .setClock = g.trigger { ids.append(ToolKind.clock.itemID) }
             if case .sequence(let steps, _)? = g.memory {
                 for case .use(let item, _) in steps { ids.append(item) }
             }
             return ids
         })
-        return ToolKind.allCases.filter { used.contains($0.itemID) }
+        // 部屋の時刻を変えるのは、時計
+        return ToolKind.allCases.filter { used.contains($0.itemID) || ($0 == .clock && roomStart != nil) }
     }
 
     /// 道具のアイテムがなければ足す

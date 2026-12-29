@@ -200,6 +200,10 @@ struct ResultCard: View {
                 stat("\(vm.state.hintsUsed)", "ヒント")
                 stat("\(vm.state.mistakes)", "ミス")
             }
+            if let s = vm.engine.starTotal(in: vm.state) {
+                Label("早わざの星 \(s.got)/\(s.max)", systemImage: "star.fill").font(.subheadline.bold())
+                    .foregroundStyle(forShare ? Color(hex: 0x8A5A00) : PlayStyle.goldText)
+            }
             if !vm.gems.isEmpty {
                 Text("宝石 \(vm.gems.count)こ").font(.subheadline.bold()).foregroundStyle(forShare ? .black : .primary)
                 GemRows(gems: vm.gems)

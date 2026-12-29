@@ -174,13 +174,33 @@ private struct Checker {
             for c in g.conditions { checkPart(c, loc: loc) }
             if let m = g.memory { checkPart(m, loc: loc) }
             checkActions(g.actions, loc: loc)
+            let byTime = if case .roomTime = g.trigger { true } else { false }
+            if course.eras != nil, course.roomStart != nil, case .setClock = g.trigger { error(loc, "\(name(loc))の「時計を合わせた」は、部屋の時間を「時代」にしていると使えません") }
+            if course.roomStart == nil, byTime || g.conditions.contains(where: \.usesRoomTime) {
+                error(loc, "\(name(loc))は部屋の時刻を使いますが、「時間で変わる部屋」がオフです")
+            }
+        }
+        if let h = course.roomStart, !course.timeValues.contains(h) { error(.course, course.eras == nil ? "部屋のはじめの時刻は 0〜23 時にしてください" : "部屋のはじめの時代がありません") }
+        if let e = course.eras, !Course.eraCount.contains(e.count) || e != Set(e).sorted() { error(.course, "時代は、古い順に \(Course.eraCount.lowerBound)〜\(Course.eraCount.upperBound)つにしてください") }
+        for id in Dictionary(grouping: course.timeProps, by: \.id).filter({ $0.value.count > 1 }).keys.sorted() {
+            error(.course, "時刻で変わる物の ID「\(id)」が重なっています")
+        }
+        for p in course.timeProps {
+            if !placeIDs.contains(p.place) { error(.course, "「\(p.name)」の置き場所がありません") }
+            if p.looks.isEmpty || p.change?.looks.isEmpty == true { error(.course, "「\(p.name)」に姿が 1 つもありません") }
+            for l in p.looks + (p.change?.looks ?? []) {
+                if !course.timeValues.contains(l.from) { error(.course, "「\(p.name)」の姿に、使えない時刻があります") }
+                if let i = l.item, !itemIDs.contains(i) { error(.course, "「\(p.name)」が使うアイテム「\(i)」がありません") }
+            }
         }
     }
 
     mutating func checkQuestion(_ q: Question, loc: ValidationIssue.Location) {
         if q.answers.isEmpty { error(loc, "\(name(loc))に正解がありません") }
         if let p = q.place, !placeIDs.contains(p) { error(loc, "\(name(loc))の置き場所「\(p)」がありません") }
-        if let f = q.appearsWhen, !flagIDs.contains(f) { error(loc, "\(name(loc))の出る条件の旗「\(f)」がありません") }
+        if let f = q.appearsWhen, f.hasPrefix(Course.propPrefix), !flagIDs.contains(f) {
+            error(loc, "\(name(loc))は、時間で変わる物が変わると出る謎ですが、「時間で変わる部屋」がオフです")
+        } else if let f = q.appearsWhen, !flagIDs.contains(f) { error(loc, "\(name(loc))の出る条件の旗「\(f)」がありません") }
         if let g = q.gimmick, !gimmickIDs.contains(g) { error(loc, "\(name(loc))の仕掛け「\(g)」がありません") }
     }
 
@@ -234,6 +254,13 @@ private struct Checker {
                 if let n = value as? Double { checkRange(n, Validator.countRange, "回数", "回", loc) }
             case "seconds":
                 if let n = value as? Double { checkRange(n, Validator.secondsRange, "秒", "秒", loc) }
+            case "from", "to":
+                if kind == "roomTime", let n = value as? Double { if !course.timeValues.contains(Int(n)) { error(loc, course.eras == nil ? "\(name(loc))の時刻 \(fmt(n))時 は、0〜23時 にしてください" : "\(name(loc))が使う時代がありません") } }
+                if let s = value as? String { ref(s, questionIDs.union(turnIDs), "小問・ターン", loc) }
+            case "start" where kind == "setClock":
+                if let n = value as? Double { checkRange(n, 0...23, "はじめの時刻", "時", loc) }
+            case "hours":
+                if let n = value as? Double { checkRange(n, 1...23, "進める時間", "時間", loc) }
             case "distance":
                 if let n = value as? Double { checkRange(n, Validator.distanceRange, "距離", "m", loc) }
             default:
@@ -351,6 +378,12 @@ private struct Checker {
                 warn(questionLocation(q.id), "暗号の紙を解くと「\(p.recipe.answer)」になりますが、正解とちがいます。紙を作り直してください")
             }
         }
+        for q in course.allQuestions where course.timedClues(of: q.id)?.texts.contains(where: { $0.trimmingCharacters(in: .whitespaces).isEmpty }) == true {
+            warn(questionLocation(q.id), "\(name(questionLocation(q.id)))の「じわじわ手がかり」に、空のものがあります")
+        }
+        for p in course.timeProps where course.roomStart != nil {
+            if [p.looks, p.change?.looks ?? []].contains(where: { l in l.indices.contains { course.table(l).hours(of: $0) == nil } }) { warn(.course, "「\(p.name)」に、同じ時刻から始まる姿があります") }
+        }
         // 使う・取る・渡すアイテム
         var given = Set<String>(), taken: [String: String] = [:], usedItems = Set<String>()
         var usedPlaces = Set<String>(), setFlags = Set<String>(), usedFlags = Set<String>()
@@ -396,7 +429,8 @@ private struct Checker {
             g.conditions.forEach(scan)
             usedItems.formUnion(triggerItems + condItems)
             for i in condItems { itemsInConditions.append((i, g.id)) }
-            for i in Set(triggerItems + condItems) where taken[i] != nil && taken[i] != g.id {
+            // 持ち物の変化は、同じ持ち物を取る仕掛けが 2 つで 1 組なので数えない
+            for i in Set(triggerItems + condItems) where taken[i] != nil && taken[i] != g.id && !Course.isPropGimmick(g.id) {
                 warn(.gimmick(g.id), "\(name(.gimmick(g.id)))が使う\(name(.item(i)))は、別の仕掛けで取られたあと使えない可能性があります")
             }
         }
@@ -410,6 +444,7 @@ private struct Checker {
                 if q.hints.isEmpty { warn(.question(q.id), "\(name(.question(q.id)))にヒントがありません") }
             }
         }
+        usedPlaces.formUnion(course.timeProps.map(\.place))
         if let p = course.finale.place { usedPlaces.insert(p) }
         if course.finale.hints.isEmpty { warn(.finale, "大謎にヒントがありません") }
         for id in course.finale.uses {
@@ -502,7 +537,7 @@ struct Reachability {
         while let s = stack.popLast() {
             if s.cleared { return .cleared }
             if s.solved.count > best.solved.count || s.fired.count > best.fired.count && s.solved.count == best.solved.count { best = s }
-            for macro in moves(in: s) {
+            for macro in moves(in: s, skipDecoration: true) {
                 var t = s
                 for (e, sensors) in macro {
                     t = engine.process(e, state: t, sensors: sensors).state
@@ -520,7 +555,8 @@ struct Reachability {
     }
 
     /// 起こせる手：出ている謎の正解入力と、仕掛けごとのきっかけ（記憶があれば満たすまでの手順）
-    func moves(in s: GameState) -> [[(Event, Sensors)]] {
+    /// skipDecoration：手がかりを足すだけの仕掛けは、進み方に関わらないので飛ばす（状態の数が増えすぎないように）
+    func moves(in s: GameState, skipDecoration: Bool = false) -> [[(Event, Sensors)]] {
         var list: [[(Event, Sensors)]] = []
         for q in engine.availableQuestions(in: s) where !s.isSolved(q.id) {
             if let a = q.answers.first { list.append([(.answer(id: q.id, text: a), Sensors())]) }
@@ -529,7 +565,13 @@ struct Reachability {
             list.append([(.answer(id: t, text: a), Sensors())])
         }
         for g in course.gimmicks where !(g.repeat == .once && s.fired.contains(g.id)) {
+            if skipDecoration, g.actions.allSatisfy({ $0.isDecoration }) { continue }
             let sensors = Self.sensors(satisfying: g.conditions)
+            let clock = timeSetting(for: g)
+            if case .timer(let seconds, let from) = g.trigger {
+                list.append(clock + timerMoves(g, seconds: seconds, from: from, in: s))
+                continue
+            }
             let steps: [Event]
             switch g.memory {
             case .count(let n)?:
@@ -549,14 +591,51 @@ struct Reachability {
                 var s1 = sensors, s2 = sensors
                 s1.elapsed = 0
                 s2.elapsed = sec
-                list.append([(Self.event(for: g.trigger), s1), (Self.event(for: g.trigger), s2)])
+                list.append(clock + [(Self.event(for: g.trigger), s1), (Self.event(for: g.trigger), s2)])
                 continue
             default:
-                steps = [Self.event(for: g.trigger)]
+                steps = [event(for: g)]
             }
-            list.append(steps.map { ($0, sensors) })
+            list.append(clock + steps.map { ($0, sensors) })
         }
         return list
+    }
+
+    /// 部屋の時刻の条件があるなら、先に、満たす時刻へ合わせる手（合う時刻がなければ空）
+    private func timeSetting(for g: Gimmick) -> [(Event, Sensors)] {
+        guard course.roomStart != nil, g.conditions.contains(where: \.usesRoomTime), let hour = hour(for: g) else { return [] }
+        return [(.roomTimeSet(hour: hour), Sensors(elapsed: 0))]
+    }
+
+    /// 仕掛けのきっかけと条件が、どちらも合う部屋の時刻
+    private func hour(for g: Gimmick) -> Int? {
+        course.timeValues.first { h in
+            if case .roomTime(let r) = g.trigger, !r.contains(h) { return false }
+            if case .setClock(_, let s, let n, _) = g.trigger, RoomHours.wrap(s + n) != h { return false }
+            return g.conditions.allSatisfy { $0.holds(atRoomHour: h) != false }
+        }
+    }
+
+    /// きっかけに合うできごと。部屋の時刻を使うコースでは、時計のきっかけも部屋の時刻を合わせて起こす
+    private func event(for g: Gimmick) -> Event {
+        switch g.trigger {
+        case .setClock where course.roomStart != nil, .roomTime: .roomTimeSet(hour: hour(for: g) ?? 0)
+        default: Self.event(for: g.trigger)
+        }
+    }
+
+    /// 時間がたつまで待つ手。謎から測るなら、先にカードを開く。記憶の回数だけくり返す
+    private func timerMoves(_ g: Gimmick, seconds: Double, from: String?, in s: GameState) -> [(Event, Sensors)] {
+        var now = s.times?.values.max() ?? 0
+        var steps: [(Event, Sensors)] = from.map { [(.opened(question: $0), Sensors(elapsed: now))] } ?? []
+        let times = if case .count(let n)? = g.memory { max(n, 1) } else { 1 }
+        for _ in 0..<times {
+            now = max(now + seconds, Self.sensors(satisfying: g.conditions).elapsed ?? 0)
+            var sensors = Self.sensors(satisfying: g.conditions)
+            sensors.elapsed = now
+            steps.append((.tick, sensors))
+        }
+        return steps
     }
 
     /// きっかけに合うできごと
@@ -580,7 +659,9 @@ struct Reachability {
         case .solved(let st): .solved(id: st.id)
         case .itemGot(let i): .itemGot(item: i)
         case .flagSet(let f): .flagSet(flag: f)
-        case .timer: .start
+        case .timer: .tick
+        case .setClock(let x, _, let h, _): .clockSet(target: target ?? x, hours: h)
+        case .roomTime(let r): .roomTimeSet(hour: r.from)
         }
     }
 

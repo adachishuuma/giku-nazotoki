@@ -36,6 +36,8 @@ public enum GimmickTester {
             }
         }
         g.conditions.forEach(satisfy)
+        // 部屋の時刻を変えられるように、時計を持たせる
+        if c.roomStart != nil, !state.has(ToolKind.clock.itemID) { state.inventory.append(ToolKind.clock.itemID) }
         // きっかけに要るアイテムを持たせる
         switch g.trigger {
         case .combine(let items, _): for i in items where !state.inventory.contains(i) { state.inventory.append(i) }
@@ -44,6 +46,9 @@ public enum GimmickTester {
             // 答えられるように、その謎のターンにする
             if let t = c.turn(containing: q) { state.currentTurn = t.id }
             if let f = c.question(q)?.appearsWhen { state.flags[f] = true }
+        case .timer(_, let from?):
+            // カードを開けるように、その謎を出しておく
+            if c.turn(from) != nil { state.currentTurn = from; state.times = [from: 0] } else { state.opened.append(from) }
         default: break
         }
         if case .slots(let m) = g.memory { for i in m.values where !state.inventory.contains(i) { state.inventory.append(i) } }

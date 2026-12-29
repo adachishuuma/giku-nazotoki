@@ -97,9 +97,10 @@ extension Course {
         }
     }
 
-    private func isPlaceUsed(_ id: String) -> Bool {
+    func isPlaceUsed(_ id: String) -> Bool {
         allQuestions.contains { $0.place == id }
             || items.contains { $0.place == id }
+            || timeProps.contains { $0.place == id }
             || gimmicks.contains { g in g.trigger.target == id || g.actions.contains { $0.place == id } }
     }
 }

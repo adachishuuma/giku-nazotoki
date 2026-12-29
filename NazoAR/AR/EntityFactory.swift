@@ -123,6 +123,44 @@ enum EntityFactory {
         }
     }()
 
+    // MARK: 時刻で姿が変わる物
+
+    /// 絵文字を板にして置く（立体の文字では、絵文字の色が出ないため）。拾えるアイテムは、右下に小さく出す。大きさは ★仮（18cm）
+    static func prop(_ emoji: String, item: String?) -> Entity {
+        let root = Entity()
+        root.addChild(emojiPlane(emoji, size: 0.18))
+        if let item {
+            let small = emojiPlane(item, size: 0.08)
+            small.position = [0.07, -0.05, 0.01]
+            root.addChild(small)
+            twinkle(small, from: 0.8)
+        }
+        root.components.set(CollisionComponent(shapes: [.generateBox(size: [0.18, 0.18, 0.04])]))
+        return root
+    }
+
+    private static func emojiPlane(_ emoji: String, size: Float) -> ModelEntity {
+        var material = UnlitMaterial(color: .white)
+        let format = UIGraphicsImageRendererFormat()
+        format.scale = 1
+        format.opaque = false
+        let side: CGFloat = 256
+        let image = UIGraphicsImageRenderer(size: CGSize(width: side, height: side), format: format).image { _ in
+            // 2 文字書いても、板からはみ出さないように縮める
+            var font = UIFont.systemFont(ofSize: 200)
+            var box = (emoji as NSString).size(withAttributes: [.font: font])
+            let fit = min(1, (side - 8) / max(box.width, box.height, 1))
+            font = font.withSize(200 * fit)
+            box = (emoji as NSString).size(withAttributes: [.font: font])
+            (emoji as NSString).draw(at: CGPoint(x: (side - box.width) / 2, y: (side - box.height) / 2), withAttributes: [.font: font])
+        }
+        if let cg = image.cgImage, let texture = try? TextureResource.generate(from: cg, options: .init(semantic: .color)) {
+            material.color = .init(tint: .white, texture: .init(texture))
+            material.blending = .transparent(opacity: .init(floatLiteral: 1))
+        }
+        return ModelEntity(mesh: .generatePlane(width: size, height: size), materials: [material])
+    }
+
     // MARK: 仕掛けの場所の吹き出し
 
     /// 仕掛けの場所の小さな吹き出し（中は「…」だけ）。何をするかは書かない。大きさは ★仮（横 6cm）
@@ -216,6 +254,45 @@ enum EntityFactory {
             button.position.z = 0.006
             button.model?.materials = [lampMaterial(on: open)]
             root.addChild(button)
+        case "ice":
+            // 氷：すきとおった青い四角の中に、紙がうっすら見える。とけたら水たまりと紙が残る
+            let paper = ModelEntity(mesh: .generateBox(width: 0.05, height: 0.065, depth: 0.003), materials: [UnlitMaterial(color: UIColor(hex: 0xF3E2B8))])
+            paper.position.y = 0.045
+            root.addChild(paper)
+            let puddle = ModelEntity(mesh: .generatePlane(width: 0.17, depth: 0.13, cornerRadius: 0.06), materials: [clear(0x6EC6F5, 0.55)])
+            puddle.position.y = 0.002
+            root.addChild(puddle)
+            if !open {
+                let ice = ModelEntity(mesh: .generateBox(size: 0.11, cornerRadius: 0.012), materials: [clear(0xBFE8FF, 0.6)])
+                ice.position.y = 0.057
+                root.addChild(ice)
+            }
+        case "sundial":
+            // 日時計：石の台に、棒と、台の上にのびる影と、めあての星
+            let stone = ModelEntity(mesh: .generateBox(width: 0.18, height: 0.015, depth: 0.18, cornerRadius: 0.007), materials: [SimpleMaterial(color: UIColor(hex: 0xD8CDB8), roughness: 1, isMetallic: false)])
+            stone.position.y = 0.0075
+            root.addChild(stone)
+            let pole = ModelEntity(mesh: .generateBox(width: 0.01, height: 0.09, depth: 0.01, cornerRadius: 0.004), materials: [SimpleMaterial(color: UIColor(hex: 0xB8860B), isMetallic: true)])
+            pole.position.y = 0.06
+            root.addChild(pole)
+            let pivot = Entity()
+            pivot.position.y = 0.0165
+            pivot.orientation = simd_quatf(angle: open ? -0.7 : 0.7, axis: [0, 1, 0])
+            let shadow = ModelEntity(mesh: .generatePlane(width: 0.014, depth: 0.07, cornerRadius: 0.005), materials: [clear(0x000000, 0.55)])
+            shadow.position.z = 0.04
+            pivot.addChild(shadow)
+            root.addChild(pivot)
+            let star = ModelEntity(mesh: .generateSphere(radius: 0.007), materials: [UnlitMaterial(color: UIColor(hex: 0xA32A1C))])
+            star.position = [-0.052, 0.018, 0.062]
+            root.addChild(star)
+        case "calendar":
+            // 日めくり：白い紙の上に赤い帯と、日付の数字
+            let sheet = ModelEntity(mesh: .generateBox(width: 0.12, height: 0.14, depth: 0.006, cornerRadius: 0.003), materials: [UnlitMaterial(color: .white)])
+            let band = ModelEntity(mesh: .generateBox(width: 0.12, height: 0.034, depth: 0.008, cornerRadius: 0.003), materials: [UnlitMaterial(color: UIColor(hex: 0xA32A1C))])
+            band.position.y = 0.053
+            let day = text(open ? "2" : "1", size: 0.07, color: UIColor(hex: 0x4A3115))
+            day.position = [0, -0.015, 0.004]
+            for e in [sheet, band, day] { root.addChild(e) }
         case "key":
             let ring = ModelEntity(mesh: .generateSphere(radius: 0.025), materials: [SimpleMaterial(color: gold, isMetallic: true)])
             let shaft = ModelEntity(mesh: .generateBox(width: 0.09, height: 0.012, depth: 0.012), materials: [SimpleMaterial(color: gold, isMetallic: true)])
@@ -256,6 +333,13 @@ enum EntityFactory {
                                       materials: [SimpleMaterial(color: UIColor(hex: 0xC8A165), isMetallic: false)]))
         }
         return root
+    }
+
+    /// すきとおった色
+    private static func clear(_ hex: UInt32, _ alpha: Float) -> UnlitMaterial {
+        var m = UnlitMaterial(color: UIColor(hex: hex))
+        m.blending = .transparent(opacity: .init(floatLiteral: alpha))
+        return m
     }
 
     /// 当たり判定を見た目の大きさに合わせる。大きすぎると、近くに置いた別の謎をふさいでしまう。

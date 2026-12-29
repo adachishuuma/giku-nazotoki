@@ -30,6 +30,8 @@ struct EditDestination: View {
         case .question(let id): QuestionEditView(model: model, questionID: id)
         case .finale: FinaleEditView(model: model)
         case .gimmick(let id): GimmickEditView(model: model, gimmickID: id)
+        case .prop(let id): PropEditView(model: model, propID: id)
+        case .itemChange(let id): ItemChangeEditView(model: model, changeID: id)
         case .placement(let id): PlacementView(model: model, focus: id)
         case .validation: ValidationView(model: model)
         case .courseInfo: CourseInfoView(model: model)
@@ -55,6 +57,7 @@ struct CourseEditorView: View {
     /// 消してよいか聞いているターン（中の小問も消えるので、必ず聞く）
     @State private var deletingTurn: Turn?
     @State private var deletingGimmick: Gimmick?
+    @State private var deletingProp: TimeProp?
 
     var body: some View {
         List {
@@ -63,6 +66,7 @@ struct CourseEditorView: View {
             flowSection
             roomSection
             memoSection
+            RoomTimeSection(model: model) { deletingProp = $0 }
             gimmickSection
             Section {
                 NavigationLink(value: EditRoute.details) {
@@ -111,6 +115,14 @@ struct CourseEditorView: View {
             Button("やめる", role: .cancel) {}
         } message: { _ in
             Text("元に戻せません。")
+        }
+        .alert("「\(deletingProp?.name ?? "")」を消しますか？",
+               isPresented: Binding(get: { deletingProp != nil }, set: { if !$0 { deletingProp = nil } }),
+               presenting: deletingProp) { p in
+            Button("消す", role: .destructive) { model.update { $0.removeProp(p.id) } }
+            Button("やめる", role: .cancel) {}
+        } message: { _ in
+            Text("時刻ごとの姿も消えます。元に戻せません。")
         }
         .fullScreenCover(item: $playing) { vm in
             PlayRootView(vm: vm, onExit: { playing = nil })
@@ -252,7 +264,7 @@ struct CourseEditorView: View {
     }
 
     private var gimmickSection: some View {
-        let handMade = model.course.gimmicks.filter { !Reveal.isTemplateGimmick($0.id) && !Course.isMemoGimmick($0.id) }
+        let handMade = model.course.gimmicks.filter { !Reveal.isTemplateGimmick($0.id) && !Course.isMemoGimmick($0.id) && !Course.isClueGimmick($0.id) && !Course.isPropGimmick($0.id) }
         return Section {
             ForEach(model.course.allQuestions.filter { model.course.reveal(of: $0.id) != nil }, id: \.id) { q in
                 if let r = model.course.reveal(of: q.id) {

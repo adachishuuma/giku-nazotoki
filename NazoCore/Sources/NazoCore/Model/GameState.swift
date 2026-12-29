@@ -50,6 +50,12 @@ public struct GameState: Codable, Equatable, Sendable {
     public var wrongUses: Int?
     /// まちがった使い方が多すぎて、ゲームオーバーになった
     public var gameOver: Bool?
+    /// 時間のきっかけの始まり（経過秒）。謎カードをはじめて開いた時・ターンが始まった時・timer が前に動いた時（前の版の途中保存にはない）
+    public var times: [String: Double]?
+    /// じわじわ増えた手がかり（謎の ID → 文）
+    public var clues: [String: [String]]?
+    /// 部屋の今の時刻。まだ変えていなければ nil（コースの roomStart のまま）
+    public var roomHour: Int?
     public var startedAt: Date?
 
     public init(

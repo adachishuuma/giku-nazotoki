@@ -8,6 +8,10 @@ enum EditRoute: Hashable {
     case question(String)
     case finale
     case gimmick(String)
+    /// 時刻で姿が変わる物（物の ID）
+    case prop(String)
+    /// 時間で変わる持ち物（変化の ID）
+    case itemChange(String)
     /// 設置（AR）。置き場所 ID を渡すと、その置き場所を選んだ状態で開く
     case placement(String?)
     case validation
@@ -40,7 +44,7 @@ final class EditorModel {
     // MARK: ID
 
     func newID(_ prefix: String) -> String {
-        let used = Set(course.places.map(\.id) + course.items.map(\.id) + course.gimmicks.map(\.id) + course.turns.map(\.id)
+        let used = Set(course.places.map(\.id) + course.items.map(\.id) + course.gimmicks.map(\.id) + course.turns.map(\.id) + course.timeProps.map(\.id) + (course.itemChanges ?? []).map(\.id)
             + course.turns.flatMap { $0.questions.map(\.id) } + [course.finale.id])
         var n = 1
         while used.contains("\(prefix)_\(n)") { n += 1 }
@@ -195,6 +199,33 @@ final class EditorModel {
             }
         }
         return id
+    }
+
+    /// 時刻で姿が変わる物を足す（はじめに例を入れておく）
+    @discardableResult
+    func addProp() -> String {
+        let id = newID("prop")
+        let name = course.exampleProp(id: id, place: "").name
+        let place = addPlace(label: "\(name)の場所")
+        update { $0.setProp($0.exampleProp(id: id, place: place)) }
+        return id
+    }
+
+    /// 時間で変わる持ち物を足す。アイテムが 2 つなければ、例のアイテム（さびた箱とカギ）も作る
+    func addItemChange() {
+        let id = newID("change")
+        // 宝箱のカギなど、アプリが作ったアイテムは、はじめの例には使わない（カギが別の物になって、遊べなくなるため）
+        let all = course.plainItems.filter { !Reveal.isTemplateItem($0.id) }
+        var ids = all.map(\.id)
+        for (name, icon) in [("さびた箱", "📦"), ("箱のカギ", "🗝️")].dropFirst(ids.count) {
+            let i = newID("i")
+            update { $0.items.append(ItemDef(id: i, name: name, icon: icon)) }
+            ids.append(i)
+        }
+        update { c in
+            let last = c.roomStart ?? 0
+            c.setItemChange(ItemChange(id: id, item: ids[0], hours: RoomHours(0, c.eras == nil ? 5 : last), into: ids[1], text: "箱が 新品に もどって、開いた！"))
+        }
     }
 
     func addItem() {

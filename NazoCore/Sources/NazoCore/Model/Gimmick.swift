@@ -102,8 +102,12 @@ public enum Trigger: Equatable, Sendable {
     case solved(SolvedTarget)
     case itemGot(item: String)
     case flagSet(flag: String)
-    /// ★未決：from の意味（開始・別のできごと）が決まっていないので、エンジンではまだ動かさない
+    /// from から seconds 秒たった。★仮：from が謎なら、そのカードをはじめて開いた時から。ターンなら、始まった時から。なしなら遊び始めから
     case timer(seconds: Double, from: String?)
+    /// 道具の時計を target に使い、start 時から hours 時間進めた。scene は時間で変わる物（見た目だけ）
+    case setClock(target: String, start: Int, hours: Int, scene: ClockScene)
+    /// 部屋の時刻を、この範囲に合わせた
+    case roomTime(RoomHours)
 
     public var kind: String {
         switch self {
@@ -124,6 +128,8 @@ public enum Trigger: Equatable, Sendable {
         case .itemGot: "itemGot"
         case .flagSet: "flagSet"
         case .timer: "timer"
+        case .setClock: "setClock"
+        case .roomTime: "roomTime"
         }
     }
 
@@ -131,7 +137,7 @@ public enum Trigger: Equatable, Sendable {
     public var target: String? {
         switch self {
         case .tap(let t), .lookAt(let t, _), .approach(let t, _), .peek(let t),
-             .rub(let t, _), .pinch(let t), .trace(let t, _), .use(_, let t):
+             .rub(let t, _), .pinch(let t), .trace(let t, _), .use(_, let t), .setClock(let t, _, _, _):
             t
         default:
             nil
@@ -142,7 +148,7 @@ public enum Trigger: Equatable, Sendable {
 extension Trigger: Codable {
     enum K: String, CodingKey {
         case kind, target, seconds, distance, to, count, shape, direction, items, ordered
-        case item, question, correct, turn, flag, from
+        case item, question, correct, turn, flag, from, start, hours, scene
     }
 
     public init(from decoder: Decoder) throws {
@@ -176,6 +182,10 @@ extension Trigger: Codable {
         case "itemGot": self = .itemGot(item: try s(.item))
         case "flagSet": self = .flagSet(flag: try s(.flag))
         case "timer": self = .timer(seconds: try d(.seconds), from: try c.decodeIfPresent(String.self, forKey: .from))
+        case "setClock":
+            self = .setClock(target: try s(.target), start: try c.decode(Int.self, forKey: .start), hours: try c.decode(Int.self, forKey: .hours),
+                             scene: try c.decodeIfPresent(ClockScene.self, forKey: .scene) ?? .ice)
+        case "roomTime": self = .roomTime(RoomHours(try c.decode(Int.self, forKey: .from), try c.decode(Int.self, forKey: .to)))
         default:
             throw DecodingError.dataCorruptedError(forKey: .kind, in: c, debugDescription: "知らないきっかけ: \(kind)")
         }
@@ -222,6 +232,14 @@ extension Trigger: Codable {
         case .timer(let sec, let from):
             try c.encode(sec, forKey: .seconds)
             try c.encodeIfPresent(from, forKey: .from)
+        case .setClock(let t, let start, let hours, let scene):
+            try c.encode(t, forKey: .target)
+            try c.encode(start, forKey: .start)
+            try c.encode(hours, forKey: .hours)
+            try c.encode(scene, forKey: .scene)
+        case .roomTime(let r):
+            try c.encode(r.from, forKey: .from)
+            try c.encode(r.to, forKey: .to)
         }
     }
 }
@@ -239,6 +257,8 @@ public indirect enum Condition: Equatable, Sendable {
     case phoneHeight(min: Double?, max: Double?)
     case inTurn(turn: String)
     case elapsed(op: CompareOp, seconds: Double)
+    /// 部屋の時刻が、この範囲の間
+    case roomTime(RoomHours)
     case anyOf([Condition])
     case not(Condition)
 
@@ -254,6 +274,7 @@ public indirect enum Condition: Equatable, Sendable {
         case .phoneHeight: "phoneHeight"
         case .inTurn: "inTurn"
         case .elapsed: "elapsed"
+        case .roomTime: "roomTime"
         case .anyOf: "anyOf"
         case .not: "not"
         }
@@ -263,7 +284,7 @@ public indirect enum Condition: Equatable, Sendable {
 extension Condition: Codable {
     enum K: String, CodingKey {
         case kind, item, flag, value, counter, op, question, turn, target, distance, min, max, seconds
-        case conditions, condition
+        case conditions, condition, from, to
     }
 
     public init(from decoder: Decoder) throws {
@@ -291,6 +312,9 @@ extension Condition: Codable {
         case "inTurn": self = .inTurn(turn: try s(.turn))
         case "elapsed":
             self = .elapsed(op: try c.decode(CompareOp.self, forKey: .op), seconds: try c.decode(Double.self, forKey: .seconds))
+        // なくした部品「くり返す 1 日の時間帯」。前に作ったコースが読めなくならないように、いつでも満たす条件にする
+        case "dayPhase": self = .not(.anyOf([]))
+        case "roomTime": self = .roomTime(RoomHours(try c.decode(Int.self, forKey: .from), try c.decode(Int.self, forKey: .to)))
         case "anyOf": self = .anyOf(try c.decode([Condition].self, forKey: .conditions))
         case "not": self = .not(try c.decode(Condition.self, forKey: .condition))
         default:
@@ -328,6 +352,9 @@ extension Condition: Codable {
         case .elapsed(let op, let sec):
             try c.encode(op, forKey: .op)
             try c.encode(sec, forKey: .seconds)
+        case .roomTime(let r):
+            try c.encode(r.from, forKey: .from)
+            try c.encode(r.to, forKey: .to)
         case .anyOf(let list):
             try c.encode(list, forKey: .conditions)
         case .not(let cond):
@@ -465,6 +492,8 @@ public enum Action: Equatable, Sendable {
     case sound(name: String)
     case haptic(style: HapticStyle)
     case drawLines(places: [String], close: Bool)
+    /// 謎カードに手がかりを 1 つ足す
+    case clue(question: String, text: String)
     case nextTurn
     case clear
 
@@ -486,8 +515,17 @@ public enum Action: Equatable, Sendable {
         case .sound: "sound"
         case .haptic: "haptic"
         case .drawLines: "drawLines"
+        case .clue: "clue"
         case .nextTurn: "nextTurn"
         case .clear: "clear"
+        }
+    }
+
+    /// 進み方に関わらない、見た目や手がかりだけの結果か
+    var isDecoration: Bool {
+        switch self {
+        case .clue, .haptic, .sound, .message, .effect: true
+        default: false
         }
     }
 
@@ -533,6 +571,7 @@ extension Action: Codable {
         case "drawLines":
             self = .drawLines(places: try c.decode([String].self, forKey: .places),
                               close: try c.decodeIfPresent(Bool.self, forKey: .close) ?? false)
+        case "clue": self = .clue(question: try s(.question), text: try s(.text))
         case "nextTurn": self = .nextTurn
         case "clear": self = .clear
         default:
@@ -579,6 +618,9 @@ extension Action: Codable {
         case .drawLines(let places, let close):
             try c.encode(places, forKey: .places)
             try c.encode(close, forKey: .close)
+        case .clue(let q, let text):
+            try c.encode(q, forKey: .question)
+            try c.encode(text, forKey: .text)
         case .nextTurn, .clear:
             break
         }

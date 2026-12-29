@@ -19,6 +19,10 @@
 | gimmicks | 仕掛けの一覧 | すべての仕掛け |
 | flags | 文字の一覧 | コースで使う旗（はい／いいえの記憶）の名前 |
 | counters | 文字の一覧 | コースで使う数の記憶の名前 |
+| roomStart | 数（なしも可） | 部屋の時間の始まり。なしなら、部屋の時間は使わない（rule-engine.md「部屋の時間」） |
+| eras | 数の一覧（なしも可） | 時代で変えるときの年（例：-100・0・100）。なしなら時刻 |
+| props | 一覧（なしも可） | 時間で姿が変わる物：id・name・place・looks（from・emoji・text・item）・change（hours・item・takes・text・looks） |
+| itemChanges | 一覧（なしも可） | 時間で変わる持ち物：id・item・hours・into・text |
 
 ## 置き場所（Place）
 
@@ -120,6 +124,7 @@ ID に「:」が入る仕掛け・旗・アイテム（`show:q_1` など）は�
 | hintsUsed ／ mistakes ／ startedAt | クリア画面に出す記録（ヒントの数・ミスの数・始めた時刻） |
 | opened | openQuestion で開いた謎カード（キックオフで足した） |
 | cleared | 脱出したか（キックオフで足した） |
+| roomHour | 部屋の今の時間。まだ変えていなければ、なし |
 
 ## 保存する場所
 

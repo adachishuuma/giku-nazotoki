@@ -21,6 +21,7 @@ NazoAR/
 ├── Play/                    遊ぶ画面
 │   ├── PlayRootView.swift      遊んでいる間のメイン画面
 │   ├── PlaySheets.swift        下から出る画面
+│   ├── TimeViews.swift         時計・じわじわ手がかり・部屋の時間を変える画面
 │   ├── PlayFullScreens.swift   全画面
 │   └── PlayViewModel.swift     （UI ではない：遊ぶ画面の係）
 ├── Make/                    作る画面
@@ -30,6 +31,8 @@ NazoAR/
 │   ├── CourseEditorView.swift    完成後の編集画面
 │   ├── TurnEditView.swift        ターン・小問・大謎の編集
 │   ├── GimmickEditView.swift     仕掛けの編集
+│   ├── TimeSection.swift         時計・じわじわ手がかりの設定
+│   ├── RoomTimeSection.swift     「時間で変わる部屋」（時刻・時代・物の姿の表・持ち物の変化）
 │   ├── PlacementView.swift       AR で部屋に置く
 │   ├── ValidationView.swift      検証の結果
 │   └── EditorModel.swift         （UI ではない：作る画面の係）
@@ -64,6 +67,8 @@ NazoAR/
 
 | EditRoute | 開く画面 |
 |---|---|
+| `.prop(id)` | 時間で姿が変わる物 `PropEditView` |
+| `.itemChange(id)` | 時間で変わる持ち物 `ItemChangeEditView` |
 | `.courseInfo` | コースの情報（題名・時間）`CourseInfoView` |
 | `.turn(id)` | ターンの編集 `TurnEditView` |
 | `.question(id)` | 小問の編集 `QuestionEditView` |

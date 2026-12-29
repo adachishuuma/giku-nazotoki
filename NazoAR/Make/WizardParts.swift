@@ -92,6 +92,8 @@ enum PageHelp {
         case .memoPlace:
             return ("メモを部屋に置きます。遊ぶ人はメモをタップすると拾えて、持ち物でいつでも読めます。",
                     "机の引き出しの前・時計の横")
+        case .propPlace:
+            return ("時刻で姿が変わる物を部屋に置きます。遊ぶ人が時計で部屋の時刻を変えると、朝・昼・夜で見た目が変わります。", "まどのそば・机の上")
         case .join:
             return ("このターンの小問の答えから文字を選んで並べ、ターンの答え（次へ進む合言葉）を作ります。",
                     "きぼう の「う」＋えんぴつ の「え」＋かがみ の「み」＋きいろ の「ろ」→「うえみろ」（上を見ろ）")
@@ -124,6 +126,9 @@ struct IntroPage: View {
                 Section {
                     choice("ちいさな宝さがし", icon: "shippingbox.fill", "置くだけで遊べる・15分", selected: hunt == .small) { choose(.small) }
                     choice("大きな宝さがし", icon: "map.fill", "置くだけで遊べる・30分", selected: hunt == .large) { choose(.large) }
+                    choice("時の番人", icon: "clock.fill", "時間の仕掛け・置くだけ・15分", selected: hunt == .time) { choose(.time) }
+                    choice("うつりかわる部屋", icon: "sun.and.horizon.fill", "朝と夜を行き来・置くだけ・15分", selected: hunt == .room) { choose(.room) }
+                    choice("時をこえる部屋", icon: "clock.arrow.2.circlepath", "100年前と未来を行き来・20分", selected: hunt == .era) { choose(.era) }
                     choice("自分で考える", icon: "pencil.and.outline", "問題も物語も自分で", selected: hunt == nil) { choose(nil) }
                 }
                 .onAppear {
