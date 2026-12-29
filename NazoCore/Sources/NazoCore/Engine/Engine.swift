@@ -50,6 +50,8 @@ struct Run {
     var log: [String] = []
     private var queue: [(event: Event, depth: Int)] = []
     private var depth = 0
+    /// このできごとで撮った写真（撮った・そろったできごとの間だけ）
+    private(set) var currentPhoto: PhotoRecord?
 
     init(course: Course, state: GameState, sensors: Sensors) {
         self.course = course
@@ -67,6 +69,10 @@ struct Run {
         if state.gameOver == true {
             log.append("ゲームオーバーなので、できごと \(first.kind) は使わない")
             return
+        }
+        // 決めた秒が過ぎた文字は消しておく
+        if let now = sensors.elapsed {
+            state.visible.removeAll { $0.until.map { $0 <= now } ?? false }
         }
         let before = state
         defer { countWrongUse(first, before: before) }
@@ -120,11 +126,24 @@ struct Run {
                 log.append("持っていないアイテム \(item) は使えない")
                 return
             }
-        case .combine(let items):
-            guard !items.isEmpty, items.allSatisfy({ state.has($0) }) else {
+        case .combine(let items, let photos):
+            guard !(items.isEmpty && photos.isEmpty), items.allSatisfy({ state.has($0) }) else {
                 log.append("持っていないアイテムは合わせられない")
                 return
             }
+            guard photos.allSatisfy({ state.photo($0) != nil }) else {
+                log.append("ない写真は合わせられない")
+                return
+            }
+        case .photo(let shot):
+            guard state.has(cameraItemID) else {
+                log.append("カメラを持っていないので撮れない")
+                return
+            }
+            takePhoto(shot, elapsed: sensors.elapsed)
+        case .deletePhoto(let id):
+            state.photos?.removeAll { $0.id == id }
+            return
         default:
             break
         }
@@ -175,7 +194,8 @@ struct Run {
             log.append("★未決：記憶 random はまだ動かない（\(g.id)）")
             return nil
         default:
-            relevant = Self.matches(g.trigger, event, correct: correct, ignoringTarget: false)
+            relevant = Self.matches(g.trigger, event, correct: correct, ignoringTarget: false,
+                                    photo: currentPhoto, photos: state.allPhotos)
         }
         guard relevant else { return nil }
 
@@ -263,8 +283,9 @@ struct Run {
         }
     }
 
-    /// きっかけとできごとが合うか
-    static func matches(_ t: Trigger, _ e: Event, correct: Bool?, ignoringTarget ig: Bool) -> Bool {
+    /// きっかけとできごとが合うか。photo は撮った写真、photos は持っている写真（合わせる台の写真を探す）
+    static func matches(_ t: Trigger, _ e: Event, correct: Bool?, ignoringTarget ig: Bool,
+                        photo: PhotoRecord? = nil, photos: [PhotoRecord] = []) -> Bool {
         switch (t, e) {
         case (.start, .start), (.shake, .shake):
             return true
@@ -281,8 +302,14 @@ struct Run {
             return (ig || a == b) && shape == es
         case (.tilt(let a), .tilt(let b)):
             return a == b
-        case (.combine(let items, let ordered), .combine(let es)):
-            return ordered ? items == es : items.sorted() == es.sorted()
+        case (.combine(let items, let ordered, let conds), .combine(let es, let pids)):
+            guard ordered ? items == es : items.sorted() == es.sorted() else { return false }
+            let records = pids.compactMap { id in photos.first { $0.id == id } }
+            return records.count == pids.count && Self.photosMatch(records, conds, ordered: ordered)
+        case (.photo(let targets), .photo):
+            return photo?.shows(targets) ?? false
+        case (.aligned(let a), .aligned(let b)):
+            return a == b
         case (.use(let item, let a), .use(let ei, let b)):
             return item == ei && (ig || a == b)
         case (.answer(let q, let c), .answer(let id, _)):
@@ -296,6 +323,23 @@ struct Run {
         default:
             return false
         }
+    }
+
+    /// 台の写真を、写真の条件に 1 枚ずつ割り当てられるか（数もちょうど同じ）
+    static func photosMatch(_ records: [PhotoRecord], _ conds: [[String]], ordered: Bool) -> Bool {
+        guard records.count == conds.count else { return false }
+        if ordered { return zip(records, conds).allSatisfy { $0.shows($1) } }
+        var used = Array(repeating: false, count: records.count)
+        func assign(_ i: Int) -> Bool {
+            if i == conds.count { return true }
+            for j in records.indices where !used[j] && records[j].shows(conds[i]) {
+                used[j] = true
+                if assign(i + 1) { return true }
+                used[j] = false
+            }
+            return false
+        }
+        return assign(0)
     }
 
     /// 条件を満たすか
@@ -312,6 +356,13 @@ struct Run {
             sensors.phoneHeight.map { h in (lo.map { h >= $0 } ?? true) && (hi.map { h <= $0 } ?? true) } ?? false
         case .inTurn(let t): state.currentTurn == t
         case .elapsed(let op, let s): sensors.elapsed.map { op.compare($0, s) } ?? false
+        case .hasPhoto(let targets): state.allPhotos.contains { $0.shows(targets) }
+        case .fromViewpoint(let art, let dist, let angle):
+            if let photo = currentPhoto, let place = course.place(art) {
+                PhotoMath.isFromViewpoint(place, shot: photo.shot, distance: dist, angle: angle)
+            } else {
+                false
+            }
         case .anyOf(let list): list.contains { check($0, sensors: sensors) }
         case .not(let inner): !check(inner, sensors: sensors)
         }
@@ -376,6 +427,29 @@ struct Run {
         }
     }
 
+    // MARK: 写真
+
+    /// 写真を記録し、そろう絵がそろったら aligned を続けて起こす（rule-engine.md「撮ったときの処理の順番」）
+    private mutating func takePhoto(_ shot: PhotoShot, elapsed: Double?) {
+        let serial = (state.photoSerial ?? 0) + 1
+        state.photoSerial = serial
+        let places = course.places.filter { $0.align == nil && PhotoMath.isVisible($0, in: shot) }.map(\.id)
+        var items: [String] = []
+        for entry in state.visible {
+            if case .show(let p, .item(let i)) = entry.action, places.contains(p), !items.contains(i) { items.append(i) }
+        }
+        var record = PhotoRecord(id: "photo_\(serial)", takenAt: elapsed ?? 0, turn: state.currentTurn, shot: shot,
+                                 places: places, items: items)
+        var aligned: [String] = []
+        for p in course.places where p.align != nil && PhotoMath.isFromViewpoint(p, shot: shot) {
+            record.tags.append(PhotoRecord.alignTag(p.id))
+            aligned.append(p.id)
+        }
+        state.photos = state.allPhotos + [record]
+        currentPhoto = record
+        for a in aligned { enqueue(.aligned(art: a)) }
+    }
+
     // MARK: 反映
 
     private mutating func apply(_ action: Action, gimmick: String?, progress: Double?) {
@@ -396,9 +470,20 @@ struct Run {
                 if case .reveal(let t, let p) = $0.action { t == text && p == place } else { false }
             }
             state.visible.append(VisibleEntry(action: action, progress: progress))
-        case .showText, .magnify, .drawLines:
+        case .showText(_, _, _, let seconds):
+            state.visible.removeAll { $0.action == action }
+            state.visible.append(VisibleEntry(action: action, until: seconds.flatMap { s in sensors.elapsed.map { $0 + s } }))
+        case .magnify, .drawLines:
             state.visible.removeAll { $0.action == action }
             state.visible.append(VisibleEntry(action: action))
+        case .tagPhoto(let tag):
+            let id = currentPhoto?.id ?? state.allPhotos.last?.id
+            guard let id, let i = state.photos?.firstIndex(where: { $0.id == id }) else {
+                log.append("写真がないので意味を付けられない")
+                return
+            }
+            if !state.photos![i].tags.contains(tag) { state.photos![i].tags.append(tag) }
+            if currentPhoto?.id == id { currentPhoto = state.photos![i] }
         case .give(let item):
             if !state.has(item) {
                 state.inventory.append(item)

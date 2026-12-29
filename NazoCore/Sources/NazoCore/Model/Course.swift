@@ -55,13 +55,17 @@ public struct Place: Codable, Equatable, Sendable {
     /// 4×4 の行列（列優先、16 個）
     public var transform: [Double]
     public var view: ViewRule?
+    /// そろう絵（なしも可）。あれば transform が視点（スマホの位置と向き）になる
+    public var align: AlignArt?
 
-    public init(id: String, label: String, mode: PlaceMode, transform: [Double] = Place.identity, view: ViewRule? = nil) {
+    public init(id: String, label: String, mode: PlaceMode, transform: [Double] = Place.identity, view: ViewRule? = nil,
+                align: AlignArt? = nil) {
         self.id = id
         self.label = label
         self.mode = mode
         self.transform = transform
         self.view = view
+        self.align = align
     }
 
     public static let identity: [Double] = [1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1]

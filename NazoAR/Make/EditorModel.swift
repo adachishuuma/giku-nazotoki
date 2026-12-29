@@ -10,6 +10,8 @@ enum EditRoute: Hashable {
     case gimmick(String)
     /// 設置（AR）。置き場所 ID を渡すと、その置き場所を選んだ状態で開く
     case placement(String?)
+    /// そろう絵の設置（カメラ）。置き場所 ID を渡すと、そのそろう絵を直す
+    case alignArt(String?)
     case validation
     case courseInfo
     /// くわしい設定（置き場所の名前・アイテム・旗と数の記憶）

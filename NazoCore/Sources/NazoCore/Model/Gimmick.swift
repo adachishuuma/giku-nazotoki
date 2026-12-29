@@ -95,8 +95,13 @@ public enum Trigger: Equatable, Sendable {
     case trace(target: String, shape: String)
     case shake
     case tilt(direction: TiltDirection)
-    case combine(items: [String], ordered: Bool)
+    /// photos：写真の条件の列（1 つ＝書いた置き場所・アイテムが全部写っている写真 1 枚）
+    case combine(items: [String], ordered: Bool, photos: [[String]] = [])
     case use(item: String, target: String)
+    /// カメラで撮った。targets が空でなければ、それが全部写っていたときだけ
+    case photo(targets: [String])
+    /// そろう絵（art の置き場所）がそろった
+    case aligned(art: String)
     /// correct が nil なら正誤どちらでも合う
     case answer(question: String, correct: Bool?)
     case solved(SolvedTarget)
@@ -119,6 +124,8 @@ public enum Trigger: Equatable, Sendable {
         case .tilt: "tilt"
         case .combine: "combine"
         case .use: "use"
+        case .photo: "photo"
+        case .aligned: "aligned"
         case .answer: "answer"
         case .solved: "solved"
         case .itemGot: "itemGot"
@@ -141,7 +148,7 @@ public enum Trigger: Equatable, Sendable {
 
 extension Trigger: Codable {
     enum K: String, CodingKey {
-        case kind, target, seconds, distance, to, count, shape, direction, items, ordered
+        case kind, target, seconds, distance, to, count, shape, direction, items, ordered, photos, targets, art
         case item, question, correct, turn, flag, from
     }
 
@@ -162,9 +169,12 @@ extension Trigger: Codable {
         case "shake": self = .shake
         case "tilt": self = .tilt(direction: try c.decode(TiltDirection.self, forKey: .direction))
         case "combine":
-            self = .combine(items: try c.decode([String].self, forKey: .items),
-                            ordered: try c.decodeIfPresent(Bool.self, forKey: .ordered) ?? false)
+            self = .combine(items: try c.decodeIfPresent([String].self, forKey: .items) ?? [],
+                            ordered: try c.decodeIfPresent(Bool.self, forKey: .ordered) ?? false,
+                            photos: try c.decodeIfPresent([[String]].self, forKey: .photos) ?? [])
         case "use": self = .use(item: try s(.item), target: try s(.target))
+        case "photo": self = .photo(targets: try c.decodeIfPresent([String].self, forKey: .targets) ?? [])
+        case "aligned": self = .aligned(art: try s(.art))
         case "answer":
             self = .answer(question: try s(.question), correct: try c.decodeIfPresent(Bool.self, forKey: .correct))
         case "solved":
@@ -202,9 +212,14 @@ extension Trigger: Codable {
             try c.encode(shape, forKey: .shape)
         case .tilt(let dir):
             try c.encode(dir, forKey: .direction)
-        case .combine(let items, let ordered):
+        case .combine(let items, let ordered, let photos):
             try c.encode(items, forKey: .items)
             try c.encode(ordered, forKey: .ordered)
+            if !photos.isEmpty { try c.encode(photos, forKey: .photos) }
+        case .photo(let targets):
+            if !targets.isEmpty { try c.encode(targets, forKey: .targets) }
+        case .aligned(let art):
+            try c.encode(art, forKey: .art)
         case .use(let item, let t):
             try c.encode(item, forKey: .item)
             try c.encode(t, forKey: .target)
@@ -239,6 +254,10 @@ public indirect enum Condition: Equatable, Sendable {
     case phoneHeight(min: Double?, max: Double?)
     case inTurn(turn: String)
     case elapsed(op: CompareOp, seconds: Double)
+    /// その置き場所・アイテムが全部写った写真を持っている
+    case hasPhoto(targets: [String])
+    /// 今のできごとが撮ったことで、その写真がそろう絵（art）の視点から撮られた。distance・angle がなければそろう絵の値
+    case fromViewpoint(art: String, distance: Double?, angle: Double?)
     case anyOf([Condition])
     case not(Condition)
 
@@ -254,6 +273,8 @@ public indirect enum Condition: Equatable, Sendable {
         case .phoneHeight: "phoneHeight"
         case .inTurn: "inTurn"
         case .elapsed: "elapsed"
+        case .hasPhoto: "hasPhoto"
+        case .fromViewpoint: "fromViewpoint"
         case .anyOf: "anyOf"
         case .not: "not"
         }
@@ -263,7 +284,7 @@ public indirect enum Condition: Equatable, Sendable {
 extension Condition: Codable {
     enum K: String, CodingKey {
         case kind, item, flag, value, counter, op, question, turn, target, distance, min, max, seconds
-        case conditions, condition
+        case conditions, condition, targets, art, angle
     }
 
     public init(from decoder: Decoder) throws {
@@ -291,6 +312,10 @@ extension Condition: Codable {
         case "inTurn": self = .inTurn(turn: try s(.turn))
         case "elapsed":
             self = .elapsed(op: try c.decode(CompareOp.self, forKey: .op), seconds: try c.decode(Double.self, forKey: .seconds))
+        case "hasPhoto": self = .hasPhoto(targets: try c.decode([String].self, forKey: .targets))
+        case "fromViewpoint":
+            self = .fromViewpoint(art: try s(.art), distance: try c.decodeIfPresent(Double.self, forKey: .distance),
+                                  angle: try c.decodeIfPresent(Double.self, forKey: .angle))
         case "anyOf": self = .anyOf(try c.decode([Condition].self, forKey: .conditions))
         case "not": self = .not(try c.decode(Condition.self, forKey: .condition))
         default:
@@ -328,6 +353,12 @@ extension Condition: Codable {
         case .elapsed(let op, let sec):
             try c.encode(op, forKey: .op)
             try c.encode(sec, forKey: .seconds)
+        case .hasPhoto(let targets):
+            try c.encode(targets, forKey: .targets)
+        case .fromViewpoint(let art, let dist, let angle):
+            try c.encode(art, forKey: .art)
+            try c.encodeIfPresent(dist, forKey: .distance)
+            try c.encodeIfPresent(angle, forKey: .angle)
         case .anyOf(let list):
             try c.encode(list, forKey: .conditions)
         case .not(let cond):
@@ -451,7 +482,8 @@ public enum Action: Equatable, Sendable {
     case show(place: String, what: ShowWhat)
     /// what が nil なら、その置き場所に出している物を全部消す
     case hide(place: String, what: ShowWhat?)
-    case showText(text: String, place: String, style: TextStyle)
+    /// seconds があれば、その秒で消える（0.5〜60）
+    case showText(text: String, place: String, style: TextStyle, seconds: Double? = nil)
     case reveal(text: String, place: String)
     case magnify(text: String, place: String)
     case give(item: String)
@@ -465,6 +497,8 @@ public enum Action: Equatable, Sendable {
     case sound(name: String)
     case haptic(style: HapticStyle)
     case drawLines(places: [String], close: Bool)
+    /// 写真に意味を付ける（撮った・そろったできごとならその写真、ほかなら最後に撮った写真）
+    case tagPhoto(tag: String)
     case nextTurn
     case clear
 
@@ -486,6 +520,7 @@ public enum Action: Equatable, Sendable {
         case .sound: "sound"
         case .haptic: "haptic"
         case .drawLines: "drawLines"
+        case .tagPhoto: "tagPhoto"
         case .nextTurn: "nextTurn"
         case .clear: "clear"
         }
@@ -494,7 +529,7 @@ public enum Action: Equatable, Sendable {
     /// 置き場所に何かを出す結果か（遊びの状態の visible に残す）
     var place: String? {
         switch self {
-        case .show(let p, _), .hide(let p, _), .showText(_, let p, _), .reveal(_, let p),
+        case .show(let p, _), .hide(let p, _), .showText(_, let p, _, _), .reveal(_, let p),
              .magnify(_, let p), .effect(_, let p):
             p
         default:
@@ -505,7 +540,7 @@ public enum Action: Equatable, Sendable {
 
 extension Action: Codable {
     enum K: String, CodingKey {
-        case kind, place, what, text, style, item, flag, value, counter, question, effect, name, places, close
+        case kind, place, what, text, style, item, flag, value, counter, question, effect, name, places, close, seconds, tag
     }
 
     public init(from decoder: Decoder) throws {
@@ -517,7 +552,8 @@ extension Action: Codable {
         case "hide": self = .hide(place: try s(.place), what: try c.decodeIfPresent(ShowWhat.self, forKey: .what))
         case "showText":
             self = .showText(text: try s(.text), place: try s(.place),
-                             style: try c.decodeIfPresent(TextStyle.self, forKey: .style) ?? .plain)
+                             style: try c.decodeIfPresent(TextStyle.self, forKey: .style) ?? .plain,
+                             seconds: try c.decodeIfPresent(Double.self, forKey: .seconds))
         case "reveal": self = .reveal(text: try s(.text), place: try s(.place))
         case "magnify": self = .magnify(text: try s(.text), place: try s(.place))
         case "give": self = .give(item: try s(.item))
@@ -533,6 +569,7 @@ extension Action: Codable {
         case "drawLines":
             self = .drawLines(places: try c.decode([String].self, forKey: .places),
                               close: try c.decodeIfPresent(Bool.self, forKey: .close) ?? false)
+        case "tagPhoto": self = .tagPhoto(tag: try s(.tag))
         case "nextTurn": self = .nextTurn
         case "clear": self = .clear
         default:
@@ -550,10 +587,13 @@ extension Action: Codable {
         case .hide(let p, let what):
             try c.encode(p, forKey: .place)
             try c.encodeIfPresent(what, forKey: .what)
-        case .showText(let text, let p, let style):
+        case .showText(let text, let p, let style, let seconds):
             try c.encode(text, forKey: .text)
             try c.encode(p, forKey: .place)
             try c.encode(style, forKey: .style)
+            try c.encodeIfPresent(seconds, forKey: .seconds)
+        case .tagPhoto(let tag):
+            try c.encode(tag, forKey: .tag)
         case .reveal(let text, let p), .magnify(let text, let p):
             try c.encode(text, forKey: .text)
             try c.encode(p, forKey: .place)

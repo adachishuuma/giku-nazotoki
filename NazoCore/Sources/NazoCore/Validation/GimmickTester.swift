@@ -38,7 +38,7 @@ public enum GimmickTester {
         g.conditions.forEach(satisfy)
         // きっかけに要るアイテムを持たせる
         switch g.trigger {
-        case .combine(let items, _): for i in items where !state.inventory.contains(i) { state.inventory.append(i) }
+        case .combine(let items, _, _): for i in items where !state.inventory.contains(i) { state.inventory.append(i) }
         case .use(let i, _): if !state.inventory.contains(i) { state.inventory.append(i) }
         case .answer(let q, _):
             // 答えられるように、その謎のターンにする

@@ -16,8 +16,14 @@ public enum Event: Equatable, Sendable {
     case trace(target: String, shape: String)
     case shake
     case tilt(direction: TiltDirection)
-    /// 合わせる台に置いたアイテム（置いた順）
-    case combine(items: [String])
+    /// 合わせる台に置いたアイテムと写真 ID（どちらも置いた順）
+    case combine(items: [String], photos: [String] = [])
+    /// カメラで撮った（撮った位置と向き）。写っていた物はエンジンが決める
+    case photo(PhotoShot)
+    /// 写真を消した
+    case deletePhoto(id: String)
+    /// そろう絵がそろった（エンジンが撮った写真から起こす）。art はそろう絵の置き場所
+    case aligned(art: String)
     case use(item: String, target: String)
     /// 答えを入力した。id は小問・ターン・大謎のどれか
     case answer(id: String, text: String)
@@ -40,6 +46,9 @@ public enum Event: Equatable, Sendable {
         case .shake: "shake"
         case .tilt: "tilt"
         case .combine: "combine"
+        case .photo: "photo"
+        case .deletePhoto: "deletePhoto"
+        case .aligned: "aligned"
         case .use: "use"
         case .answer: "answer"
         case .hintUsed: "hintUsed"

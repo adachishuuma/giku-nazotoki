@@ -134,6 +134,10 @@ final class ARController {
     /// この距離まで近づくと暗くなる（★仮、m）
     static let darkDistance = 1.3
     @ObservationIgnored private var markerSelection: String?
+    /// そろう絵の破片（置き場所 ID → 破片をまとめた物と、作ったときの値）
+    @ObservationIgnored private var alignEntities: [String: (entity: Entity, art: AlignArt)] = [:]
+    /// そろう絵の「絵」の画像を読む（画像の名前 → 画像）。コースのフォルダは遊ぶ画面・作る画面が知っている
+    @ObservationIgnored var alignImageLoader: ((String) -> UIImage?)?
 
     // こする
     @ObservationIgnored private var rubTarget: String?
@@ -521,6 +525,7 @@ final class ARController {
     private func removeAllPlaceEntities() {
         for e in anchorEntities.values { e.removeFromParent() }
         anchorEntities = [:]
+        alignEntities = [:]
         contents = [:]
         billboards = []
         for e in worldRoot.children { e.removeFromParent() }
@@ -629,6 +634,7 @@ final class ARController {
         }
         anchorEntities[id]?.removeFromParent()
         anchorEntities[id] = nil
+        alignEntities[id] = nil
         updatePlacedIDs()
     }
 
@@ -914,7 +920,7 @@ final class ARController {
                         }
                     }, { if case .model(let m) = what { m == "switch" } else { true } }())
                     if case .model("switch") = what { heights[key] = 0.05 }
-                case .showText(let text, let place, let style):
+                case .showText(let text, let place, let style, _):
                     desired[key] = (place, { EntityFactory.spaceText(text, style: style) }, true)
                 case .reveal(let text, let place):
                     let p = entry.progress ?? 1
@@ -962,6 +968,7 @@ final class ARController {
             contents[key] = e
             if d.billboard { billboards.append(e) }
         }
+        syncAlign()
     }
 
     static func key(_ entry: VisibleEntry) -> String {
@@ -1061,5 +1068,121 @@ private struct PlaneShape {
 
     func isClose(to o: PlaneShape) -> Bool {
         kind == o.kind && simd_distance(extent, o.extent) < 0.03 && simd_distance(center, o.center) < 0.02 && abs(rotation - o.rotation) < 0.03
+    }
+}
+
+// MARK: - カメラ（写真を撮る・そろう絵の破片）
+
+extension ARController {
+    /// 撮れるか（追跡が安定しているときだけ。位置と向きが当てにならないと、そろう絵の判定がずれるため）
+    var canTakePhoto: Bool { tracking == .normal }
+
+    /// 今の画面の、撮った位置と向き。画面の右・上の向きも含める（縦持ち・横持ちに関わらず、見えている通りにする）
+    func currentShot(dark: Bool) -> PhotoShot? {
+        let b = arView.bounds
+        guard b.width > 0, b.height > 0,
+              let center = arView.ray(through: CGPoint(x: b.midX, y: b.midY)),
+              let top = arView.ray(through: CGPoint(x: b.midX, y: b.minY)) else { return nil }
+        let f = simd_normalize(center.direction)
+        let t = simd_normalize(top.direction)
+        var up = t - f * simd_dot(t, f)
+        guard simd_length(up) > 1e-5 else { return nil }
+        up = simd_normalize(up)
+        let tanHalf = simd_dot(t, up) / max(simd_dot(t, f), 1e-5)
+        let right = simd_normalize(simd_cross(f, up))
+        let q = simd_quatf(simd_float3x3(columns: (right, up, -f)))
+        let pos = arView.cameraTransform.translation
+        return PhotoShot(position: [Double(pos.x), Double(pos.y), Double(pos.z)],
+                         orientation: [Double(q.imag.x), Double(q.imag.y), Double(q.imag.z), Double(q.real)],
+                         fovDeg: Double(2 * atan(tanHalf) * 180 / .pi), aspect: Double(b.width / b.height),
+                         phoneHeight: phoneHeight, dark: dark)
+    }
+
+    /// AR 画面を画像にする（カメラ映像と仮想の物の両方が入る）
+    func snapshot() async -> UIImage? {
+        await withCheckedContinuation { cont in
+            arView.snapshot(saveToHDR: false) { image in cont.resume(returning: image) }
+        }
+    }
+
+    /// 今のカメラの位置で、立ててまっすぐ前を向いた行列（そろう絵の視点にする。横に傾けていても絵が立つように）
+    func uprightCameraTransform() -> [Double]? {
+        guard tracking == .normal, let cam = arView.session.currentFrame?.camera.transform else { return nil }
+        let f = simd_normalize(-SIMD3<Float>(cam.columns.2.x, cam.columns.2.y, cam.columns.2.z))
+        var right = simd_cross(f, [0, 1, 0])
+        right = simd_length(right) > 1e-3 ? simd_normalize(right) : [1, 0, 0]
+        let up = simd_cross(right, f)
+        var t = simd_float4x4(columns: (SIMD4(right, 0), SIMD4(up, 0), SIMD4(-f, 0), SIMD4(cam.translation, 1)))
+        t.columns.3.w = 1
+        return t.doubles
+    }
+
+    /// そろう絵の視点を置く（作る人）
+    func placeViewpoint(id: String, transform: [Double]) {
+        guard let t = simd_float4x4(doubles: transform) else { return }
+        removeAnchor(id: id)
+        let a = ARAnchor(name: "place:\(id)", transform: t)
+        arView.session.add(anchor: a)
+        let e = AnchorEntity(anchor: a)
+        e.name = "place:\(id)"
+        arView.scene.addAnchor(e)
+        anchorEntities[id] = e
+        UINotificationFeedbackGenerator().notificationOccurred(.success)
+        redraw()
+    }
+
+    /// そろう絵の破片を、置き場所のアンカーの下に出す（作る画面でも遊ぶ画面でも）
+    fileprivate func syncAlign() {
+        guard let course else { return }
+        let arts = Dictionary(uniqueKeysWithValues: course.places.compactMap { p in p.align.map { (p.id, (p, $0)) } })
+        for (id, old) in alignEntities where arts[id]?.1 != old.art || old.entity.parent == nil {
+            old.entity.removeFromParent()
+            alignEntities[id] = nil
+        }
+        for (id, (place, art)) in arts where alignEntities[id] == nil {
+            guard let anchor = anchorEntities[id], let image = AlignArtImage.image(for: art, loader: alignImageLoader)?.cgImage else { continue }
+            let root = Entity()
+            root.name = "align:\(id)"
+            for piece in PhotoMath.pieces(for: place) {
+                let uv = piece.uv
+                let w = CGFloat(image.width), h = CGFloat(image.height)
+                let rect = CGRect(x: uv.u0 * w, y: uv.v0 * h, width: (uv.u1 - uv.u0) * w, height: (uv.v1 - uv.v0) * h).integral
+                guard let crop = image.cropping(to: rect),
+                      let texture = try? TextureResource.generate(from: crop, options: .init(semantic: .color)) else { continue }
+                var material = UnlitMaterial()
+                material.color = .init(tint: .white, texture: .init(texture))
+                // すき間が見えないよう、少し（★仮 2%）大きく作る
+                let mesh = MeshResource.generatePlane(width: Float(piece.width) * 1.02, height: Float(piece.height) * 1.02)
+                let e = ModelEntity(mesh: mesh, materials: [material])
+                e.position = SIMD3(Float(piece.local[0]), Float(piece.local[1]), Float(piece.local[2]))
+                root.addChild(e)
+            }
+            anchor.addChild(root)
+            alignEntities[id] = (root, art)
+        }
+    }
+}
+
+/// そろう絵の元の画像（文字は紙に書いた画像にする）
+enum AlignArtImage {
+    static func image(for art: AlignArt, loader: ((String) -> UIImage?)?) -> UIImage? {
+        if let name = art.image, !name.isEmpty { return loader?(name) }
+        guard let text = art.text, !text.isEmpty else { return nil }
+        let height: CGFloat = 256
+        let size = CGSize(width: height * CGFloat(art.effectiveAspect), height: height)
+        let format = UIGraphicsImageRendererFormat()
+        format.scale = 1
+        return UIGraphicsImageRenderer(size: size, format: format).image { ctx in
+            UIColor(red: 0.98, green: 0.95, blue: 0.86, alpha: 1).setFill()
+            ctx.fill(CGRect(origin: .zero, size: size))
+            let fontSize = min(height * 0.72, size.width / CGFloat(max(text.count, 1)) * 0.9)
+            let attrs: [NSAttributedString.Key: Any] = [
+                .font: UIFont.systemFont(ofSize: fontSize, weight: .heavy),
+                .foregroundColor: UIColor(red: 0.25, green: 0.12, blue: 0.05, alpha: 1),
+            ]
+            let str = NSAttributedString(string: text, attributes: attrs)
+            let b = str.size()
+            str.draw(at: CGPoint(x: (size.width - b.width) / 2, y: (size.height - b.height) / 2))
+        }
     }
 }

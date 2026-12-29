@@ -1,0 +1,88 @@
+{
+  "version": 1,
+  "id": "sample-camera",
+  "title": "写真に残された手がかり",
+  "story": "おばあちゃんの古いカメラが見つかった。部屋に残された手がかりを撮って、合わせて、ひみつの言葉を見つけよう。",
+  "timeLimitSec": 900,
+  "flags": [],
+  "counters": [],
+  "places": [
+    { "id": "p_switch", "label": "電気のスイッチ", "mode": "surface",
+      "transform": [1,0,0,0, 0,1,0,0, 0,0,1,0, -1,1.2,0.5,1] },
+    { "id": "p_wall", "label": "窓の横の壁", "mode": "surface",
+      "transform": [1,0,0,0, 0,1,0,0, 0,0,1,0, -1.8,1.3,-2.5,1] },
+    { "id": "p_map_l", "label": "地図の左半分", "mode": "surface",
+      "transform": [1,0,0,0, 0,1,0,0, 0,0,1,0, -0.3,0.75,-1,1] },
+    { "id": "p_map_r", "label": "地図の右半分", "mode": "surface",
+      "transform": [1,0,0,0, 0,1,0,0, 0,0,1,0, 2.6,1.9,-2.8,1] },
+    { "id": "p_align", "label": "本棚の前の視点", "mode": "hand",
+      "transform": [1,0,0,0, 0,1,0,0, 0,0,1,0, 1.5,1.3,-1,1],
+      "align": { "text": "ひだり", "pieces": 6, "depthMin": 0.5, "depthMax": 2.5, "spanDeg": 30, "seed": 7,
+                 "distance": 0.3, "angleDeg": 10 } },
+    { "id": "p_window", "label": "窓の下", "mode": "surface",
+      "transform": [1,0,0,0, 0,1,0,0, 0,0,1,0, 0,0.3,-3.2,1] }
+  ],
+  "items": [
+    { "id": "camera", "name": "カメラ", "icon": "📷" },
+    { "id": "i_map", "name": "完成した地図", "icon": "🗺️", "text": "ほんだなの まえに たって みよ" }
+  ],
+  "turns": [
+    {
+      "id": "t1", "title": "ターン1",
+      "questions": [
+        { "id": "q_1", "kind": "gimmick", "title": "3 秒だけの数字",
+          "prompt": { "text": "スイッチを押すと、壁に 何かが 一瞬だけ…。その数字を 読みがなで" },
+          "answers": ["なな", "7"], "hints": ["一瞬で消えるなら、カメラで 撮っておこう", "撮った写真は 持ち物の「写真」で 見返せる"],
+          "place": "p_switch", "gimmick": "g_number" },
+        { "id": "q_2", "kind": "gimmick", "title": "やぶれた地図",
+          "prompt": { "text": "地図が 2 か所に わかれている。合わせると…？" },
+          "answers": ["たな"], "hints": ["両方を 撮ってみよう", "写真を 左 → 右の順に 合わせる台に置こう"],
+          "place": "p_map_l", "gimmick": "g_map_join" },
+        { "id": "q_3", "kind": "gimmick", "title": "本棚の前の文字",
+          "prompt": { "text": "本棚の前に、ばらばらの かけらが 浮かんでいる" },
+          "answers": ["ひだり"], "hints": ["見る場所を 変えてみよう", "本棚の正面に立って、本棚に向けて 撮ろう"],
+          "gimmick": "g_align" }
+      ],
+      "join": [{ "question": "q_3", "index": 1 }, { "question": "q_1", "index": 1 }, { "question": "q_2", "index": 1 }],
+      "answers": ["ひなた"],
+      "onSolved": [{ "kind": "message", "text": "合言葉は「ひなた」" }, { "kind": "nextTurn" }]
+    }
+  ],
+  "finale": {
+    "id": "q_final", "kind": "solve", "title": "大謎",
+    "prompt": { "text": "合言葉は「ひなた」。日の当たる 窓の下に あるものは？" },
+    "answers": ["まど", "窓"], "hints": ["窓の下を 見てみよう"], "place": "p_window",
+    "uses": ["q_1", "q_2", "q_3", "p_window"],
+    "onSolved": [{ "kind": "clear" }]
+  },
+  "gimmicks": [
+    { "id": "g_camera", "title": "カメラを持って始める", "trigger": { "kind": "start" },
+      "actions": [{ "kind": "give", "item": "camera" }, { "kind": "message", "text": "古いカメラを 手に入れた" }], "repeat": "once" },
+    { "id": "g_maps", "title": "地図を置く", "trigger": { "kind": "start" },
+      "actions": [
+        { "kind": "show", "place": "p_switch", "what": { "model": "switch" } },
+        { "kind": "show", "place": "p_map_l", "what": { "model": "card" } },
+        { "kind": "showText", "text": "地図（左）", "place": "p_map_l", "style": "plain" },
+        { "kind": "show", "place": "p_map_r", "what": { "model": "card" } },
+        { "kind": "showText", "text": "地図（右）", "place": "p_map_r", "style": "plain" }
+      ], "repeat": "once" },
+    { "id": "g_number", "title": "3 秒だけの数字", "trigger": { "kind": "tap", "target": "p_switch" },
+      "actions": [
+        { "kind": "showText", "text": "7", "place": "p_wall", "style": "glow", "seconds": 3 },
+        { "kind": "message", "text": "一瞬だけ 何か 見えた！" }
+      ], "repeat": "always", "guide": "あかりを つけると…？" },
+    { "id": "g_map_join", "title": "地図を合わせる",
+      "trigger": { "kind": "combine", "items": [], "ordered": true, "photos": [["p_map_l"], ["p_map_r"]] },
+      "actions": [
+        { "kind": "give", "item": "i_map" },
+        { "kind": "solve", "question": "q_2" },
+        { "kind": "message", "text": "2 枚の写真が つながって、地図になった！" }
+      ], "repeat": "once", "guide": "やぶれた 2 枚を ひとつに" },
+    { "id": "g_align", "title": "本棚の前でそろう", "trigger": { "kind": "aligned", "art": "p_align" },
+      "actions": [
+        { "kind": "tagPhoto", "tag": "答えの印" },
+        { "kind": "solve", "question": "q_3" },
+        { "kind": "message", "text": "かけらが そろって 文字になった！" }
+      ], "repeat": "once", "guide": "正しい場所に 立てば…" }
+  ]
+}

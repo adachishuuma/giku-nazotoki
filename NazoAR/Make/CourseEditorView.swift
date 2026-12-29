@@ -31,6 +31,7 @@ struct EditDestination: View {
         case .finale: FinaleEditView(model: model)
         case .gimmick(let id): GimmickEditView(model: model, gimmickID: id)
         case .placement(let id): PlacementView(model: model, focus: id)
+        case .alignArt(let id): AlignSetupView(model: model, placeID: id)
         case .validation: ValidationView(model: model)
         case .courseInfo: CourseInfoView(model: model)
         case .details: CourseDetailsView(model: model)
@@ -211,6 +212,16 @@ struct CourseEditorView: View {
                 EditorRow(icon: "arkit", color: PlayStyle.blue, title: "部屋に置く（AR）",
                           detail: places.isEmpty ? "置き場所はまだないよ"
                               : "\(places.count) か所のうち \(placed) か所 置いた・部屋の地図\(hasMap ? "あり" : "はまだ")")
+            }
+            ForEach(places.filter { $0.align != nil }, id: \.id) { p in
+                NavigationLink(value: EditRoute.alignArt(p.id)) {
+                    EditorRow(icon: "camera.viewfinder", color: PlayStyle.gold, title: "そろう絵：\(p.align?.text ?? "絵")",
+                              detail: "\(p.label)・破片 \(p.align?.pieces ?? 0) 個")
+                }
+            }
+            NavigationLink(value: EditRoute.alignArt(nil)) {
+                EditorRow(icon: "camera.viewfinder", color: PlayStyle.gold, title: "そろう絵を置く（カメラ）",
+                          detail: "決めた場所から撮ったときだけ、散らばった破片が 1 枚の絵になる")
             }
         }
     }

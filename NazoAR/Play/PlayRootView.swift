@@ -49,12 +49,19 @@ struct PlayRootView: View {
             case .note(let id):
                 NoteSheet(vm: vm, itemID: id)
                     .presentationDetents([.medium])
+            case .photos:
+                PhotosSheet(vm: vm)
+                    .presentationDetents([.large])
             }
             }
             // 後ろのカメラ映像が透けると文字が読みにくいので、透けない背景にする
             .presentationBackground { if case .question = sheet { MapPaper() } else { Color(.systemBackground) } }
             // 後ろの画面とそろえる。違うままだと、ホームボタンのある iPhone でシートを引き上げたときに画面が固まる
             .statusBarHidden()
+        }
+        .alert("写真が いっぱい。古い写真から 消しますか？", isPresented: $vm.askPhotoLimit) {
+            Button("古い順に消して撮る", role: .destructive) { vm.deleteOldestAndShoot() }
+            Button("やめる", role: .cancel) {}
         }
         .alert("保存できませんでした。もう一度試してね", isPresented: Binding(
             get: { vm.saveError != nil }, set: { if !$0 { vm.saveError = nil } }
@@ -97,8 +104,12 @@ struct PlayRootView: View {
                 UVFlash(trigger: vm.uvFlash)
                 // 空中ペン：指で画面に線を描く（2D）
                 PenCanvas(vm: vm)
-                // 2. 照準
-                if !vm.isTrial { Crosshair(active: vm.ar.lookingAt != nil, sensing: vm.ar.sensing) }
+                // 2. 照準（カメラモードでは、代わりに写る範囲の枠）
+                if vm.cameraMode {
+                    CameraFrame()
+                } else if !vm.isTrial {
+                    Crosshair(active: vm.ar.lookingAt != nil, sensing: vm.ar.sensing)
+                }
                 // 4. 状態欄と操作バー
                 VStack(spacing: 8) {
                     PlayHUD(vm: vm)
@@ -113,7 +124,10 @@ struct PlayRootView: View {
                         Badge(text: msg)
                             .padding(.bottom, 8)
                     }
-                    if vm.heldItem != nil {
+                    if vm.cameraMode {
+                        Badge(text: "📷 カメラ　\(vm.photos.count) / \(maxPhotos) 枚")
+                        CameraBar(vm: vm)
+                    } else if vm.heldItem != nil {
                         HeldItemBar(vm: vm)
                     } else {
                         PlayActionBar(vm: vm)
@@ -130,6 +144,11 @@ struct PlayRootView: View {
                 // 6. 正解の表示
                 if let id = vm.correct {
                     CorrectOverlay(vm: vm, questionID: id)
+                }
+                ShutterFlash(trigger: vm.shutterFlash)
+                // 画面20 そろった瞬間
+                if let id = vm.alignedPhoto {
+                    AlignedOverlay(vm: vm, photoID: id)
                 }
             }
         }
@@ -197,6 +216,9 @@ struct PlayActionBar: View {
             // 空中ペンは、いつでもすぐ持てる
             if vm.state.inventory.contains(ToolKind.airPen.itemID) {
                 barButton("🖊️", "空中ペン") { vm.heldItem = ToolKind.airPen.itemID }
+            }
+            if vm.hasCamera {
+                barButton("📷", "カメラ") { vm.enterCamera() }
             }
             barButton("💡", "ヒント") { vm.open(.hint(nil)) }
             barButton("🗺️", "地図") {
@@ -576,6 +598,12 @@ struct TrialBoardView: View {
                     chip("✋ こする") { vm.trialRub(place.id) }
                     if place.view != nil { chip("👀 覗く") { vm.trialPeek(place.id) } }
                     chip("🚶 近づく") { vm.trialApproach(place.id) }
+                    if vm.hasCamera {
+                        chip(place.align != nil ? "📷 視点から撮る" : "📷 撮る") {
+                            vm.trialLookingAt = place.id
+                            vm.shutter()
+                        }
+                    }
                 }
             }
         }
@@ -600,7 +628,7 @@ struct TrialBoardView: View {
             case .question(let q): return "🃏 \(vm.course.question(q)?.title ?? q)"
             case .model(let m): return "📦 \(PartCatalog.models.first { $0.value == m }?.label ?? m)"
             }
-        case .showText(let t, _, let style): return style == .glow ? "✨ \(t)" : "🔤 \(t)"
+        case .showText(let t, _, let style, _): return style == .glow ? "✨ \(t)" : "🔤 \(t)"
         case .reveal(let t, _):
             let n = Int(Double(t.count) * (e.progress ?? 1))
             return "🔤 \(t.prefix(n))\(String(repeating: "・", count: t.count - n))"
@@ -615,7 +643,7 @@ extension Action {
     /// 置き場所に出す結果の置き場所
     var placeID: String? {
         switch self {
-        case .show(let p, _), .hide(let p, _), .showText(_, let p, _), .reveal(_, let p), .magnify(_, let p), .effect(_, let p): p
+        case .show(let p, _), .hide(let p, _), .showText(_, let p, _, _), .reveal(_, let p), .magnify(_, let p), .effect(_, let p): p
         default: nil
         }
     }

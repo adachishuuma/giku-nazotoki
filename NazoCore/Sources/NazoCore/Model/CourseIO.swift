@@ -38,4 +38,12 @@ public enum CourseIO {
         }
         return try decodeCourse(Data(contentsOf: url))
     }
+
+    /// 見本のコース 2「写真に残された手がかり」（カメラ。sample-course.md）
+    public static func loadCameraSample() throws -> Course {
+        guard let url = Bundle.module.url(forResource: "sample-camera", withExtension: "json") else {
+            throw CocoaError(.fileNoSuchFile)
+        }
+        return try decodeCourse(Data(contentsOf: url))
+    }
 }

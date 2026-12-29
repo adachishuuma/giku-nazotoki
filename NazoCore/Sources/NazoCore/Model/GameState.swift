@@ -19,10 +19,13 @@ public struct MemoryState: Codable, Equatable, Sendable {
 public struct VisibleEntry: Codable, Equatable, Sendable {
     public var action: Action
     public var progress: Double?
+    /// この経過秒になったら消える（結果 showText の seconds。なしなら消えない）
+    public var until: Double?
 
-    public init(action: Action, progress: Double? = nil) {
+    public init(action: Action, progress: Double? = nil, until: Double? = nil) {
         self.action = action
         self.progress = progress
+        self.until = until
     }
 }
 
@@ -51,6 +54,10 @@ public struct GameState: Codable, Equatable, Sendable {
     /// まちがった使い方が多すぎて、ゲームオーバーになった
     public var gameOver: Bool?
     public var startedAt: Date?
+    /// 撮った写真（撮った順。カメラ。前の版の途中保存にはないので、なしも可）
+    public var photos: [PhotoRecord]?
+    /// 今までに撮った枚数（写真 ID を付けるのに使う。消しても減らない）
+    public var photoSerial: Int?
 
     public init(
         currentTurn: String?, solved: [String] = [], inventory: [String] = [],
@@ -87,4 +94,6 @@ public struct GameState: Codable, Equatable, Sendable {
     public func isSolved(_ id: String) -> Bool { solved.contains(id) }
     public func has(_ item: String) -> Bool { inventory.contains(item) }
     public func flag(_ name: String) -> Bool { flags[name] ?? false }
+    public var allPhotos: [PhotoRecord] { photos ?? [] }
+    public func photo(_ id: String) -> PhotoRecord? { photos?.first { $0.id == id } }
 }

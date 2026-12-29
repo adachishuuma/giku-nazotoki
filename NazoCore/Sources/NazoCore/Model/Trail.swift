@@ -58,7 +58,7 @@ extension Course {
         for a in g.actions {
             if case .drawLines(_, let c) = a { close = c }
             if case .message(let m) = a { message = m }
-            if case .showText(let t, _, _) = a { revealText = t }
+            if case .showText(let t, _, _, _) = a { revealText = t }
         }
         var afterTurn = g.conditions.lazy.compactMap { c -> String? in if case .solved(.turn(let t)) = c { t } else { nil } }.first
         // ヒントの言葉のターンは、そのターンの小問を全部解いたら結べる形で作っている

@@ -139,7 +139,10 @@ public struct PartSpec: Sendable, Equatable, Identifiable {
         var o: [String: JSONValue] = ["kind": .string(kind)]
         for f in fields where !f.optional {
             switch f.type {
-            case .place: o[f.key] = course.places.first.map { .string($0.id) } ?? .string("")
+            case .place:
+                // そろう絵を選ぶ所は、そろう絵のある置き場所を先に出す
+                let first = f.key == "art" ? course.places.first { $0.align != nil } ?? course.places.first : course.places.first
+                o[f.key] = first.map { .string($0.id) } ?? .string("")
             case .item: o[f.key] = course.items.first.map { .string($0.id) } ?? .string("")
             case .question, .questionOrTurn:
                 o[f.key] = course.turns.first?.questions.first.map { .string($0.id) } ?? .string("")
@@ -193,10 +196,13 @@ public enum PartCatalog {
                  [PartField("target", "物", .place), PartField("shape", "形", .text)]),
         PartSpec(.trigger, "shake", "スマホを振った", "スマホを振ったとき"),
         PartSpec(.trigger, "tilt", "スマホを傾けた", "スマホを決めた向きに傾けた・裏返したとき", [PartField("direction", "向き", .choice(tilt))]),
-        PartSpec(.trigger, "combine", "持ち物を合わせた", "合わせる台で持ち物を合わせたとき",
+        PartSpec(.trigger, "combine", "持ち物を合わせた", "合わせる台で持ち物を合わせたとき（写真の条件は JSON で書く ★仮）",
                  [PartField("items", "アイテム", .items), PartField("ordered", "順番も見る", .bool)]),
         PartSpec(.trigger, "use", "持ち物を物に使った", "持ち物を部屋の物へドラッグしたとき",
                  [PartField("item", "アイテム", .item), PartField("target", "物", .place)]),
+        PartSpec(.trigger, "photo", "写真を撮った", "カメラで撮ったとき。物を選べば、それが全部写っていたときだけ",
+                 [PartField("targets", "写っている物", .places, optional: true)]),
+        PartSpec(.trigger, "aligned", "そろう絵がそろった", "そろう絵を、視点から撮ってそろえたとき", [PartField("art", "そろう絵", .place)]),
         PartSpec(.trigger, "answer", "答えを入力した", "謎カードに答えを入れたとき（正解・まちがいで分けられる）",
                  [PartField("question", "小問", .questionOrTurn), PartField("correct", "正解のときだけ", .bool, optional: true)]),
         PartSpec(.trigger, "solved", "謎が解けた", "小問・ターンが解けたとき", [PartField("question", "小問・ターン", .questionOrTurn)]),
@@ -220,6 +226,10 @@ public enum PartCatalog {
         PartSpec(.condition, "inTurn", "このターンの間", "決めたターンを遊んでいる間", [PartField("turn", "ターン", .turn)]),
         PartSpec(.condition, "elapsed", "始めてからの時間", "遊び始めてからの秒を比べる",
                  [PartField("op", "比べ方", .choice(compare)), PartField("seconds", "秒", .number(0.5...600))]),
+        PartSpec(.condition, "hasPhoto", "写真を持っている", "決めた物が全部写った写真を持っているとき", [PartField("targets", "写っている物", .places)]),
+        PartSpec(.condition, "fromViewpoint", "視点から撮った", "今撮った写真が、そろう絵の視点から撮られたとき",
+                 [PartField("art", "そろう絵", .place), PartField("distance", "距離のずれ（m）", .number(0.1...1), optional: true),
+                  PartField("angle", "向きのずれ（°）", .number(3...30), optional: true)]),
     ]
 
     public static let memories: [PartSpec] = [
@@ -237,7 +247,8 @@ public enum PartCatalog {
                  [PartField("place", "場所", .place), PartField("what", "出す物", .what)]),
         PartSpec(.action, "hide", "物を消す", "置き場所に出している物を消す", [PartField("place", "場所", .place)]),
         PartSpec(.action, "showText", "文字を出す", "空間に文字を出す",
-                 [PartField("text", "文字", .text), PartField("place", "場所", .place), PartField("style", "見た目", .choice(textStyle))]),
+                 [PartField("text", "文字", .text), PartField("place", "場所", .place), PartField("style", "見た目", .choice(textStyle)),
+                  PartField("seconds", "消えるまでの秒", .number(0.5...60), optional: true)]),
         PartSpec(.action, "reveal", "文字が少しずつ現れる", "記憶の途中経過に合わせて少しずつ現れる文字",
                  [PartField("text", "文字", .text), PartField("place", "場所", .place)]),
         PartSpec(.action, "magnify", "虫眼鏡の文字", "虫眼鏡で拡大したときだけ読める文字",
@@ -255,6 +266,7 @@ public enum PartCatalog {
         PartSpec(.action, "haptic", "振動", "スマホを振動させる", [PartField("style", "振動", .choice(haptics))]),
         PartSpec(.action, "drawLines", "光る線でつなぐ", "置き場所を光る線でつなぐ",
                  [PartField("places", "場所", .places), PartField("close", "最後と最初もつなぐ", .bool)]),
+        PartSpec(.action, "tagPhoto", "写真に意味を付ける", "撮った（そろった）写真に言葉を付ける。ほかのできごとなら最後の写真", [PartField("tag", "意味", .text)]),
         PartSpec(.action, "nextTurn", "次のターンへ", "次のターンへ進む"),
         PartSpec(.action, "clear", "脱出成功", "ゲームクリア"),
     ]
