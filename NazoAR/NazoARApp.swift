@@ -146,6 +146,10 @@ struct CourseListView: View {
     /// 開発用：起動の引数 -NazoDemoPlay で、最初のコースを試しモードですぐ遊ぶ（画面の確認用）
     private func debugAutoPlay() {
         #if DEBUG
+        // -NazoKeepOnlySamples：見本（ID が sample- で始まる）のほかのコースを全部消す（開発用）
+        if ProcessInfo.processInfo.arguments.contains("-NazoKeepOnlySamples") {
+            for c in store.courses where !c.id.hasPrefix("sample-") { store.delete(c.id) }
+        }
         if ProcessInfo.processInfo.arguments.contains("-NazoDemoEdit"), let c = store.courses.first, path.isEmpty {
             openEditor(c)
         }
