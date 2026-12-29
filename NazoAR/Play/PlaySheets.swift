@@ -353,6 +353,7 @@ struct InventorySheet: View {
     @State private var selected: String?
     @State private var table: [String] = []
     @State private var positions: [String: CGPoint] = [:]
+    @State private var tableDragging = false
     @State private var result: String?
     @State private var nothing = false
     @State private var tab = Tab.items
@@ -388,6 +389,8 @@ struct InventorySheet: View {
             }
             .padding(20)
         }
+        .scrollDisabled(tableDragging)
+        .interactiveDismissDisabled(tableDragging)
         .onAppear {
             if let id = vm.pendingTablePhoto {
                 vm.pendingTablePhoto = nil
@@ -464,7 +467,7 @@ struct InventorySheet: View {
 
     @ViewBuilder private func tableArea(_ items: [String]) -> some View {
                 VStack(spacing: 10) {
-                    CombineTable(vm: vm, table: $table, positions: $positions) { ids in
+                    CombineTable(vm: vm, table: $table, positions: $positions, isDragging: $tableDragging) { ids in
                         for raw in ids {
                             let id = raw.hasPrefix("photo:") ? String(raw.dropFirst("photo:".count)) : raw
                             if !id.isEmpty && (items.contains(id) || isPhoto(id)) { placeOnTable(id) }

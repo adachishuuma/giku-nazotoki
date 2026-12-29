@@ -8,10 +8,12 @@ struct CombineTable: View {
     @Binding var table: [String]
     /// 台の上の位置（真ん中の点）。まだ動かしていない物は、置いた順に左から並べる
     @Binding var positions: [String: CGPoint]
+    /// つかんでいる間は true（持ち物の画面のスクロールとシートを閉じる動きを止め、縦にも動かせるように）
+    @Binding var isDragging: Bool
     /// 写真の下から台へドラッグしてきた物
     var onDrop: ([String]) -> Void
 
-    static let height: CGFloat = 150
+    static let height: CGFloat = 230
     static let photoSize: CGFloat = 70
     /// くっつく近さ（pt）
     static let snap: CGFloat = 22
@@ -34,8 +36,17 @@ struct CombineTable: View {
                         .zIndex(dragging == id ? 1 : 0)
                         .position(Self.position(of: id, in: table, positions: positions))
                         .highPriorityGesture(drag(id, size: geo.size))
-                        .contextMenu {
-                            Button("台から外す", role: .destructive) { remove(id) }
+                        .overlay(alignment: .topTrailing) {
+                            if dragging == nil {
+                                Button { withAnimation { remove(id) } } label: {
+                                    Image(systemName: "xmark.circle.fill")
+                                        .font(.system(size: 18))
+                                        .symbolRenderingMode(.palette)
+                                        .foregroundStyle(.white, .black.opacity(0.6))
+                                }
+                                .offset(x: 8, y: -8)
+                                .accessibilityLabel("台から外す")
+                            }
                         }
                 }
             }
@@ -76,11 +87,13 @@ struct CombineTable: View {
     // MARK: 動かす
 
     private func drag(_ id: String, size: CGSize) -> some Gesture {
-        DragGesture(minimumDistance: 2)
+        // 触れた瞬間からつかむ（縦の動きをスクロールに取られないように）
+        DragGesture(minimumDistance: 0)
             .onChanged { v in
                 if dragStart == nil {
                     dragStart = Self.position(of: id, in: table, positions: positions)
                     dragging = id
+                    isDragging = true
                 }
                 guard let start = dragStart else { return }
                 positions[id] = CGPoint(x: start.x + v.translation.width, y: start.y + v.translation.height)
@@ -88,6 +101,7 @@ struct CombineTable: View {
             .onEnded { _ in
                 dragStart = nil
                 dragging = nil
+                isDragging = false
                 guard var p = positions[id] else { return }
                 // 台の外へ大きく出したら、台から外す
                 if p.y < -30 || p.y > Self.height + 30 {
