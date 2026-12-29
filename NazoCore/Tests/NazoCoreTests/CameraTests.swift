@@ -128,11 +128,9 @@ struct CameraEngineTests {
     let atP1 = shot(from: [-1, 1, -1], to: [-1, 1, -2])
     let atP2 = shot(from: [1, 1, -1], to: [1, 1, -2])
 
-    @Test("カメラがなければ撮れない。撮ると写っていた物が記録される")
+    @Test("撮ると写っていた物が記録される")
     func record() {
         var p = Player(course([Gimmick(id: "g_show", title: "出す", trigger: .start, actions: [.show(place: "p1", what: .item("a"))])]))
-        p.send(.photo(atP1))
-        #expect(p.state.allPhotos.isEmpty)
         p.send(.start)
         p.send(.photo(atP1), Sensors(elapsed: 12))
         let photo = try! #require(p.state.allPhotos.first)
@@ -288,13 +286,8 @@ struct CameraSampleTests {
         p.send(.answer(id: "t1", text: "ひなた"))
         #expect(p.state.currentTurn == "t2")
 
-        // 4. 人見知りの文字：外カメでは写らない。窓に背を向けて内カメで撮ると写る
+        // 4. 人見知りの文字：画面には出ないが、窓の横を撮ると写る
         p.send(.photo(shot(from: [-1.8, 1.3, -1.5], to: [-1.8, 1.3, -2.8])), Sensors(elapsed: 10))
-        #expect(p.state.allPhotos.last?.things?.contains("t_shy") != true)
-        #expect(!p.state.isSolved("q_4"))
-        var selfie = shot(at: [-1.8, 1.3, -1.5], yaw: 180)
-        selfie.camera = .front
-        p.send(.photo(selfie), Sensors(elapsed: 10))
         #expect(p.state.allPhotos.last?.things?.contains("t_shy") == true)
         #expect(p.state.isSolved("q_4"))
 
@@ -350,11 +343,12 @@ struct CameraSampleTests {
         #expect(!r.issues.contains { $0.message.contains("クリアに届きません") || $0.message.contains("確かめきれません") })
     }
 
-    @Test("カメラがないと、写真を使う仕掛けはエラー")
-    func noCamera() throws {
+    @Test("カメラはどのコースでもはじめから持っている。渡す仕掛けがなくても撮れて、エラーにならない")
+    func cameraAlways() throws {
         var c = try CourseIO.loadCameraSample()
         c.gimmicks.removeAll { $0.id == "g_camera" }
-        #expect(Validator.validate(c).errors.contains { $0.message.contains("カメラ") })
+        #expect(!Validator.validate(c).errors.contains { $0.message.contains("カメラ") })
+        #expect(GameState.initial(for: c).has(cameraItemID))
     }
 
     @Test("そろう絵の値が範囲の外ならエラー")

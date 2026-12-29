@@ -136,19 +136,16 @@ final class ARController {
     @ObservationIgnored var alignImageLoader: ((String) -> UIImage?)?
     /// 物（M8）：物 ID → 板と、作ったときの見た目の鍵
     @ObservationIgnored private var thingEntities: [String: (root: Entity, board: ModelEntity, key: String, center: Float)] = [:]
+    /// 画面には出ない物（写真だけ）の場所に出す、いつもの光
+    @ObservationIgnored private var thingLights: [String: Entity] = [:]
     /// 物の今の状態（エンジンが返したもの）
     @ObservationIgnored private var thingStates: [String: ThingState] = [:]
     /// 物を毎フレーム動かす
     @ObservationIgnored private var thingUpdate: (any Cancellable)?
     /// 物の位置の計算に使う経過秒（遊ぶ画面が渡す。作る画面では 0）
     @ObservationIgnored var elapsedProvider: (() -> Double)?
-    /// 撮る瞬間だけ、そのカメラの写真に写る物を出す（写真だけの物を出し、画面だけの物を隠す）
-    @ObservationIgnored var captureSide: CameraSide?
-    /// 遊ぶ人が画面を見ているか（顔の向きが取れる機種だけ。M8）
-    @ObservationIgnored private(set) var watchingScreen: Bool?
-    /// 内カメで撮るために AR を止めているか
-    @ObservationIgnored private(set) var pausedForFrontCamera = false
-    @ObservationIgnored private var runConfig: ARWorldTrackingConfiguration?
+    /// 撮る瞬間だけ、写真に写る物を出す（写真だけの物を出し、画面だけの物を隠す）
+    @ObservationIgnored var capturing = false
 
     // こする
     @ObservationIgnored private var rubTarget: String?
@@ -194,9 +191,6 @@ final class ARController {
         config.planeDetection = [.horizontal, .vertical]
         config.environmentTexturing = .automatic
         config.isLightEstimationEnabled = true
-        // 画面を見ているか（M8）：顔の向きが取れる機種だけ、ワールド追跡と同時に顔を追う（★実機で確かめる）
-        if ARWorldTrackingConfiguration.supportsUserFaceTracking { config.userFaceTrackingEnabled = true }
-        runConfig = config
         var options: ARSession.RunOptions = []
         usingMap = false
         if let worldMap,
@@ -283,7 +277,6 @@ final class ARController {
         if startCameraY == nil { startCameraY = camPos.y }
         updateAnchors(frame.anchors)
         updateFloor(frame.anchors)
-        updateWatching(frame.anchors, camera: cam)
 
         // カードなどをカメラに向ける
         for e in billboards where e.parent != nil {
@@ -1210,7 +1203,7 @@ enum AlignArtImage {
     }
 }
 
-// MARK: - 物・視線・内カメ（M8）
+// MARK: - 物・視線（M8）
 
 extension ARController {
     /// 物の板をそろえる（見た目が変わった物だけ作り直す）
@@ -1226,11 +1219,34 @@ extension ARController {
             old.root.removeFromParent()
             thingEntities[id] = nil
         }
+        for (id, light) in thingLights where desired[id] == nil {
+            light.removeFromParent()
+            thingLights[id] = nil
+        }
+        for t in course.allThings where thingLights[t.id] == nil {
+            let light = EntityFactory.light(solved: false)
+            light.isEnabled = false
+            worldRoot.addChild(light)
+            billboards.append(light)
+            thingLights[t.id] = light
+        }
         for t in course.allThings {
             guard let ts = desired[t.id] else { continue }
             let key = Self.thingKey(t, ts)
             if let old = thingEntities[t.id], old.key == key, old.root.parent != nil { continue }
             thingEntities[t.id]?.root.removeFromParent()
+            if t.look.asset == ThingAsset.text3d.rawValue {
+                // 3D の文字：板ではなく、立体の文字を置く（吹き出し・札は付けない）
+                let text = (t.look.text ?? "").isEmpty ? "もじ" : t.look.text!
+                let board = EntityFactory.text3D(text, height: Float(t.effectiveSize))
+                board.name = "thing:\(t.id)"
+                let root = Entity()
+                root.name = "thingRoot:\(t.id)"
+                root.addChild(board)
+                worldRoot.addChild(root)
+                thingEntities[t.id] = (root, board, key, 0)
+                continue
+            }
             guard let composed = ThingArt.composed(look: t.look, behavior: ts.behavior, loader: alignImageLoader),
                   let cg = composed.image.cgImage,
                   let texture = try? TextureResource.generate(from: cg, options: .init(semantic: .color)) else { continue }
@@ -1273,9 +1289,21 @@ extension ARController {
         for (id, e) in thingEntities {
             guard let ts = thingStates[id] else { continue }
             let vis = ts.behavior.effectiveVisibility
-            let shown = ts.capturedIn == nil && (captureSide.map { vis.inPhoto($0) } ?? (mode == .make ? vis != .hidden : vis.onScreen))
+            let shown = ts.capturedIn == nil && (capturing ? vis.inPhoto : (mode == .make ? vis != .hidden : vis.onScreen))
+            // 画面には出ない物（写真だけ）は、遊ぶとき、その場所にいつもの光を出す（撮る瞬間は消す）
+            if let light = thingLights[id] {
+                let lit = mode == .play && !capturing && ts.capturedIn == nil && vis == .photoOnly
+                light.isEnabled = lit
+                if lit {
+                    if ts.behavior.route == nil, let a = anchorEntities[ts.place] {
+                        light.position = a.position(relativeTo: nil) + [0, 0.06, 0]
+                    } else if let p = ThingMath.position(ts, course: course, at: now) {
+                        light.position = SIMD3(Float(p[0]), Float(p[1]) + 0.06, Float(p[2]))
+                    }
+                }
+            }
             var blinkOff = false
-            if ts.behavior.effectiveMotion == .blink { blinkOff = Int(now * 2) % 2 == 1 && captureSide == nil }
+            if ts.behavior.effectiveMotion == .blink { blinkOff = Int(now * 2) % 2 == 1 && !capturing }
             e.root.isEnabled = shown && !blinkOff
             guard e.root.isEnabled else { continue }
             var pos: SIMD3<Float>
@@ -1316,7 +1344,7 @@ extension ARController {
         // そろう絵の破片の写り方
         for (id, a) in alignEntities {
             let vis = a.art.visibility ?? .normal
-            a.entity.isEnabled = captureSide.map { vis.inPhoto($0) } ?? (mode == .make || vis.onScreen)
+            a.entity.isEnabled = capturing ? vis.inPhoto : (mode == .make || vis.onScreen)
             _ = id
         }
     }
@@ -1335,48 +1363,9 @@ extension ARController {
 
     // MARK: 視線
 
-    /// 顔の向きから、画面を見ているかを決める（顔が画面の方を ★30° 以内で向いていれば見ている）
-    fileprivate func updateWatching(_ anchors: [ARAnchor], camera: simd_float4x4) {
-        guard runConfig?.userFaceTrackingEnabled == true else {
-            watchingScreen = nil
-            return
-        }
-        guard let face = anchors.compactMap({ $0 as? ARFaceAnchor }).first, face.isTracked else {
-            watchingScreen = false
-            return
-        }
-        let facePos = face.transform.translation
-        let faceForward = simd_normalize(SIMD3(face.transform.columns.2.x, face.transform.columns.2.y, face.transform.columns.2.z))
-        watchingScreen = Self.angleDeg(faceForward, camera.translation - facePos) < 30
-    }
-
     /// 今のスマホの位置と向き（視線の判定に使う。1 秒に ★5 回、遊ぶ画面が送る）
     func currentPose() -> PoseSample? {
-        guard tracking == .normal, !pausedForFrontCamera, let s = currentShot() else { return nil }
-        return PoseSample(position: s.position, orientation: s.orientation, fovDeg: s.fovDeg, aspect: s.aspect, watching: watchingScreen)
-    }
-
-    // MARK: 内カメ（作り方 A：AR を止めて内カメで撮り、再開する）
-
-    func pauseForFrontCamera() {
-        guard isSupported, !pausedForFrontCamera else { return }
-        pausedForFrontCamera = true
-        arView.session.pause()
-    }
-
-    func resumeAfterFrontCamera() {
-        guard pausedForFrontCamera else { return }
-        pausedForFrontCamera = false
-        if let runConfig { arView.session.run(runConfig, options: []) }
-    }
-
-    /// 物の今の位置（内カメの写真に描き足すのに使う）
-    func thingWorldPosition(_ id: String, at elapsed: Double) -> [Double]? {
-        guard let course, let ts = thingStates[id] else { return nil }
-        if ts.behavior.route == nil, let a = anchorEntities[ts.place] {
-            let p = a.position(relativeTo: nil)
-            return [Double(p.x), Double(p.y), Double(p.z)]
-        }
-        return ThingMath.position(ts, course: course, at: elapsed)
+        guard tracking == .normal, let s = currentShot() else { return nil }
+        return PoseSample(position: s.position, orientation: s.orientation, fovDeg: s.fovDeg, aspect: s.aspect)
     }
 }

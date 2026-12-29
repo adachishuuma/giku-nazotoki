@@ -87,9 +87,6 @@ struct CourseDetailsView: View {
                     Stepper("フィルム：\(film) 枚", value: Binding(
                         get: { film }, set: { v in model.update { c in var s = c.camera ?? CameraSettings(); s.film = v; c.camera = s } }), in: 1...99)
                 }
-                Toggle("内カメで撮れる", isOn: Binding(
-                    get: { cam.front ?? true },
-                    set: { on in model.update { c in var s = c.camera ?? CameraSettings(); s.front = on; c.camera = s } }))
                 Stepper("写る距離：\(String(format: "%.1f", cam.photoDistance ?? PhotoMath.maxDistance))m", value: Binding(
                     get: { cam.photoDistance ?? PhotoMath.maxDistance },
                     set: { v in model.update { c in var s = c.camera ?? CameraSettings(); s.photoDistance = v; c.camera = s } }),
@@ -97,7 +94,7 @@ struct CourseDetailsView: View {
             } header: {
                 Text("カメラ")
             } footer: {
-                Text("フィルムを決めないと無制限（写真は 30 枚まで残せる）。写真を消してもフィルムは戻りません。")
+                Text("カメラは、どのコースでもはじめから持っています（遊ぶ画面の下のバーの「📷 カメラ」）。フィルムを決めないと無制限（写真は 30 枚まで残せる）。写真を消してもフィルムは戻りません。")
             }
         }
         .navigationTitle("くわしい設定")

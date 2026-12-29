@@ -324,7 +324,8 @@ struct InventorySheet: View {
     var body: some View {
         // 写真も持ち物に入っているが、持ち物の一覧には出さない（写真タブで見る）
         let photoIDs = Set(vm.photos.map(\.id))
-        let items = vm.state.inventory.filter { !photoIDs.contains($0) }
+        // カメラは、どのコースでもはじめから持っている。持ち物の一覧ではなく、上のボタンで出す
+        let items = vm.state.inventory.filter { !photoIDs.contains($0) && $0 != cameraItemID }
         ScrollView {
             VStack(alignment: .leading, spacing: 16) {
                 HStack {
@@ -368,6 +369,17 @@ struct InventorySheet: View {
     }
 
     @ViewBuilder private func itemsPage(_ items: [String]) -> some View {
+                Button {
+                    vm.enterCamera()
+                } label: {
+                    Label("📷 カメラで撮る", systemImage: "camera.fill")
+                        .labelStyle(.titleOnly)
+                        .font(.system(size: 17, weight: .bold))
+                        .frame(maxWidth: .infinity, minHeight: 48)
+                        .background(Color(.systemGray5), in: RoundedRectangle(cornerRadius: 10))
+                }
+                .buttonStyle(.plain)
+                .accessibilityLabel("カメラで撮る")
                 if items.isEmpty {
                     Text("まだ何も持っていない").foregroundStyle(.secondary)
                 }

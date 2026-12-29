@@ -216,6 +216,8 @@ extension Trigger: Codable {
                                 zoomed: try c.decodeIfPresent(Bool.self, forKey: .zoomed) ?? false)
         case "gazeStart": self = .gazeStart(target: try s(.target))
         case "gazeEnd": self = .gazeEnd(target: try s(.target))
+        // 前の版の「内カメに写った」は「見た瞬間」として読む（内カメはなくした：2026-12-29）
+        case "frontSeen": self = .gazeStart(target: try s(.target))
         case "unwatched": self = .unwatched(target: try s(.target), seconds: try d(.seconds))
         case "aligned": self = .aligned(art: try s(.art))
         case "speak": self = .speak(words: try c.decode([String].self, forKey: .words))
@@ -328,8 +330,6 @@ public indirect enum Condition: Equatable, Sendable {
     case outOfView(target: String)
     /// 今その物・置き場所の方向を向いている（ずれ angle 以内。なしなら ★30°。M8）
     case facing(target: String, angle: Double?)
-    /// 遊ぶ人が画面を見ている（★機種による。分からなければ満たさない。M8）
-    case watchingScreen(value: Bool)
     /// 今のできごとが撮ったことで、その写真がそろう絵（art）の視点から撮られた。distance・angle がなければそろう絵の値
     case fromViewpoint(art: String, distance: Double?, angle: Double?)
     /// 部屋の時刻が、この範囲の間
@@ -353,7 +353,6 @@ public indirect enum Condition: Equatable, Sendable {
         case .looking: "looking"
         case .outOfView: "outOfView"
         case .facing: "facing"
-        case .watchingScreen: "watchingScreen"
         case .fromViewpoint: "fromViewpoint"
         case .roomTime: "roomTime"
         case .anyOf: "anyOf"
@@ -399,7 +398,8 @@ extension Condition: Codable {
         case "looking": self = .looking(target: try s(.target))
         case "outOfView": self = .outOfView(target: try s(.target))
         case "facing": self = .facing(target: try s(.target), angle: try c.decodeIfPresent(Double.self, forKey: .angle))
-        case "watchingScreen": self = .watchingScreen(value: try c.decodeIfPresent(Bool.self, forKey: .value) ?? true)
+        // 前の版の「画面を見ている」（内カメで顔を見る）は、いつでも満たす条件として読む（内カメはなくした：2026-12-29）
+        case "watchingScreen": self = .elapsed(op: .ge, seconds: 0)
         case "fromViewpoint":
             self = .fromViewpoint(art: try s(.art), distance: try c.decodeIfPresent(Double.self, forKey: .distance),
                                   angle: try c.decodeIfPresent(Double.self, forKey: .angle))
@@ -451,8 +451,6 @@ extension Condition: Codable {
         case .facing(let t, let angle):
             try c.encode(t, forKey: .target)
             try c.encodeIfPresent(angle, forKey: .angle)
-        case .watchingScreen(let v):
-            try c.encode(v, forKey: .value)
         case .fromViewpoint(let art, let dist, let angle):
             try c.encode(art, forKey: .art)
             try c.encodeIfPresent(dist, forKey: .distance)
@@ -567,6 +565,8 @@ public enum ShowWhat: Equatable, Sendable, Codable {
 
 public enum TextStyle: String, Codable, Sendable {
     case plain, glow, handwritten
+    /// 奥行きのある金色の立体の文字
+    case solid3d
 }
 
 public enum EffectKind: String, Codable, Sendable {

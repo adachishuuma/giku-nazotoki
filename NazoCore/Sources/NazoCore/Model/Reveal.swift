@@ -272,11 +272,13 @@ extension Course {
 
     private mutating func rebuild(_ all: [String: Reveal]) {
         gimmicks.removeAll { Reveal.isTemplateGimmick($0.id) }
+        // 前の版の「内カメで写す」が置いた文字の物も消す（内カメはなくした：2026-12-29）
+        if things != nil { things?.removeAll { Reveal.isTemplateGimmick($0.id) } }
         items.removeAll { Reveal.isTemplateItem($0.id) }
         flags.removeAll { Reveal.isTemplateFlag($0) }
         for q in allQuestions {
             guard var r = all[q.id] else {
-                // なくした出し方（虫眼鏡など）で隠れたままの謎は、出せなくなってしまうので最初から出す
+                // 出し方を読めなくなった謎（なくした虫眼鏡・前の版の「内カメで写す」など）は、最初から出す（出す仕掛けがないと詰むため）
                 if q.appearsWhen == "show:\(q.id)" { setAppearsWhen(nil, for: q.id) }
                 continue
             }

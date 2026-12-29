@@ -113,17 +113,7 @@ struct PlayRootView: View {
                     .ignoresSafeArea()
                     // カメラのアップ：画面の真ん中を大きく見せる（撮る写真も同じ範囲になる）
                     .scaleEffect(vm.cameraMode ? vm.zoom : 1)
-                if vm.cameraMode && vm.cameraSide == .front {
-                    // 内カメ：AR を止めて内カメの映像を映す（鏡のように見せる）
-                    Group {
-                        if vm.frontLive {
-                            FrontCameraPreview(session: vm.frontCamera.session)
-                        } else {
-                            Color.black
-                        }
-                    }
-                    .ignoresSafeArea()
-                } else if vm.cameraMode {
+                if vm.cameraMode {
                     // 2 本指で広げる・つまむとアップ・もどす（カメラモードでは部屋の物は反応しないので、上にかぶせてよい）
                     ZoomPinchLayer(vm: vm)
                 }

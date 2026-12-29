@@ -320,7 +320,6 @@ extension Course {
     /// 写る距離の上限（m）
     public var photoDistance: Double { camera?.photoDistance ?? PhotoMath.maxDistance }
     /// 内カメで撮れるか
-    public var frontCameraEnabled: Bool { camera?.front ?? true }
     public func turn(_ id: String) -> Turn? { turns.first { $0.id == id } }
     public func gimmick(_ id: String) -> Gimmick? { gimmicks.first { $0.id == id } }
 

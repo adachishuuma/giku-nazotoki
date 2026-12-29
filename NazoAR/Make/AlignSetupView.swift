@@ -242,23 +242,10 @@ struct AlignSetupView: View {
             c.places[i].transform = transform
             if c.places[i].align == nil { c.places[i].align = AlignArt(text: text, seed: Int.random(in: 1...9999)) }
         }
-        ensureCamera()
         ar.setCourse(model.course)
         if ar.isSupported { ar.placeViewpoint(id: id, transform: transform) }
         flash("✓ 視点にしました")
         step = 2
-    }
-
-    /// 写真を使うので、カメラのアイテムと、はじめに渡す仕掛けを用意する
-    private func ensureCamera() {
-        model.update { c in
-            if c.item(cameraItemID) == nil { c.items.append(ItemDef(id: cameraItemID, name: "カメラ", icon: "📷")) }
-            let given = (c.gimmicks.flatMap(\.actions) + c.turns.flatMap(\.onSolved)).contains(.give(item: cameraItemID))
-            if !given {
-                c.gimmicks.append(Gimmick(id: "g_camera", title: "カメラを持って始める", trigger: .start,
-                                          actions: [.give(item: cameraItemID), .message(text: "カメラを 手に入れた")]))
-            }
-        }
     }
 
     private func addGimmick() {

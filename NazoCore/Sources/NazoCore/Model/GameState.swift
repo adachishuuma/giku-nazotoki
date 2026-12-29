@@ -106,7 +106,8 @@ public struct GameState: Codable, Equatable, Sendable {
     }
 
     public func isSolved(_ id: String) -> Bool { solved.contains(id) }
-    public func has(_ item: String) -> Bool { inventory.contains(item) }
+    /// カメラは、どのコースでもはじめから持っている（渡す仕掛けは要らない）
+    public func has(_ item: String) -> Bool { item == cameraItemID || inventory.contains(item) }
     public func flag(_ name: String) -> Bool { flags[name] ?? false }
     public var allPhotos: [PhotoRecord] { photos ?? [] }
     public func photo(_ id: String) -> PhotoRecord? { photos?.first { $0.id == id } }
