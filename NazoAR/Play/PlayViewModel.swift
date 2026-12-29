@@ -77,8 +77,10 @@ final class PlayViewModel {
     /// 部屋の物に使うために持っているアイテム
     /// ブラックライトで謎が浮かんだ回数。変わるたびに、画面を紫に光らせる
     var uvFlash = 0
-    /// 空中ペンで画面に描いた線（2D。画面の座標）
-    var penStrokes: [[CGPoint]] = []
+    /// 空中ペンで描いた線。部屋の中の位置で覚え、画面には毎回 2D で描き直す（スマホを動かしても、描いた所に残る）
+    var penStrokes: [[SIMD3<Float>]] = []
+    /// 今描いている線の深さ（カメラから m）
+    @ObservationIgnored private var penDepth: Float = 1
     /// 空中ペンで光を結べた（線を金色に光らせて残す）
     var penSuccess = false
     /// 描いた線を消す予約を、新しく描いたら取り消すための番号
@@ -312,12 +314,12 @@ final class PlayViewModel {
                     // 空中ペンで描いた線を金色にして残す。タップで結んだときは、光と光を 2D の線でつなぐ
                     penFadeID += 1
                     if penStrokes.isEmpty {
-                        var points = places.compactMap { ar.screenPoint(of: $0) }
+                        var points = places.compactMap { ar.worldPosition(of: $0) }
                         if close, let first = points.first { points.append(first) }
                         if points.count > 1 { penStrokes = [points] }
                     }
                     withAnimation(.easeOut(duration: 0.3)) { penSuccess = true }
-                    schedulePenFade(after: 6)
+                    schedulePenFade(after: 12)
                     enqueueBanner("謎を置いていた場所が、光る線でつながった…")
                 case .nextTurn:
                     if let t = state.currentTurn, let turn = course.turn(t) {
@@ -576,18 +578,20 @@ final class PlayViewModel {
             penStrokes = []
         }
         penTouched = []
-        penStrokes.append([point])
+        penDepth = ar.penDepth(near: point)
+        guard let p = ar.worldPoint(screen: point, depth: penDepth) else { return }
+        penStrokes.append([p])
         penTouch(at: point)
     }
 
     func penMoved(to point: CGPoint) {
-        guard !penStrokes.isEmpty else { return }
-        penStrokes[penStrokes.count - 1].append(point)
+        guard !penStrokes.isEmpty, let p = ar.worldPoint(screen: point, depth: penDepth) else { return }
+        penStrokes[penStrokes.count - 1].append(p)
         penTouch(at: point)
     }
 
     func penEnded() {
-        if !penSuccess { schedulePenFade(after: 2.5) }
+        if !penSuccess { schedulePenFade(after: 8) }
     }
 
     func clearPen() {

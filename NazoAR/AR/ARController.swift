@@ -816,6 +816,41 @@ final class ARController {
         return arView.project(a.position(relativeTo: nil))
     }
 
+    // MARK: 空中ペンの線（部屋の中の位置で覚えて、画面には 2D で描く）
+
+    /// 置き場所の、部屋の中の位置
+    func worldPosition(of id: String) -> SIMD3<Float>? {
+        guard let a = anchorEntities[id], a.isEnabled else { return nil }
+        return a.position(relativeTo: nil)
+    }
+
+    /// 画面の点から、カメラの前 depth m の部屋の中の位置
+    func worldPoint(screen point: CGPoint, depth: Float) -> SIMD3<Float>? {
+        guard let ray = arView.ray(through: point) else { return nil }
+        return ray.origin + simd_normalize(ray.direction) * depth
+    }
+
+    /// 線を描く深さ：指の近くに置き場所があれば、その光と同じ深さ。なければ 1m（★仮）
+    func penDepth(near point: CGPoint) -> Float {
+        let cam = arView.cameraTransform
+        let forward = cam.rotation.act([0, 0, -1])
+        let near = anchorEntities.values.compactMap { a -> (CGFloat, Float)? in
+            guard a.isEnabled else { return nil }
+            let p = a.position(relativeTo: nil)
+            let d = simd_dot(p - cam.translation, forward)
+            guard d > 0.1, let s = arView.project(p) else { return nil }
+            return (hypot(s.x - point.x, s.y - point.y), d)
+        }.filter { $0.0 < 160 }.min { $0.0 < $1.0 }
+        return near?.1 ?? 1.0
+    }
+
+    /// 部屋の中の位置を、今の画面の点にする。カメラの後ろなら nil
+    func project(world p: SIMD3<Float>) -> CGPoint? {
+        let cam = arView.cameraTransform
+        guard simd_dot(p - cam.translation, cam.rotation.act([0, 0, -1])) > 0.05 else { return nil }
+        return arView.project(p)
+    }
+
     // MARK: 遊ぶときに出す物
 
     /// 遊びの状態から、AR の中の物をそろえる（何度呼んでもよい）

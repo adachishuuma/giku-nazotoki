@@ -657,18 +657,30 @@ struct PenCanvas: View {
 
     var body: some View {
         let color = vm.penSuccess ? PlayStyle.gold : Color(red: 0.6, green: 0.95, blue: 1)
+        // 毎フレーム、部屋の中の位置から画面の位置を計算し直す（線が描いた所に留まる）
+        TimelineView(.animation(paused: vm.penStrokes.isEmpty)) { _ in
         Canvas { ctx, _ in
             for stroke in vm.penStrokes where !stroke.isEmpty {
+                let points = stroke.map { vm.ar.project(world: $0) }
                 var path = Path()
-                path.move(to: stroke[0])
-                for p in stroke.dropFirst() { path.addLine(to: p) }
-                if stroke.count == 1 { path.addEllipse(in: CGRect(x: stroke[0].x - 3, y: stroke[0].y - 3, width: 6, height: 6)) }
+                var pen = false
+                // カメラの後ろに回った所は描かない（線を切る）
+                for p in points {
+                    if let p {
+                        if pen { path.addLine(to: p) } else { path.move(to: p) }
+                        pen = true
+                    } else {
+                        pen = false
+                    }
+                }
+                if stroke.count == 1, let p = points[0] { path.addEllipse(in: CGRect(x: p.x - 3, y: p.y - 3, width: 6, height: 6)) }
                 let style = StrokeStyle(lineWidth: 6, lineCap: .round, lineJoin: .round)
                 // にじんだ光 → 白い芯
                 ctx.stroke(path, with: .color(color.opacity(0.35)), style: StrokeStyle(lineWidth: 18, lineCap: .round, lineJoin: .round))
                 ctx.stroke(path, with: .color(color), style: style)
                 ctx.stroke(path, with: .color(.white.opacity(0.9)), style: StrokeStyle(lineWidth: 2, lineCap: .round, lineJoin: .round))
             }
+        }
         }
         .shadow(color: color.opacity(0.8), radius: 8)
         .ignoresSafeArea()

@@ -35,7 +35,7 @@ final class CourseStore {
         reload()
         replaceOutdatedSample()
         upgradeSample()
-        if courses.isEmpty, let sample = try? CourseIO.loadSampleCourse() {
+        if courses.isEmpty, !FileManager.default.fileExists(atPath: sampleDeletedMark.path), let sample = try? CourseIO.loadSampleCourse() {
             try? save(sample)
         }
         // 見本コースは手順を終えたものとして、最初から作る画面を出す
@@ -120,10 +120,33 @@ final class CourseStore {
         reload()
     }
 
-    func delete(_ id: String) {
-        try? FileManager.default.removeItem(at: folder(id))
+    /// コースを消す。消せなかったら、そのわけを返す
+    @discardableResult
+    func delete(_ id: String) -> String? {
+        var failure: String?
+        do {
+            if FileManager.default.fileExists(atPath: folder(id).path) {
+                try FileManager.default.removeItem(at: folder(id))
+            }
+        } catch {
+            // 中のファイルを 1 つずつ消してから、もう一度
+            let files = (try? FileManager.default.contentsOfDirectory(at: folder(id), includingPropertiesForKeys: nil)) ?? []
+            files.forEach { try? FileManager.default.removeItem(at: $0) }
+            if (try? FileManager.default.removeItem(at: folder(id))) == nil,
+               FileManager.default.fileExists(atPath: folder(id).appendingPathComponent("course.json").path) {
+                failure = "iPhone の空き容量を確かめて、もう一度試してね"
+            }
+        }
+        // 見本を消したら、次に開いたときに また作らない
+        if let sample = try? CourseIO.loadSampleCourse(), sample.id == id {
+            try? Data().write(to: sampleDeletedMark)
+        }
         reload()
+        return failure
     }
+
+    /// 見本コースを消した印
+    private var sampleDeletedMark: URL { root.appendingPathComponent(".sample-deleted") }
 
     func course(_ id: String) -> Course? { courses.first { $0.id == id } }
 
