@@ -24,37 +24,23 @@ func thing(_ id: String, at place: String, _ v: ThingVisibility = .normal, route
     Thing(id: id, label: id, look: ThingLook(asset: "ghost"), place: place, behavior: ThingBehavior(visibility: v, route: route))
 }
 
-/// 内カメで撮った写真（スマホは yaw の向き。内カメはその反対を写す）
-func selfie(at pos: [Double], yaw: Double) -> PhotoShot {
-    var s = shot(at: pos, yaw: yaw)
-    s.camera = .front
-    return s
-}
-
-@Suite("物：写り方と内カメ")
+@Suite("物：写り方")
 struct ThingVisibilityTests {
-    @Test("写り方ごとに、外カメ・内カメの写真に写るか", arguments: [
-        (ThingVisibility.normal, true, true), (.screenOnly, false, false), (.photoOnly, true, true),
-        (.backOnly, true, false), (.frontOnly, false, true), (.hidden, false, false),
+    @Test("写り方ごとに、写真に写るか", arguments: [
+        (ThingVisibility.normal, true), (.screenOnly, false), (.photoOnly, true), (.hidden, false),
     ])
-    func modes(v: ThingVisibility, back: Bool, front: Bool) {
+    func modes(v: ThingVisibility, inPhoto: Bool) {
         var p = Player(thingCourse(things: [thing("t", at: "p1", v)]))
         p.send(.start)
-        // 外カメ：p1 の方を向く。内カメ：p1 に背を向ける
         p.send(.photo(shot(at: [0, 1, 0], yaw: 0)))
-        #expect((p.state.allPhotos.last?.things?.contains("t") == true) == back)
-        p.send(.photo(selfie(at: [0, 1, 0], yaw: 180)))
-        #expect((p.state.allPhotos.last?.things?.contains("t") == true) == front)
-        #expect(p.state.allPhotos.last?.camera == .front)
+        #expect((p.state.allPhotos.last?.things?.contains("t") == true) == inPhoto)
     }
 
-    @Test("内カメは反対の向きを写す（後ろの置き場所が写り、前は写らない）")
-    func frontIsOpposite() {
-        var p = Player(thingCourse())
-        p.send(.start)
-        p.send(.photo(selfie(at: [0, 1, 0], yaw: 0)))
-        let r = p.state.allPhotos.last!
-        #expect(r.places.contains("p2") && !r.places.contains("p1"))
+    @Test("前の版の「外カメだけ」はふつう、「内カメだけ」は写真だけとして読む")
+    func oldVisibility() throws {
+        let back = try JSONDecoder().decode(ThingVisibility.self, from: Data(#""backOnly""#.utf8))
+        let front = try JSONDecoder().decode(ThingVisibility.self, from: Data(#""frontOnly""#.utf8))
+        #expect(back == .normal && front == .photoOnly)
     }
 
     @Test("写る距離はコースの設定で変えられる")
@@ -83,12 +69,10 @@ struct ThingVisibilityTests {
         #expect(!p.state.has("photo_1") && p.state.photo("photo_1") == nil)
     }
 
-    @Test("フィルムが残っていないと撮れない。内カメが使えないコースでは内カメで撮れない")
-    func filmAndFront() {
-        var p = Player(thingCourse(camera: CameraSettings(film: 1, front: false)))
+    @Test("フィルムが残っていないと撮れない")
+    func film() {
+        var p = Player(thingCourse(camera: CameraSettings(film: 1)))
         p.send(.start)
-        p.send(.photo(selfie(at: [0, 1, 0], yaw: 0)))
-        #expect(p.state.allPhotos.isEmpty)
         p.send(.photo(shot(at: [0, 1, 0], yaw: 0)))
         #expect(p.state.allPhotos.count == 1 && p.state.filmLeft(in: p.engine.course) == 0)
         p.send(.photo(shot(at: [0, 1, 0], yaw: 0)))
@@ -109,7 +93,7 @@ struct ThingVisibilityTests {
 
 @Suite("写真の絞り込み")
 struct PhotoFilterTests {
-    @Test("撮った：何が写った・どのカメラ・どこから（視点・近く）・顔・見ていない・何枚目")
+    @Test("撮った：何が写った・どこから（視点・近く）・何枚目")
     func filters() {
         func fires(_ f: PhotoFilter, _ s: PhotoShot, before: [PhotoShot] = []) -> Bool {
             var p = Player(thingCourse(things: [thing("t", at: "p2")],
@@ -122,21 +106,12 @@ struct PhotoFilterTests {
         let back = shot(at: [0, 1, 0], yaw: 0)
         #expect(fires(["p1"], back))
         #expect(!fires(["p2"], back))
-        #expect(fires(PhotoFilter(shows: ["t"], camera: .front), selfie(at: [0, 1, 0], yaw: 0)))
-        #expect(!fires(PhotoFilter(camera: .front), back))
+        #expect(fires(PhotoFilter(shows: ["t"]), shot(at: [0, 1, 0], yaw: 180)))
+        #expect(!fires(PhotoFilter(shows: ["t"]), back))
         #expect(fires(PhotoFilter(from: "v"), back))
         #expect(!fires(PhotoFilter(from: "v"), shot(at: [0.5, 1, 0], yaw: 0)))
         #expect(fires(PhotoFilter(near: "p3", nearDistance: 1), shot(at: [1.5, 1, 0], yaw: 0)))
         #expect(!fires(PhotoFilter(near: "p3", nearDistance: 1), back))
-        var face = selfie(at: [0, 1, 0], yaw: 0)
-        face.face = true
-        #expect(fires(PhotoFilter(face: true), face))
-        #expect(!fires(PhotoFilter(face: true), selfie(at: [0, 1, 0], yaw: 0)))
-        var away = back
-        away.watching = false
-        #expect(fires(PhotoFilter(notWatching: true), away))
-        // 分からない（機種が対応していない）ときは「見ていない」にしない
-        #expect(!fires(PhotoFilter(notWatching: true), back))
         #expect(fires(PhotoFilter(index: 2), back, before: [back]))
         #expect(!fires(PhotoFilter(index: 2), back))
     }
@@ -144,34 +119,34 @@ struct PhotoFilterTests {
     @Test("こんな写真を持っている：持ち物から外した写真は数えない")
     func hasPhoto() {
         let g = Gimmick(id: "g", title: "g", trigger: .tap(target: "p3"),
-                        conditions: [.hasPhoto(targets: [], filter: PhotoFilter(shows: ["p2"], camera: .front))], actions: [.give(item: "a")])
+                        conditions: [.hasPhoto(targets: [], filter: PhotoFilter(shows: ["p2"]))], actions: [.give(item: "a")])
         let take = Gimmick(id: "tk", title: "取る", trigger: .tap(target: "p1"), actions: [.take(item: "photo_2")])
         var p = Player(thingCourse(gimmicks: [g, take]))
         p.send(.start)
-        p.send(.photo(shot(at: [0, 1, 0], yaw: 180)))  // 外カメで後ろ：カメラが違う
+        p.send(.photo(shot(at: [0, 1, 0], yaw: 0)))  // 前：p2 は写らない
         p.send(.tap(target: "p3"))
         #expect(!p.state.has("a"))
-        p.send(.photo(selfie(at: [0, 1, 0], yaw: 0)))
+        p.send(.photo(shot(at: [0, 1, 0], yaw: 180)))
         p.send(.tap(target: "p1"))  // photo_2 を取る
         p.send(.tap(target: "p3"))
         #expect(!p.state.has("a"))
-        p.send(.photo(selfie(at: [0, 1, 0], yaw: 0)))
+        p.send(.photo(shot(at: [0, 1, 0], yaw: 180)))
         p.send(.tap(target: "p3"))
         #expect(p.state.has("a"))
     }
 
     @Test("写真を部屋の物に使う・合わせる台で写真の中身で合わせる")
     func useAndCombine() {
-        let use = Gimmick(id: "u", title: "使う", trigger: .use(item: "", target: "p3", photo: PhotoFilter(camera: .front)), actions: [.give(item: "a")])
+        let use = Gimmick(id: "u", title: "使う", trigger: .use(item: "", target: "p3", photo: PhotoFilter(shows: ["p2"])), actions: [.give(item: "a")])
         let comb = Gimmick(id: "c", title: "合わせる",
-                           trigger: .combine(items: [], ordered: true, photos: [PhotoFilter(shows: ["p1"]), PhotoFilter(camera: .front)]),
+                           trigger: .combine(items: [], ordered: true, photos: [PhotoFilter(shows: ["p1"]), PhotoFilter(shows: ["p2"])]),
                            actions: [.setFlag(flag: "f", value: true)])
         var c = thingCourse(gimmicks: [use, comb])
         c.flags = ["f"]
         var p = Player(c)
         p.send(.start)
         p.send(.photo(shot(at: [0, 1, 0], yaw: 0)))   // photo_1 外カメ・前
-        p.send(.photo(selfie(at: [0, 1, 0], yaw: 0)))  // photo_2 内カメ
+        p.send(.photo(shot(at: [0, 1, 0], yaw: 180)))  // photo_2 後ろ
         p.send(.use(item: "photo_1", target: "p3"))
         #expect(!p.state.has("a"))
         p.send(.use(item: "photo_2", target: "p3"))
@@ -258,7 +233,7 @@ struct GazeTests {
         #expect(p.state.counters["c"] == 3)
     }
 
-    @Test("見ている・視界の外・この方向を向いている・画面を見ている")
+    @Test("見ている・視界の外・この方向を向いている")
     func conditions() {
         func ok(_ cond: Condition, _ pose: PoseSample?) -> Bool {
             var p = Player(thingCourse(gimmicks: [Gimmick(id: "g", title: "g", trigger: .tap(target: "p3"), conditions: [cond], actions: [.give(item: "a")])]))
@@ -275,11 +250,6 @@ struct GazeTests {
         let side = PoseSample(position: [0, 1, 0], orientation: Quat.yaw(25).array)
         #expect(ok(.facing(target: "p1", angle: nil), side))
         #expect(!ok(.facing(target: "p1", angle: 20), side))
-        var watching = front
-        watching.watching = true
-        #expect(ok(.watchingScreen(value: true), watching))
-        #expect(!ok(.watchingScreen(value: true), front))  // 機種が対応していない
-        #expect(!ok(.watchingScreen(value: false), front))
     }
 }
 
@@ -363,19 +333,19 @@ struct ThingBehaviorTests {
     @Test("物・部品・写真の絞り込みは JSON で行き来できる")
     func coding() throws {
         let t = Thing(id: "t", label: "猫", look: ThingLook(asset: "cat", text: "なな"), place: "p1", size: 0.4,
-                      behavior: ThingBehavior(visibility: .frontOnly, mirror: .mirrored, motion: .float, facing: .place, facingPlace: "p2",
+                      behavior: ThingBehavior(visibility: .photoOnly, motion: .float, facing: .place, facingPlace: "p2",
                                               speech: "にゃ", holdItem: "a", holdText: "札", route: ThingRoute(places: ["p1", "p2"], speed: 0.5, loop: true)))
         #expect(try JSONDecoder().decode(Thing.self, from: JSONEncoder().encode(t)) == t)
-        let f = PhotoFilter(shows: ["t"], from: "v", near: "p1", nearDistance: 2, camera: .front, face: true, notWatching: true, index: 3, tag: "x", preset: "pp")
+        let f = PhotoFilter(shows: ["t"], from: "v", near: "p1", nearDistance: 2, index: 3, tag: "x", preset: "pp")
         #expect(try JSONDecoder().decode(PhotoFilter.self, from: JSONEncoder().encode(f)) == f)
         // 写っている物だけの絞り込みは、M7 と同じ文字の配列
         #expect(String(data: try JSONEncoder().encode(PhotoFilter(shows: ["p1"])), encoding: .utf8) == "[\"p1\"]")
-        let triggers: [Trigger] = [.photo(targets: ["t"], filter: PhotoFilter(camera: .front)), .photoOpened(filter: ["t"], zoomed: true),
+        let triggers: [Trigger] = [.photo(targets: ["t"], filter: PhotoFilter(from: "v")), .photoOpened(filter: ["t"], zoomed: true),
                                    .gazeStart(target: "t"), .gazeEnd(target: "p1"), .unwatched(target: "t", seconds: 3),
-                                   .use(item: "", target: "p1", photo: ["t"]), .combine(items: [], ordered: true, photos: [["p1"], PhotoFilter(camera: .front)])]
+                                   .use(item: "", target: "p1", photo: ["t"]), .combine(items: [], ordered: true, photos: [["p1"], PhotoFilter(index: 2)])]
         for x in triggers { #expect(try JSONDecoder().decode(Trigger.self, from: JSONEncoder().encode(x)) == x) }
-        let conds: [Condition] = [.hasPhoto(targets: ["t"], filter: PhotoFilter(face: true)), .looking(target: "t"), .outOfView(target: "p1"),
-                                  .facing(target: "t", angle: 20), .watchingScreen(value: false)]
+        let conds: [Condition] = [.hasPhoto(targets: ["t"], filter: PhotoFilter(near: "p1")), .looking(target: "t"), .outOfView(target: "p1"),
+                                  .facing(target: "t", angle: 20)]
         for x in conds { #expect(try JSONDecoder().decode(Condition.self, from: JSONEncoder().encode(x)) == x) }
         let acts: [Action] = [.setVisibility(thing: "t", visibility: .hidden), .moveThing(thing: "t", to: .path, places: ["p1", "p2"], distance: 1, speed: 0.2, loop: true),
                               .faceThing(thing: "t", facing: .player, place: nil), .setMotion(thing: "t", motion: .blink), .speak(thing: "t", text: "やあ"),
@@ -389,22 +359,16 @@ struct ThingBehaviorTests {
 struct ThingValidatorTests {
     func errors(_ c: Course) -> [String] { Validator.validate(c).errors.map(\.message) }
 
-    @Test("内カメだけの物があるのに内カメが使えない・写り方のせいで撮れない物はエラー")
-    func frontAndUnphotographable() {
+    @Test("写り方のせいで撮れない物はエラー")
+    func unphotographable() {
         let g = Gimmick(id: "g", title: "撮る", trigger: .photo(targets: ["t"]), actions: [.solve(question: "q1")])
-        let ok = thingCourse(things: [thing("t", at: "p1", .frontOnly)], gimmicks: [g])
-        #expect(!errors(ok).contains { $0.contains("内カメ") || $0.contains("写りません") })
-        var noFront = ok
-        noFront.camera = CameraSettings(front: false)
-        #expect(errors(noFront).contains { $0.contains("内カメが使えません") })
+        let ok = thingCourse(things: [thing("t", at: "p1", .photoOnly)], gimmicks: [g])
+        #expect(!errors(ok).contains { $0.contains("写りません") })
         let screen = thingCourse(things: [thing("t", at: "p1", .screenOnly)], gimmicks: [g])
         #expect(errors(screen).contains { $0.contains("写りません") })
-        let wrong = thingCourse(things: [thing("t", at: "p1", .backOnly)],
-                                gimmicks: [Gimmick(id: "g", title: "撮る", trigger: .photo(targets: ["t"], filter: PhotoFilter(camera: .front)), actions: [.solve(question: "q1")])])
-        #expect(errors(wrong).contains { $0.contains("写りません") })
     }
 
-    @Test("閉じ込めたのに放す所がない・フィルムが足りない・カメラも写真も手に入らない")
+    @Test("閉じ込めたのに放す所がない・フィルムが足りない・カメラを渡さなくてもよい")
     func captureFilmCamera() {
         let cap = Gimmick(id: "cap", title: "閉じ込める", trigger: .photo(targets: ["t"]), actions: [.capture(thing: "t")])
         let c = thingCourse(things: [thing("t", at: "p1")], gimmicks: [cap])
@@ -418,7 +382,7 @@ struct ThingValidatorTests {
         var noCam = both
         noCam.camera = nil
         noCam.gimmicks.removeAll { $0.id == "g_cam" }
-        #expect(errors(noCam).contains { $0.contains("カメラ") })
+        #expect(!errors(noCam).contains { $0.contains("カメラ") })
     }
 
     @Test("物の値の範囲と参照（素材・大きさ・速さ・フィルム・写る距離・知らない物）")
@@ -436,15 +400,29 @@ struct ThingValidatorTests {
         }
     }
 
-    @Test("見本の物・視線の部品は詰みのチェックで通れる（内カメの撮影・閉じ込め・見ていない）")
+    @Test("見本の物・視線の部品は詰みのチェックで通れる（写真だけの物・見ていない）")
     func reachability() {
-        let shy = Gimmick(id: "s", title: "内カメ", trigger: .photo(targets: ["t"], filter: PhotoFilter(camera: .front)), actions: [.give(item: "a")])
+        let shy = Gimmick(id: "s", title: "写真", trigger: .photo(targets: ["t"]), actions: [.give(item: "a")])
         let watch = Gimmick(id: "w", title: "見ない", trigger: .unwatched(target: "t", seconds: 3), conditions: [.has(item: "a"), .outOfView(target: "t")],
                             actions: [.solve(question: "q1")])
-        var c = thingCourse(things: [thing("t", at: "p2", .frontOnly)], gimmicks: [shy, watch])
+        var c = thingCourse(things: [thing("t", at: "p2", .photoOnly)], gimmicks: [shy, watch])
         c.turns[0].onSolved = [.nextTurn]
         c.finale.place = "p1"
         let r = Validator.validate(c)
         #expect(!r.issues.contains { $0.message.contains("クリアに届きません") }, "\(r.issues.map(\.message))")
+    }
+}
+
+@Suite("3D の文字")
+struct Solid3DTextTests {
+    @Test("文字を出すの見た目 solid3d と、物の素材 text3d を読み書きできる")
+    func coding() throws {
+        let json = #"{"kind":"showText","text":"うしろ","place":"p1","style":"solid3d"}"#
+        let a = try JSONDecoder().decode(Action.self, from: Data(json.utf8))
+        guard case .showText(let text, _, let style, _) = a else { Issue.record("showText でない"); return }
+        #expect(text == "うしろ" && style == .solid3d)
+        let back = try JSONDecoder().decode(Action.self, from: JSONEncoder().encode(a))
+        #expect(back == a)
+        #expect(ThingAsset(rawValue: "text3d")?.label == "3Dの文字")
     }
 }

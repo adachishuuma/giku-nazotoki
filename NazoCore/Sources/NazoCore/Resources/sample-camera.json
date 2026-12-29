@@ -6,7 +6,7 @@
   "timeLimitSec": 1200,
   "flags": [],
   "counters": ["c_doll"],
-  "camera": { "film": 20, "front": true, "photoDistance": 3 },
+  "camera": { "film": 20, "photoDistance": 3 },
   "places": [
     { "id": "p_cat_a", "label": "猫の通り道（はじめ）", "mode": "surface",
       "transform": [1,0,0,0, 0,1,0,0, 0,0,1,0, -1.5,0.15,-1.5,1] },
@@ -39,7 +39,7 @@
     { "id": "t_cat", "label": "部屋を横切る猫", "look": { "asset": "cat" }, "place": "p_cat_a", "size": 0.35,
       "behavior": { "holdText": "なな", "route": { "places": ["p_cat_a", "p_cat_b"], "speed": 0.3, "loop": true } } },
     { "id": "t_shy", "label": "人見知りの文字", "look": { "text": "うしろ" }, "place": "p_window_side", "size": 0.25,
-      "behavior": { "visibility": "frontOnly", "mirror": "readable", "facing": "fixed" } },
+      "behavior": { "visibility": "photoOnly", "facing": "fixed" } },
     { "id": "t_butterfly", "label": "飛んでいる蝶", "look": { "asset": "butterfly" }, "place": "p_air", "size": 0.2,
       "behavior": { "motion": "float", "route": { "places": ["p_air", "p_air2"], "speed": 0.2, "loop": true } } },
     { "id": "t_doll", "label": "目をはなすと動く人形", "look": { "asset": "doll" }, "place": "p_doll", "size": 0.4,
@@ -74,8 +74,8 @@
       "id": "t2", "title": "ターン2",
       "questions": [
         { "id": "q_4", "kind": "gimmick", "title": "人見知りの文字",
-          "prompt": { "text": "この文字は人見知りである。対面だと怖がって出てこないであろう" },
-          "answers": ["うしろ"], "hints": ["窓の横に 何か いるのかも", "背を向けて、内カメで 撮ってみよう"],
+          "prompt": { "text": "この文字は人見知りである。じっと見ても出てこないが、写真には こっそり写るらしい" },
+          "answers": ["うしろ"], "hints": ["窓の横に 何か いるのかも", "窓の横を カメラで 撮ってみよう"],
           "place": "p_window_side", "gimmick": "g_shy" },
         { "id": "q_5", "kind": "gimmick", "title": "迷子の蝶",
           "prompt": { "text": "飛んでいる蝶を 花の所へ つれていこう" },
@@ -128,12 +128,12 @@
         { "kind": "message", "text": "かけらが そろって 文字になった！" }
       ], "repeat": "once", "guide": "正しい場所に 立てば…" },
     { "id": "g_shy", "title": "人見知りの文字を撮る",
-      "trigger": { "kind": "photo", "targets": ["t_shy"], "filter": { "camera": "front" } },
+      "trigger": { "kind": "photo", "targets": ["t_shy"] },
       "actions": [
         { "kind": "tagPhoto", "tag": "答えの印" },
         { "kind": "solve", "question": "q_4" },
         { "kind": "message", "text": "うしろに 何か 写っている…！" }
-      ], "repeat": "once", "guide": "目を合わせると 隠れてしまう" },
+      ], "repeat": "once", "guide": "目では 見えない 何かが いる…" },
     { "id": "g_catch", "title": "蝶を閉じ込める", "trigger": { "kind": "photo", "targets": ["t_butterfly"] },
       "actions": [
         { "kind": "capture", "thing": "t_butterfly" },

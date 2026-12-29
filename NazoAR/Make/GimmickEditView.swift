@@ -27,7 +27,10 @@ struct PartEditing: Identifiable {
 private struct GimmickForm: View {
     var model: EditorModel
     @Binding var gimmick: Gimmick
+    @Environment(ARController.self) private var ar
     @State private var editing: PartEditing?
+    /// 部屋に置いて試している
+    @State private var tryingInRoom = false
     @State private var trial: GimmickTester.Result?
 
     var body: some View {
@@ -118,8 +121,21 @@ private struct GimmickForm: View {
             } footer: {
                 Text("条件を満たした状態で、今すぐ動かしてみます（AR なし）。")
             }
+
+            if ar.isSupported {
+                Section {
+                    Button { tryingInRoom = true } label: {
+                        Label("部屋に置いて試す（AR）", systemImage: "arkit")
+                    }
+                } footer: {
+                    Text("仕掛けが使う物・場所を目の前に置いて、遊ぶ画面で実際に動かしてみます。")
+                }
+            }
         }
         .navigationTitle(gimmick.title)
+        .fullScreenCover(isPresented: $tryingInRoom) {
+            GimmickTryView(gimmick: gimmick, in: model.course) { tryingInRoom = false }
+        }
         .sheet(item: $editing) { e in
             NavigationStack {
                 PartEditorView(family: e.family, object: e.object, course: model.course, isNew: e.isNew,

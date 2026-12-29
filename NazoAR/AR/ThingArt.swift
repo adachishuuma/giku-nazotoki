@@ -16,6 +16,7 @@ enum ThingArt {
         case .key: "🔑"
         case .box: "📦"
         case .chest: "🧰"
+        case .text3d: "🔠"
         }
     }
 
@@ -24,8 +25,8 @@ enum ThingArt {
 
     /// 板の絵。speech・holdText を含めると上下に伸びる。返す boardFraction は「全体の高さのうち板の割合」と板の中心の位置
     static func image(for look: ThingLook, behavior: ThingBehavior, loader: ((String) -> UIImage?)?,
-                      mirrored: Bool = false, includeExtras: Bool = true) -> UIImage? {
-        composed(look: look, behavior: behavior, loader: loader, mirrored: mirrored, includeExtras: includeExtras)?.image
+                      includeExtras: Bool = true) -> UIImage? {
+        composed(look: look, behavior: behavior, loader: loader, includeExtras: includeExtras)?.image
     }
 
     struct Composed {
@@ -37,7 +38,7 @@ enum ThingArt {
     }
 
     static func composed(look: ThingLook, behavior: ThingBehavior, loader: ((String) -> UIImage?)?,
-                         mirrored: Bool = false, includeExtras: Bool = true) -> Composed? {
+                         includeExtras: Bool = true) -> Composed? {
         let board = boardImage(look, loader: loader)
         guard let board else { return nil }
         let speech = includeExtras ? behavior.speech : nil
@@ -53,11 +54,6 @@ enum ThingArt {
         format.scale = 1
         format.opaque = false
         let img = UIGraphicsImageRenderer(size: size, format: format).image { ctx in
-            let g = ctx.cgContext
-            if mirrored {
-                g.translateBy(x: size.width, y: 0)
-                g.scaleBy(x: -1, y: 1)
-            }
             if let speech {
                 let rect = CGRect(x: 8, y: 6, width: size.width - 16, height: bubbleH - 30)
                 let path = UIBezierPath(roundedRect: rect, cornerRadius: 26)
@@ -86,6 +82,28 @@ enum ThingArt {
 
     /// 板だけ（素材・絵の上に文字を重ねる。文字だけなら紙の板）
     static func boardImage(_ look: ThingLook, loader: ((String) -> UIImage?)?) -> UIImage? {
+        // 3D の文字：写真には、金色の立体風の文字（紙の板なし）で描く
+        if look.asset == ThingAsset.text3d.rawValue {
+            let text = (look.text ?? "").isEmpty ? "もじ" : look.text!
+            let h = boardPixels
+            let w = max(h, CGFloat(text.count) * h * 0.95 + 20)
+            let format = UIGraphicsImageRendererFormat()
+            format.scale = 1
+            format.opaque = false
+            return UIGraphicsImageRenderer(size: CGSize(width: w, height: h), format: format).image { _ in
+                let font = UIFont.systemFont(ofSize: h * 0.82, weight: .heavy)
+                let shadow = NSAttributedString(string: text, attributes: [.font: font, .foregroundColor: UIColor(red: 0.45, green: 0.28, blue: 0.02, alpha: 1)])
+                let front = NSAttributedString(string: text, attributes: [.font: font, .foregroundColor: UIColor(red: 1, green: 0.82, blue: 0.25, alpha: 1),
+                                                                          .strokeColor: UIColor(red: 0.6, green: 0.38, blue: 0.0, alpha: 1), .strokeWidth: -3])
+                let b = front.size()
+                let o = CGPoint(x: (w - b.width) / 2, y: (h - b.height) / 2)
+                // 奥行きに見えるよう、少しずらして何枚か重ねる
+                for i in stride(from: 10, through: 1, by: -1) {
+                    shadow.draw(at: CGPoint(x: o.x + CGFloat(i), y: o.y + CGFloat(i)))
+                }
+                front.draw(at: o)
+            }
+        }
         let base: UIImage? = {
             if let name = look.image, !name.isEmpty, let img = loader?(name) { return img }
             if let a = look.asset.flatMap(ThingAsset.init(rawValue:)) { return emojiImage(emoji(a)) }

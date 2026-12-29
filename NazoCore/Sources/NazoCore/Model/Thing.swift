@@ -3,20 +3,27 @@ import Foundation
 // 物（data-model.md「物（Thing）」）。見た目（データだけ）とふるまい（どの物にも付けられる部品）を分ける。
 // 幽霊・猫・蝶などを専用に作らず、部屋に置くものはすべて同じ「物」で表す。
 
-/// 写り方：AR の画面・外カメの写真・内カメの写真のどれに出るか
+/// 写り方：AR の画面・写真のどちらに出るか
 public enum ThingVisibility: String, Codable, Sendable, CaseIterable {
-    case normal, screenOnly, photoOnly, backOnly, frontOnly, hidden
+    case normal, screenOnly, photoOnly, hidden
 
     /// AR の画面に出るか
-    public var onScreen: Bool { self == .normal || self == .screenOnly || self == .backOnly }
+    public var onScreen: Bool { self == .normal || self == .screenOnly }
 
-    /// そのカメラの写真に写るか
-    public func inPhoto(_ camera: CameraSide) -> Bool {
-        switch self {
-        case .normal, .photoOnly: true
-        case .backOnly: camera == .back
-        case .frontOnly: camera == .front
-        case .screenOnly, .hidden: false
+    /// 写真に写るか
+    public var inPhoto: Bool { self == .normal || self == .photoOnly }
+
+    /// 前の版の「外カメだけ」はふつう、「内カメだけ」は写真だけとして読む（内カメはなくした：2026-12-29）
+    public init(from decoder: Decoder) throws {
+        let raw = try decoder.singleValueContainer().decode(String.self)
+        switch raw {
+        case "backOnly": self = .normal
+        case "frontOnly": self = .photoOnly
+        default:
+            guard let v = ThingVisibility(rawValue: raw) else {
+                throw DecodingError.dataCorrupted(.init(codingPath: decoder.codingPath, debugDescription: "写り方 \(raw) がない"))
+            }
+            self = v
         }
     }
 
@@ -25,19 +32,9 @@ public enum ThingVisibility: String, Codable, Sendable, CaseIterable {
         case .normal: "ふつう"
         case .screenOnly: "画面だけ"
         case .photoOnly: "写真だけ"
-        case .backOnly: "外カメだけ"
-        case .frontOnly: "内カメだけ"
         case .hidden: "部屋にいない"
         }
     }
-}
-
-/// 内カメの写真での左右
-public enum MirrorMode: String, Codable, Sendable, CaseIterable {
-    /// 読めるように直す（★仮：既定）
-    case readable
-    /// 反転のまま（鏡文字）
-    case mirrored
 }
 
 /// 動き方（見た目だけ。判定には使わない）
@@ -94,6 +91,8 @@ public struct ThingLook: Codable, Equatable, Sendable {
 /// アプリに入れておく素材（★仮の一覧）。絵はアプリ側で用意する
 public enum ThingAsset: String, CaseIterable, Sendable {
     case ghost, cat, butterfly, doll, arrow, star, envelope, key, box, chest
+    /// 立体の文字（文字は look.text）
+    case text3d
 
     public var label: String {
         switch self {
@@ -107,6 +106,7 @@ public enum ThingAsset: String, CaseIterable, Sendable {
         case .key: "鍵"
         case .box: "箱"
         case .chest: "宝箱"
+        case .text3d: "3Dの文字"
         }
     }
 }
@@ -138,7 +138,6 @@ public struct ThingRoute: Codable, Equatable, Sendable {
 /// ふるまい。どれも「なし」にでき、なしなら既定の値
 public struct ThingBehavior: Codable, Equatable, Sendable {
     public var visibility: ThingVisibility?
-    public var mirror: MirrorMode?
     public var motion: ThingMotion?
     public var facing: ThingFacing?
     public var facingPlace: String?
@@ -147,11 +146,10 @@ public struct ThingBehavior: Codable, Equatable, Sendable {
     public var holdText: String?
     public var route: ThingRoute?
 
-    public init(visibility: ThingVisibility? = nil, mirror: MirrorMode? = nil, motion: ThingMotion? = nil,
+    public init(visibility: ThingVisibility? = nil, motion: ThingMotion? = nil,
                 facing: ThingFacing? = nil, facingPlace: String? = nil, speech: String? = nil,
                 holdItem: String? = nil, holdText: String? = nil, route: ThingRoute? = nil) {
         self.visibility = visibility
-        self.mirror = mirror
         self.motion = motion
         self.facing = facing
         self.facingPlace = facingPlace
@@ -162,7 +160,6 @@ public struct ThingBehavior: Codable, Equatable, Sendable {
     }
 
     public var effectiveVisibility: ThingVisibility { visibility ?? .normal }
-    public var effectiveMirror: MirrorMode { mirror ?? .readable }
     public var effectiveMotion: ThingMotion { motion ?? ThingMotion.none }
     public var effectiveFacing: ThingFacing { facing ?? .player }
 }

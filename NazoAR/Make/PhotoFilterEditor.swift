@@ -1,9 +1,8 @@
-import ARKit
 import NazoCore
 import SwiftUI
 
 /// 仕掛けカードの「撮った」の絞り込みを選ぶ画面（screens.md「作る画面：M8」）。
-/// 何が写っている・どこから・どのカメラ・顔・見ていないとき・何枚目 を 1 画面で選び、1 行の文にして見せる。
+/// 何が写っている・どこから・何枚目 を 1 画面で選び、1 行の文にして見せる。
 struct PhotoFilterEditor: View {
     @Binding var value: [String: JSONValue]
     var course: Course
@@ -46,24 +45,6 @@ struct PhotoFilterEditor: View {
                             in: 0.3...5, step: 0.1)
                 }
             }
-            Section("どのカメラ") {
-                Picker("カメラ", selection: Binding(get: { value["camera"]?.string ?? "" },
-                                                 set: { set("camera", $0.isEmpty ? nil : .string($0)) })) {
-                    Text("どちらでも").tag("")
-                    Text("外カメ").tag(CameraSide.back.rawValue)
-                    Text("内カメ").tag(CameraSide.front.rawValue)
-                }
-                .pickerStyle(.segmented)
-                toggle("顔が写っている（内カメ）", "face")
-            }
-            Section {
-                toggle("画面を見ていないときに撮った", "notWatching")
-                if !ARFaceTrackingConfiguration.isSupported || !ARWorldTrackingConfiguration.supportsUserFaceTracking {
-                    Text("この機種では動きません（顔の向きが取れません）").font(PlayStyle.small).foregroundStyle(PlayStyle.redText)
-                }
-            } header: {
-                Text("見ていないとき")
-            }
             Section("そのほか") {
                 Toggle("何枚目か", isOn: Binding(get: { value["index"] != nil }, set: { set("index", $0 ? .number(1) : nil) }))
                 if let n = value["index"]?.number {
@@ -104,10 +85,6 @@ struct PhotoFilterEditor: View {
         }
     }
 
-    private func toggle(_ label: String, _ key: String) -> some View {
-        Toggle(label, isOn: Binding(get: { value[key]?.bool ?? false }, set: { set(key, $0 ? .bool(true) : nil) }))
-    }
-
     /// 絞り込みの JSON（文字の配列でも）をオブジェクトにする
     static func object(from v: JSONValue) -> [String: JSONValue]? {
         if let o = v.object { return o }
@@ -115,7 +92,7 @@ struct PhotoFilterEditor: View {
         return nil
     }
 
-    /// 1 行の文（例「猫が写っている・内カメ」）
+    /// 1 行の文（例「猫が写っている・2 枚目」）
     static func summary(_ o: [String: JSONValue], course: Course) -> String {
         guard let f = try? JSONValue.build(PhotoFilter.self, from: o) else { return "どの写真でも" }
         return f.summary(course: course)

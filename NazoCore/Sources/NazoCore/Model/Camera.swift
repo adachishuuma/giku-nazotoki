@@ -3,32 +3,21 @@ import Foundation
 // カメラと写真（data-model.md「カメラと写真」・rule-engine.md「カメラ」）。
 // 数を入れれば判定できる形にして、AR なしでテストできるようにする。
 
-/// カメラのアイテム ID（★仮）
+/// カメラのアイテム ID（★仮）。カメラは、どのコースでもはじめから持っている
 public let cameraItemID = "camera"
 
 /// 1 コースに残せる写真の数（★仮）。上限は遊ぶ画面が守る
 public let maxPhotos = 30
 
-/// どちらのカメラか
-public enum CameraSide: String, Codable, Sendable, CaseIterable {
-    /// 外カメ（スマホの -Z の方を向く）
-    case back
-    /// 内カメ（画面の方を向く）
-    case front
-}
-
 /// カメラの設定（コースの camera。M8）
 public struct CameraSettings: Codable, Equatable, Sendable {
     /// フィルムの枚数（なしなら無制限。1〜99）。写真を消しても戻らない（★仮）
     public var film: Int?
-    /// 内カメで撮れるか（なしなら はい ★仮）
-    public var front: Bool?
     /// 写ったとみなす距離の上限（m。なしなら ★3）
     public var photoDistance: Double?
 
-    public init(film: Int? = nil, front: Bool? = nil, photoDistance: Double? = nil) {
+    public init(film: Int? = nil, photoDistance: Double? = nil) {
         self.film = film
-        self.front = front
         self.photoDistance = photoDistance
     }
 }
@@ -62,11 +51,6 @@ public struct PhotoFilter: Codable, Equatable, Sendable, ExpressibleByArrayLiter
     public var near: String?
     /// near の距離（m。なしなら ★1）
     public var nearDistance: Double?
-    public var camera: CameraSide?
-    /// 顔が写っていた
-    public var face: Bool?
-    /// 画面を見ていないときに撮った
-    public var notWatching: Bool?
     /// 何枚目の写真か
     public var index: Int?
     /// この意味が付いている
@@ -79,15 +63,12 @@ public struct PhotoFilter: Codable, Equatable, Sendable, ExpressibleByArrayLiter
     public static let any = PhotoFilter(shows: nil)
 
     public init(shows: [String]? = nil, from: String? = nil, near: String? = nil, nearDistance: Double? = nil,
-                camera: CameraSide? = nil, face: Bool? = nil, notWatching: Bool? = nil, index: Int? = nil,
+                index: Int? = nil,
                 tag: String? = nil, preset: String? = nil) {
         self.shows = shows
         self.from = from
         self.near = near
         self.nearDistance = nearDistance
-        self.camera = camera
-        self.face = face
-        self.notWatching = notWatching
         self.index = index
         self.tag = tag
         self.preset = preset
@@ -109,16 +90,13 @@ public struct PhotoFilter: Codable, Equatable, Sendable, ExpressibleByArrayLiter
                   from: try c.decodeIfPresent(String.self, forKey: .from),
                   near: try c.decodeIfPresent(String.self, forKey: .near),
                   nearDistance: try c.decodeIfPresent(Double.self, forKey: .nearDistance),
-                  camera: try c.decodeIfPresent(CameraSide.self, forKey: .camera),
-                  face: try c.decodeIfPresent(Bool.self, forKey: .face),
-                  notWatching: try c.decodeIfPresent(Bool.self, forKey: .notWatching),
                   index: try c.decodeIfPresent(Int.self, forKey: .index),
                   tag: try c.decodeIfPresent(String.self, forKey: .tag),
                   preset: try c.decodeIfPresent(String.self, forKey: .preset))
     }
 
     enum CodingKeys: String, CodingKey {
-        case shows, from, near, nearDistance, camera, face, notWatching, index, tag, preset
+        case shows, from, near, nearDistance, index, tag, preset
     }
 
     /// 写っている物だけなら、文字の配列で書く（M7 の形）
@@ -133,9 +111,6 @@ public struct PhotoFilter: Codable, Equatable, Sendable, ExpressibleByArrayLiter
         try c.encodeIfPresent(from, forKey: .from)
         try c.encodeIfPresent(near, forKey: .near)
         try c.encodeIfPresent(nearDistance, forKey: .nearDistance)
-        try c.encodeIfPresent(camera, forKey: .camera)
-        try c.encodeIfPresent(face, forKey: .face)
-        try c.encodeIfPresent(notWatching, forKey: .notWatching)
         try c.encodeIfPresent(index, forKey: .index)
         try c.encodeIfPresent(tag, forKey: .tag)
         try c.encodeIfPresent(preset, forKey: .preset)
@@ -152,7 +127,7 @@ public struct PhotoFilter: Codable, Equatable, Sendable, ExpressibleByArrayLiter
         return f
     }
 
-    /// 短い日本語の文（例「猫が写っている・内カメ」）
+    /// 短い日本語の文（例「猫が写っている・3 枚目」）
     public func summary(course: Course) -> String {
         func label(_ id: String) -> String {
             course.place(id)?.label ?? course.thing(id)?.label ?? course.item(id)?.name ?? id
@@ -161,9 +136,6 @@ public struct PhotoFilter: Codable, Equatable, Sendable, ExpressibleByArrayLiter
         if let s = shows, !s.isEmpty { parts.append(s.map(label).joined(separator: "と") + "が写っている") }
         if let a = from { parts.append("\(label(a))の視点から") }
         if let n = near { parts.append("\(label(n))の近くから") }
-        if let c = camera { parts.append(c == .front ? "内カメ" : "外カメ") }
-        if face == true { parts.append("顔が写っている") }
-        if notWatching == true { parts.append("見ていないときに撮った") }
         if let i = index { parts.append("\(i) 枚目") }
         if let t = tag { parts.append("意味「\(t)」") }
         if let p = preset { parts.append(course.presetPhoto(p)?.label ?? p) }
@@ -173,9 +145,6 @@ public struct PhotoFilter: Codable, Equatable, Sendable, ExpressibleByArrayLiter
     /// 写真が絞り込みに合うか
     public func matches(_ r: PhotoRecord, course: Course?) -> Bool {
         if let s = shows, !r.shows(s) { return false }
-        if let c = camera, (r.camera ?? .back) != c { return false }
-        if face == true, r.face != true { return false }
-        if notWatching == true, r.watching != false { return false }
         if let i = index, r.index != i { return false }
         if let t = tag, !r.tags.contains(t) { return false }
         if let p = preset, r.preset != p { return false }
@@ -196,15 +165,12 @@ public struct PoseSample: Codable, Equatable, Sendable {
     public var orientation: [Double]
     public var fovDeg: Double
     public var aspect: Double
-    /// 遊ぶ人が画面を見ているか（顔の向きが取れない機種ではなし）
-    public var watching: Bool?
 
-    public init(position: [Double], orientation: [Double], fovDeg: Double = 60, aspect: Double = 0.75, watching: Bool? = nil) {
+    public init(position: [Double], orientation: [Double], fovDeg: Double = 60, aspect: Double = 0.75) {
         self.position = position
         self.orientation = orientation
         self.fovDeg = fovDeg
         self.aspect = aspect
-        self.watching = watching
     }
 
     public var shot: PhotoShot { PhotoShot(position: position, orientation: orientation, fovDeg: fovDeg, aspect: aspect) }
@@ -249,32 +215,18 @@ public struct PhotoShot: Codable, Equatable, Sendable {
     public var aspect: Double
     /// スマホの床からの高さ（m）
     public var phoneHeight: Double?
-    /// どちらのカメラか（なしなら外カメ。M8）
-    public var camera: CameraSide?
-    /// 顔が写っていたか（内カメのときだけ。M8）
-    public var face: Bool?
-    /// 画面を見ていたか（取れない機種ではなし。M8）
-    public var watching: Bool?
 
     public init(position: [Double], orientation: [Double], fovDeg: Double = 60, aspect: Double = 0.75,
-                phoneHeight: Double? = nil, camera: CameraSide? = nil, face: Bool? = nil, watching: Bool? = nil) {
+                phoneHeight: Double? = nil) {
         self.position = position
         self.orientation = orientation
         self.fovDeg = fovDeg
         self.aspect = aspect
         self.phoneHeight = phoneHeight
-        self.camera = camera
-        self.face = face
-        self.watching = watching
     }
 
-    public var side: CameraSide { camera ?? .back }
-
-    /// 写る向き（内カメは、スマホの向きを上の軸のまわりに 180° 回した向き）
-    var lensOrientation: Quat? {
-        guard let q = Quat(orientation) else { return nil }
-        return side == .front ? q * Quat.yaw(180) : q
-    }
+    /// 写る向き
+    var lensOrientation: Quat? { Quat(orientation) }
 
     /// 4×4 の行列（列優先）の位置と向きで撮った写真（置き場所の transform など）
     public init(transform m: [Double], fovDeg: Double = 60, aspect: Double = 0.75, phoneHeight: Double? = nil) {
@@ -301,12 +253,6 @@ public struct PhotoRecord: Codable, Equatable, Sendable {
     public var tags: [String]
     /// 何枚目か（1 から。消しても詰めない。M8）
     public var index: Int?
-    /// どちらのカメラか（なしなら外カメ。M8）
-    public var camera: CameraSide?
-    /// 顔が写っていたか（M8）
-    public var face: Bool?
-    /// 撮ったとき画面を見ていたか（M8）
-    public var watching: Bool?
     /// 写っていた物（M8）
     public var things: [String]?
     /// あらかじめ撮った写真から渡したものなら、その ID（M8）
@@ -314,9 +260,6 @@ public struct PhotoRecord: Codable, Equatable, Sendable {
 
     public init(id: String, takenAt: Double, turn: String?, shot: PhotoShot,
                 places: [String] = [], items: [String] = [], tags: [String] = []) {
-        camera = shot.camera
-        face = shot.face
-        watching = shot.watching
         self.id = id
         self.takenAt = takenAt
         self.turn = turn
@@ -331,8 +274,7 @@ public struct PhotoRecord: Codable, Equatable, Sendable {
     }
 
     public var shot: PhotoShot {
-        PhotoShot(position: position, orientation: orientation, fovDeg: fovDeg, aspect: aspect, phoneHeight: phoneHeight,
-                  camera: camera, face: face, watching: watching)
+        PhotoShot(position: position, orientation: orientation, fovDeg: fovDeg, aspect: aspect, phoneHeight: phoneHeight)
     }
 
     /// 書いた置き場所・アイテム・物が全部写っているか（空なら何でも合う）

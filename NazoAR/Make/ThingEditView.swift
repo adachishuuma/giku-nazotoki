@@ -34,7 +34,10 @@ struct ThingEditView: View {
             } else {
                 Section {
                     Text("見た目を選ぶと、物ができます。").foregroundStyle(.secondary)
-                    assetGrid { asset in create(ThingLook(asset: asset.rawValue), label: asset.label) }
+                    assetGrid { asset in
+                        // 3D の文字は、文字を書き換えて使う
+                        create(ThingLook(asset: asset.rawValue, text: asset == .text3d ? "もじ" : nil), label: asset.label)
+                    }
                     Button("文字だけの板") { create(ThingLook(text: "もじ"), label: "文字の板") }
                 } header: {
                     Text("① 見た目を選ぶ")
@@ -59,9 +62,15 @@ struct ThingEditView: View {
                     Text("大きさ \(String(format: "%.2f", t.effectiveSize))m").font(PlayStyle.small).foregroundStyle(.secondary)
                 }
             }
-            assetGrid { asset in update { $0.look.asset = asset.rawValue; $0.look.image = nil } }
+            assetGrid { asset in
+                update {
+                    $0.look.asset = asset.rawValue
+                    $0.look.image = nil
+                    if asset == .text3d && ($0.look.text ?? "").isEmpty { $0.look.text = "もじ" }
+                }
+            }
             PhotosPicker(selection: $pick, matching: .images) { Label("自分の絵・写真を使う", systemImage: "photo") }
-            TextField("板に書く文字（なしでもよい）", text: Binding(
+            TextField(t.look.asset == ThingAsset.text3d.rawValue ? "3D で出す文字" : "板に書く文字（なしでもよい）", text: Binding(
                 get: { t.look.text ?? "" }, set: { v in update { $0.look.text = v.isEmpty ? nil : v } }))
             Slider(value: Binding(get: { t.effectiveSize }, set: { v in update { $0.size = (v * 100).rounded() / 100 } }),
                    in: Validator.thingSizeRange) { Text("大きさ") }
@@ -120,27 +129,20 @@ struct ThingEditView: View {
             }
             Grid(alignment: .center, horizontalSpacing: 18, verticalSpacing: 4) {
                 GridRow {
-                    Text("画面"); Text("外カメの写真"); Text("内カメの写真")
+                    Text("画面"); Text("写真")
                 }
                 .font(PlayStyle.small).foregroundStyle(.secondary)
                 GridRow {
-                    mark(v.onScreen); mark(v.inPhoto(.back)); mark(v.inPhoto(.front))
+                    mark(v.onScreen); mark(v.inPhoto)
                 }
             }
             .frame(maxWidth: .infinity)
-            if v.inPhoto(.front) {
-                Picker("内カメでの左右", selection: Binding(get: { t.behavior.effectiveMirror },
-                                                     set: { x in update { $0.behavior.mirror = x } })) {
-                    Text("読めるように直す").tag(MirrorMode.readable)
-                    Text("鏡文字").tag(MirrorMode.mirrored)
-                }
-            }
             Toggle("はじめは部屋にいない", isOn: Binding(get: { t.behavior.visibility == .hidden },
                                                  set: { on in update { $0.behavior.visibility = on ? .hidden : nil } }))
         } header: {
             Text("写り方")
         } footer: {
-            Text("「写真だけ」は画面には出ず、撮ると写る。「内カメだけ」は背を向けて内カメで撮ると写る。")
+            Text("「写真だけ」は画面には出ず、撮ると写る（遊ぶ人には、その場所にいつもの光が見える）。")
         }
     }
 

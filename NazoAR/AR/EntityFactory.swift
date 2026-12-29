@@ -298,11 +298,38 @@ enum EntityFactory {
         return wrapper
     }
 
+    /// 立体の文字（物の「3D の文字」）。height は文字の高さ（m）。奥行きのある金色の文字
+    static func text3D(_ string: String, height: Float) -> ModelEntity {
+        let font = UIFont.systemFont(ofSize: CGFloat(height), weight: .heavy)
+        let mesh = MeshResource.generateText(string, extrusionDepth: height * 0.25, font: font,
+                                             containerFrame: .zero, alignment: .center, lineBreakMode: .byClipping)
+        let material = SimpleMaterial(color: UIColor(red: 1, green: 0.78, blue: 0.2, alpha: 1), roughness: 0.25, isMetallic: true)
+        let e = ModelEntity(mesh: mesh, materials: [material])
+        let b = mesh.bounds
+        e.position = [-(b.min.x + b.max.x) / 2, -(b.min.y + b.max.y) / 2, -(b.min.z + b.max.z) / 2]
+        let wrapper = ModelEntity()
+        wrapper.addChild(e)
+        wrapper.generateCollisionShapes(recursive: true)
+        return wrapper
+    }
+
     /// 空間の文字（plain は黒の半透明の背景に白）
     static func spaceText(_ string: String, style: TextStyle, alpha: Double = 1) -> Entity {
         switch style {
         case .glow:
             return text(string, size: 0.08, color: glow, alpha: alpha)
+        case .solid3d:
+            let t = text3D(string, height: 0.1)
+            if alpha < 1 {
+                t.children.compactMap { $0 as? ModelEntity }.forEach { m in
+                    m.model?.materials = m.model?.materials.map { _ in
+                        var u = UnlitMaterial(color: UIColor(red: 1, green: 0.78, blue: 0.2, alpha: 1))
+                        u.blending = .transparent(opacity: .init(floatLiteral: Float(max(alpha, 0.02))))
+                        return u
+                    } ?? []
+                }
+            }
+            return t
         case .handwritten:
             return text(string, size: 0.07, color: .white, alpha: alpha, handwritten: true)
         case .plain:

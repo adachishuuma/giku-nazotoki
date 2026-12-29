@@ -191,7 +191,7 @@ public enum PartCatalog {
     static let tilt: [FieldType.Choice] = [
         .init("forward", "前"), .init("back", "後ろ"), .init("left", "左"), .init("right", "右"), .init("faceDown", "裏返し"),
     ]
-    static let textStyle: [FieldType.Choice] = [.init("plain", "ふつう"), .init("glow", "光る"), .init("handwritten", "手書き")]
+    static let textStyle: [FieldType.Choice] = [.init("plain", "ふつう"), .init("glow", "光る"), .init("handwritten", "手書き"), .init("solid3d", "3D（立体）")]
     static let effects: [FieldType.Choice] = [.init("open", "開く"), .init("glow", "光る"), .init("sparkle", "きらきら"), .init("shake", "揺れる"), .init("blacklight", "紫の光（ブラックライト）")]
     static let haptics: [FieldType.Choice] = [.init("light", "軽く"), .init("success", "成功"), .init("error", "失敗")]
     /// アプリが用意した形
@@ -225,7 +225,7 @@ public enum PartCatalog {
         PartSpec(.trigger, "use", "持ち物を物に使った", "持ち物（写真も）を部屋の物へドラッグしたとき。写真を選べば、合う写真を使ったとき",
                  [PartField("item", "アイテム", .item, optional: true), PartField("target", "物", .placeOrThing),
                   PartField("photo", "使う写真", .photoFilter, optional: true)]),
-        PartSpec(.trigger, "photo", "写真を撮った", "カメラで撮ったとき。何が写った・どこから・どのカメラ などで絞り込める",
+        PartSpec(.trigger, "photo", "写真を撮った", "カメラで撮ったとき。何が写った・どこから・何枚目 などで絞り込める",
                  [PartField("targets", "写っている物", .shows, optional: true), PartField("filter", "絞り込み", .photoFilter, optional: true)]),
         PartSpec(.trigger, "photoOpened", "写真を開いた", "写真の一覧で写真を開いた（拡大した）とき",
                  [PartField("filter", "どの写真", .photoFilter, optional: true), PartField("zoomed", "拡大したとき", .bool, optional: true)]),
@@ -265,8 +265,6 @@ public enum PartCatalog {
         PartSpec(.condition, "outOfView", "視界の外", "今その物・置き場所が画面に入っていないとき（背を向けている）", [PartField("target", "物", .placeOrThing)]),
         PartSpec(.condition, "facing", "この方向を向いている", "今その物・置き場所の方向を向いているとき",
                  [PartField("target", "物", .placeOrThing), PartField("angle", "ずれ（°）", .number(5...90), optional: true)]),
-        PartSpec(.condition, "watchingScreen", "画面を見ている", "遊ぶ人が画面を見ているとき（顔の向きが取れる機種だけ。ほかの機種では動きません）",
-                 [PartField("value", "見ている", .bool)]),
         PartSpec(.condition, "fromViewpoint", "視点から撮った", "今撮った写真が、そろう絵の視点から撮られたとき",
                  [PartField("art", "そろう絵", .place), PartField("distance", "距離のずれ（m）", .number(0.1...1), optional: true),
                   PartField("angle", "向きのずれ（°）", .number(3...30), optional: true)]),
@@ -307,7 +305,7 @@ public enum PartCatalog {
         PartSpec(.action, "drawLines", "光る線でつなぐ", "置き場所を光る線でつなぐ",
                  [PartField("places", "場所", .places), PartField("close", "最後と最初もつなぐ", .bool)]),
         PartSpec(.action, "tagPhoto", "写真に意味を付ける", "撮った（そろった）写真に言葉を付ける。ほかのできごとなら最後の写真", [PartField("tag", "意味", .text)]),
-        PartSpec(.action, "setVisibility", "写り方を変える", "物の写り方（画面だけ・写真だけ・内カメだけ など）を変える。「部屋にいない」で消える",
+        PartSpec(.action, "setVisibility", "写り方を変える", "物の写り方（画面だけ・写真だけ など）を変える。「部屋にいない」で消える",
                  [PartField("thing", "物", .thing), PartField("visibility", "写り方", .choice(visibilities))]),
         PartSpec(.action, "moveThing", "物を動かす", "物を別の場所へ・決めた道を・遊ぶ人に近づける・離す",
                  [PartField("thing", "物", .thing), PartField("to", "どこへ", .choice(moveTargets)), PartField("places", "置き場所", .places, optional: true),

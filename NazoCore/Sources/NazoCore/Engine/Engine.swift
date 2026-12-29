@@ -162,10 +162,6 @@ struct Run {
                 log.append("フィルムが残っていないので撮れない")
                 return
             }
-            if shot.side == .front && !course.frontCameraEnabled {
-                log.append("このコースでは内カメで撮れない")
-                return
-            }
             takePhoto(shot, elapsed: sensors.elapsed)
         case .deletePhoto(let id):
             state.photos?.removeAll { $0.id == id }
@@ -417,7 +413,6 @@ struct Run {
             sensors.assumeGaze || gazePoint(t).map { p in
                 state.pose.map { PhotoMath.isFacing(point: p, pose: $0.sample, angle: angle ?? PhotoMath.facingAngle) } ?? false
             } ?? false
-        case .watchingScreen(let v): state.pose?.sample.watching == v
         case .fromViewpoint(let art, let dist, let angle):
             if let photo = currentPhoto, let place = course.place(art) {
                 PhotoMath.isFromViewpoint(place, shot: photo.shot, distance: dist, angle: angle)
@@ -502,7 +497,7 @@ struct Run {
         }
         // 物は、撮った瞬間にいる位置と写り方で判定する
         let things = course.allThings.compactMap { t -> String? in
-            guard let ts = state.thing(t.id, in: course), ts.inRoom, ts.behavior.effectiveVisibility.inPhoto(shot.side),
+            guard let ts = state.thing(t.id, in: course), ts.inRoom, ts.behavior.effectiveVisibility.inPhoto,
                   let pos = ThingMath.position(ts, course: course, at: now),
                   PhotoMath.isVisible(point: pos, in: shot, maxDistance: dist) else { return nil }
             return t.id
@@ -513,7 +508,7 @@ struct Run {
         if !things.isEmpty { record.things = things }
         var aligned: [String] = []
         // そろう絵の破片に写り方があれば、そのカメラで写るときだけそろう
-        for p in course.places where p.align != nil && (p.align?.visibility ?? .normal).inPhoto(shot.side)
+        for p in course.places where p.align != nil && (p.align?.visibility ?? .normal).inPhoto
             && PhotoMath.isFromViewpoint(p, shot: shot) {
             record.tags.append(PhotoRecord.alignTag(p.id))
             aligned.append(p.id)
