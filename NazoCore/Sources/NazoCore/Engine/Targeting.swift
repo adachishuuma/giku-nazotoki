@@ -51,8 +51,8 @@ extension Engine {
             if case .slots(let map) = g.memory {
                 set.formUnion(map.keys.filter { map[$0] == item })
             } else if case .sequence(let steps, _)? = g.memory {
-                for case .use(item, let p) in steps { set.insert(p) }
-            } else if case .use(item, let p) = g.trigger {
+                for case .use(item, let p, nil) in steps { set.insert(p) }
+            } else if case .use(let i, let p, let f) = g.trigger, f.map({ f in state.photo(item).map { f.matches($0, course: course) } ?? false }) ?? (i == item) {
                 set.insert(p)
             }
         }

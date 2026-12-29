@@ -14,13 +14,23 @@ public struct Course: Codable, Equatable, Sendable {
     public var gimmicks: [Gimmick]
     public var flags: [String]
     public var counters: [String]
+    /// 部屋に置く物（M8。なしも可）
+    public var things: [Thing]?
+    /// カメラの設定（M8。なしも可）
+    public var camera: CameraSettings?
+    /// あらかじめ撮った写真（M8。なしも可）
+    public var presetPhotos: [PresetPhoto]?
 
     public init(
         version: Int = 1, id: String, title: String, story: String = "",
         timeLimitSec: Int? = nil, places: [Place] = [], items: [ItemDef] = [],
         turns: [Turn], finale: Finale, gimmicks: [Gimmick] = [],
-        flags: [String] = [], counters: [String] = []
+        flags: [String] = [], counters: [String] = [],
+        things: [Thing]? = nil, camera: CameraSettings? = nil, presetPhotos: [PresetPhoto]? = nil
     ) {
+        self.things = things
+        self.camera = camera
+        self.presetPhotos = presetPhotos
         self.version = version
         self.id = id
         self.title = title
@@ -55,13 +65,17 @@ public struct Place: Codable, Equatable, Sendable {
     /// 4×4 の行列（列優先、16 個）
     public var transform: [Double]
     public var view: ViewRule?
+    /// そろう絵（なしも可）。あれば transform が視点（スマホの位置と向き）になる
+    public var align: AlignArt?
 
-    public init(id: String, label: String, mode: PlaceMode, transform: [Double] = Place.identity, view: ViewRule? = nil) {
+    public init(id: String, label: String, mode: PlaceMode, transform: [Double] = Place.identity, view: ViewRule? = nil,
+                align: AlignArt? = nil) {
         self.id = id
         self.label = label
         self.mode = mode
         self.transform = transform
         self.view = view
+        self.align = align
     }
 
     public static let identity: [Double] = [1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1]
@@ -292,6 +306,13 @@ public struct Finale: Codable, Equatable, Sendable {
 extension Course {
     public func place(_ id: String) -> Place? { places.first { $0.id == id } }
     public func item(_ id: String) -> ItemDef? { items.first { $0.id == id } }
+    public func thing(_ id: String) -> Thing? { things?.first { $0.id == id } }
+    public var allThings: [Thing] { things ?? [] }
+    public func presetPhoto(_ id: String) -> PresetPhoto? { presetPhotos?.first { $0.id == id } }
+    /// 写る距離の上限（m）
+    public var photoDistance: Double { camera?.photoDistance ?? PhotoMath.maxDistance }
+    /// 内カメで撮れるか
+    public var frontCameraEnabled: Bool { camera?.front ?? true }
     public func turn(_ id: String) -> Turn? { turns.first { $0.id == id } }
     public func gimmick(_ id: String) -> Gimmick? { gimmicks.first { $0.id == id } }
 

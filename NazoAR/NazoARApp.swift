@@ -28,6 +28,7 @@ struct CourseListView: View {
     /// 遊べなかったコース（知らせの窓から、そのまま直す画面へ行くため）
     @State private var blockedCourse: Course?
     @State private var deleting: Course?
+    @State private var deleteFailed: String?
     /// 作っているコース。行き先（navigationDestination）は一番外側にまとめて置き、ここから中身を渡す
     @State private var editor: EditorModel?
     /// コース ID → 遊べるか（検証を通るか）
@@ -39,7 +40,7 @@ struct CourseListView: View {
         NavigationStack(path: $path) {
             ScrollView {
                 VStack(alignment: .leading, spacing: 18) {
-                    HowToCard(onMake: makeNew)
+                    HowToCard(onMake: makeNew, onLibrary: openLibrary)
                     let ready = store.courses.filter { playable[$0.id] ?? false }
                     let making = store.courses.filter { !(playable[$0.id] ?? false) }
                     if !ready.isEmpty {
@@ -61,7 +62,11 @@ struct CourseListView: View {
             .navigationTitle("NazoAR")
             .navigationDestination(for: String.self) { id in
                 if let editor, editor.course.id == id {
-                    CourseMakeView(model: editor)
+                    if id == CourseStore.libraryID {
+                        GimmickLibraryView(model: editor)
+                    } else {
+                        CourseMakeView(model: editor)
+                    }
                 }
             }
             .navigationDestination(for: EditRoute.self) { route in
@@ -79,9 +84,18 @@ struct CourseListView: View {
                 Text((blocked?.errors.prefix(3).map(\.message) ?? []).joined(separator: "\n"))
             }
             .onAppear(perform: debugAutoPlay)
+            // 消すコースは、窓に渡して持たせる。「消す」を押したときに deleting が先に空になって、消えないことがあったため
             .confirmationDialog("「\(deleting?.title ?? "")」を消しますか？", isPresented: Binding(get: { deleting != nil }, set: { if !$0 { deleting = nil } }),
-                                titleVisibility: .visible) {
-                Button("消す", role: .destructive) { if let d = deleting { store.delete(d.id) } }
+                                titleVisibility: .visible, presenting: deleting) { course in
+                Button("消す", role: .destructive) { delete(course) }
+                Button("やめる", role: .cancel) {}
+            } message: { _ in
+                Text("置いた位置・部屋の地図・遊んだとちゅうの記録も消えます。元には戻せません。")
+            }
+            .alert("消せませんでした", isPresented: Binding(get: { deleteFailed != nil }, set: { if !$0 { deleteFailed = nil } })) {
+                Button("OK") {}
+            } message: {
+                Text(deleteFailed ?? "")
             }
         }
     }
@@ -102,14 +116,36 @@ struct CourseListView: View {
             hasMap: store.hasWorldMap(c.id),
             onPlay: { play(c) },
             onEdit: { openEditor(c) },
-            onDelete: { deleting = c }
+            onDelete: {
+                // メニューが閉じきる前に窓を出すと、出ないことがあるので、少し待つ
+                Task { @MainActor in
+                    try? await Task.sleep(for: .milliseconds(250))
+                    deleting = c
+                }
+            }
         )
+    }
+
+    private func delete(_ c: Course) {
+        // 作る画面の中身が残っていると、あとで閉じたときに保存されて戻ってくるので、先に手放す
+        if editor?.course.id == c.id {
+            editor?.dirty = false
+            editor = nil
+        }
+        if let error = store.delete(c.id) { deleteFailed = error }
+        deleting = nil
     }
 
     private func makeNew() {
         let c = CourseStore.newCourse()
         try? store.save(c)
         openEditor(c)
+    }
+
+    /// 仕掛けをつくる（コースとは別に作っておく）
+    private func openLibrary() {
+        editor = EditorModel(course: store.library())
+        path.append(CourseStore.libraryID)
     }
 
     private func openEditor(_ c: Course) {
@@ -120,6 +156,10 @@ struct CourseListView: View {
     /// 開発用：起動の引数 -NazoDemoPlay で、最初のコースを試しモードですぐ遊ぶ（画面の確認用）
     private func debugAutoPlay() {
         #if DEBUG
+        // -NazoKeepOnlySamples：見本（ID が sample- で始まる）のほかのコースを全部消す（開発用）
+        if ProcessInfo.processInfo.arguments.contains("-NazoKeepOnlySamples") {
+            for c in store.courses where !c.id.hasPrefix("sample-") { store.delete(c.id) }
+        }
         if ProcessInfo.processInfo.arguments.contains("-NazoDemoEdit"), let c = store.courses.first, path.isEmpty {
             openEditor(c)
         }

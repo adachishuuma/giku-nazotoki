@@ -38,14 +38,16 @@ public enum GimmickTester {
         g.conditions.forEach(satisfy)
         // きっかけに要るアイテムを持たせる
         switch g.trigger {
-        case .combine(let items, _): for i in items where !state.inventory.contains(i) { state.inventory.append(i) }
-        case .use(let i, _): if !state.inventory.contains(i) { state.inventory.append(i) }
+        case .combine(let items, _, _): for i in items where !state.inventory.contains(i) { state.inventory.append(i) }
+        case .use(let i, _, nil): if !state.inventory.contains(i) { state.inventory.append(i) }
         case .answer(let q, _):
             // 答えられるように、その謎のターンにする
             if let t = c.turn(containing: q) { state.currentTurn = t.id }
             if let f = c.question(q)?.appearsWhen { state.flags[f] = true }
         default: break
         }
+        // 写真が要るなら、カメラを持たせる
+        if g.trigger.photoFilter != nil || g.trigger.kind == "aligned" { state.inventory.append(cameraItemID) }
         if case .slots(let m) = g.memory { for i in m.values where !state.inventory.contains(i) { state.inventory.append(i) } }
 
         let engine = Engine(course: c)

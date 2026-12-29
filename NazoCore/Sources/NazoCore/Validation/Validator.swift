@@ -18,6 +18,8 @@ public struct ValidationIssue: Equatable, Sendable, Identifiable, Hashable {
         case question(String)
         case finale
         case gimmick(String)
+        /// 物（M8）
+        case thing(String)
     }
 
     public var severity: Severity
@@ -51,6 +53,21 @@ public enum Validator {
     public static let secondsRange = 0.5...600.0
     public static let distanceRange = 0.1...10.0
     public static let angleRange = 1.0...180.0
+    /// カメラ（validator.md 7〜9）
+    public static let textSecondsRange = 0.5...60.0
+    public static let alignDistanceRange = 0.1...1.0
+    public static let alignAngleRange = 3.0...30.0
+    public static let alignPiecesRange = 2...20
+    public static let alignDepthRange = 0.2...5.0
+    public static let alignSpanRange = 5.0...90.0
+    /// M8（validator.md 10〜15）
+    public static let photoDistanceRange = 0.5...10.0
+    public static let thingSizeRange = 0.05...2.0
+    public static let speedRange = 0.0...3.0
+    public static let filmRange = 1...99
+    public static let facingAngleRange = 5.0...90.0
+    /// そろう絵の破片が、ほかの置き場所とこれより近いと注意（m、★仮）
+    public static let alignNearWarning = 0.15
     /// 詰みのチェックで広げる状態の上限
     public static let maxStates = 10_000
 
@@ -74,8 +91,12 @@ private struct Checker {
     let gimmickIDs: Set<String>
     let flagIDs: Set<String>
     let counterIDs: Set<String>
+    let thingIDs: Set<String>
+    let presetIDs: Set<String>
 
     init(course: Course) {
+        thingIDs = Set(course.allThings.map(\.id))
+        presetIDs = Set((course.presetPhotos ?? []).map(\.id))
         self.course = course
         placeIDs = Set(course.places.map(\.id))
         itemIDs = Set(course.items.map(\.id))
@@ -103,6 +124,7 @@ private struct Checker {
         case .question(let id): "小問「\(course.question(id)?.title ?? id)」"
         case .finale: "大謎"
         case .gimmick(let id): "仕掛け「\(course.gimmick(id)?.title ?? id)」"
+        case .thing(let id): "物「\(course.thing(id)?.label ?? id)」"
         }
     }
 
@@ -133,6 +155,7 @@ private struct Checker {
         }
         for id in dupes(course.places.map(\.id)) { error(.place(id), "置き場所の ID「\(id)」が重なっています") }
         for id in dupes(course.items.map(\.id)) { error(.item(id), "アイテムの ID「\(id)」が重なっています") }
+        for id in dupes(course.allThings.map(\.id)) { error(.thing(id), "物の ID「\(id)」が重なっています") }
         for id in dupes(course.gimmicks.map(\.id)) { error(.gimmick(id), "仕掛けの ID「\(id)」が重なっています") }
         for id in dupes(course.flags) { error(.course, "旗「\(id)」が重なっています") }
         for id in dupes(course.counters) { error(.course, "数の記憶「\(id)」が重なっています") }
@@ -151,7 +174,10 @@ private struct Checker {
                 if let a = v.maxAngleDeg { checkRange(a, Validator.angleRange, "角度", "°", .place(p.id)) }
                 if let dir = v.direction, dir.count != 3 { error(.place(p.id), "\(name(.place(p.id)))の見る向きは数 3 個にしてください") }
             }
+            if let a = p.align { checkAlign(a, place: p) }
         }
+        checkThings()
+        checkCamera()
 
         for t in course.turns {
             if t.answers.isEmpty { error(.turn(t.id), "\(name(.turn(t.id)))に答えがありません") }
@@ -174,6 +200,158 @@ private struct Checker {
             for c in g.conditions { checkPart(c, loc: loc) }
             if let m = g.memory { checkPart(m, loc: loc) }
             checkActions(g.actions, loc: loc)
+        }
+    }
+
+    // MARK: カメラ（validator.md 7〜9）
+
+    mutating func checkAlign(_ a: AlignArt, place p: Place) {
+        let loc = ValidationIssue.Location.place(p.id)
+        checkRange(a.distance, Validator.alignDistanceRange, "そろったとみなす距離", "m", loc)
+        checkRange(a.angleDeg, Validator.alignAngleRange, "そろったとみなす角度", "°", loc)
+        checkRange(Double(a.pieces), Double(Validator.alignPiecesRange.lowerBound)...Double(Validator.alignPiecesRange.upperBound), "破片の数", "個", loc)
+        checkRange(a.depthMin, Validator.alignDepthRange, "破片の近い方の奥行き", "m", loc)
+        checkRange(a.depthMax, Validator.alignDepthRange, "破片の遠い方の奥行き", "m", loc)
+        if a.depthMin >= a.depthMax { error(loc, "\(name(loc))のそろう絵の奥行きは、近い方を遠い方より小さくしてください") }
+        checkRange(a.spanDeg, Validator.alignSpanRange, "絵の広さ", "°", loc)
+        let hasText = !(a.text ?? "").isEmpty, hasImage = !(a.image ?? "").isEmpty
+        if hasText == hasImage { error(loc, "\(name(loc))のそろう絵は、文字と絵のどちらか 1 つだけにしてください") }
+        if let asp = a.aspect, asp <= 0 { error(loc, "\(name(loc))のそろう絵の横縦の比は 0 より大きくしてください") }
+    }
+
+    /// 物の値（validator.md 15）
+    mutating func checkThings() {
+        for t in course.allThings {
+            let loc = ValidationIssue.Location.thing(t.id)
+            ref(t.place, placeIDs, "置き場所", loc)
+            if t.look.isEmpty { error(loc, "\(name(loc))の見た目（素材・絵・文字）がありません") }
+            if let a = t.look.asset, !a.isEmpty, ThingAsset(rawValue: a) == nil { error(loc, "\(name(loc))の素材「\(a)」はありません") }
+            if let size = t.size { checkRange(size, Validator.thingSizeRange, "大きさ", "m", loc) }
+            checkBehavior(t.behavior, loc: loc)
+        }
+        if let cam = course.camera {
+            if let film = cam.film {
+                checkRange(Double(film), Double(Validator.filmRange.lowerBound)...Double(Validator.filmRange.upperBound), "フィルムの枚数", "枚", .course)
+            }
+            if let d = cam.photoDistance { checkRange(d, Validator.photoDistanceRange, "写る距離", "m", .course) }
+        }
+    }
+
+    mutating func checkBehavior(_ b: ThingBehavior, loc: ValidationIssue.Location) {
+        if let p = b.facingPlace { ref(p, placeIDs, "置き場所", loc) }
+        if let i = b.holdItem { ref(i, itemIDs, "アイテム", loc) }
+        if let r = b.route {
+            for p in r.places ?? [] { ref(p, placeIDs, "置き場所", loc) }
+            if let sp = r.speed { checkRange(sp, Validator.speedRange, "動く速さ", "m/秒", loc) }
+            if (r.points ?? []).contains(where: { $0.count != 3 }) { error(loc, "\(name(loc))の動きの点は数 3 個ずつにしてください") }
+        }
+    }
+
+    /// 写真が要る所（絞り込みと、どの仕掛けか）
+    var photoNeeds: [(filter: PhotoFilter, gimmick: String)] {
+        var out: [(PhotoFilter, String)] = []
+        for g in course.gimmicks {
+            switch g.trigger {
+            case .combine(_, _, let conds): out += conds.map { ($0, g.id) }
+            default: if let f = g.trigger.photoFilter { out.append((f, g.id)) }
+            }
+            func scan(_ c: Condition) {
+                switch c {
+                case .hasPhoto(let t, let f): out.append(((f ?? .any).adding(shows: t), g.id))
+                case .anyOf(let l): l.forEach(scan)
+                case .not(let x): scan(x)
+                default: break
+                }
+            }
+            g.conditions.forEach(scan)
+        }
+        return out
+    }
+
+    /// 写真を使う部品があるのにカメラが手に入らない・写せない物（validator.md 7・8・10〜14）
+    mutating func checkCamera() {
+        let needs = photoNeeds
+        var usesCamera = needs.map(\.gimmick)
+        var hasCapture: String?, hasRelease = false
+        var frontNeeded: [ValidationIssue.Location] = []
+        var watchingParts: [String] = []
+        for g in course.gimmicks {
+            if case .aligned = g.trigger { usesCamera.append(g.id) }
+            func scan(_ c: Condition) {
+                switch c {
+                case .fromViewpoint: usesCamera.append(g.id)
+                case .watchingScreen: watchingParts.append(g.id)
+                case .anyOf(let l): l.forEach(scan)
+                case .not(let x): scan(x)
+                default: break
+                }
+            }
+            g.conditions.forEach(scan)
+            for a in g.actions {
+                switch a {
+                case .tagPhoto: usesCamera.append(g.id)
+                case .capture: usesCamera.append(g.id); hasCapture = hasCapture ?? g.id
+                case .release: hasRelease = true
+                case .setVisibility(_, .frontOnly): frontNeeded.append(.gimmick(g.id))
+                default: break
+                }
+            }
+        }
+        for (f, gid) in needs {
+            if f.camera == .front { frontNeeded.append(.gimmick(gid)) }
+            if f.notWatching == true { watchingParts.append(gid) }
+        }
+        for t in course.allThings where t.behavior.visibility == .frontOnly { frontNeeded.append(.thing(t.id)) }
+        for p in course.places where p.align?.visibility == .frontOnly { frontNeeded.append(.place(p.id)) }
+
+        let allActions = course.gimmicks.flatMap(\.actions) + course.turns.flatMap(\.onSolved) + course.finale.onSolved
+        let givesCamera = allActions.contains(.give(item: cameraItemID))
+        let givesPhoto = allActions.contains { if case .givePhoto = $0 { true } else { false } }
+        if let first = usesCamera.first, !givesCamera {
+            let onlyPresets = needs.allSatisfy { $0.filter.preset != nil } && givesPhoto
+            if !onlyPresets {
+                error(.gimmick(first), "\(name(.gimmick(first)))は写真を使いますが、カメラ（アイテム \(cameraItemID)）を渡す仕掛けも、写真を渡す仕掛けもありません")
+            }
+        }
+        // 写せない置き場所・撮れない物（8・11）
+        var reported = Set<String>()
+        for (f, gid) in needs where f.preset == nil {
+            for t in f.targets where !reported.contains(t) && (placeIDs.contains(t) || thingIDs.contains(t)) {
+                var one = f
+                one.shows = [t]
+                one.from = nil
+                one.near = nil
+                if Reachability.shot(filter: one, course: course, state: nil) == nil {
+                    reported.insert(t)
+                    if thingIDs.contains(t) {
+                        error(.gimmick(gid), "\(name(.gimmick(gid)))の\(name(.thing(t)))は、写り方のせいで、その撮り方では写りません")
+                    } else {
+                        error(.gimmick(gid), "\(name(.gimmick(gid)))の\(name(.place(t)))は、どこから撮っても写せません（見え方の条件を見直してください）")
+                    }
+                }
+            }
+        }
+        // 内カメが使えない（12）
+        if !course.frontCameraEnabled, let loc = frontNeeded.first {
+            error(loc, "\(name(loc))は内カメを使いますが、このコースでは内カメが使えません（カメラの設定）")
+        }
+        // 放す所がない（13）
+        if let g = hasCapture, !hasRelease {
+            error(.gimmick(g), "\(name(.gimmick(g)))で閉じ込めた物を、放す（release）仕掛けがありません")
+        }
+        if let g = hasCapture {
+            warn(.gimmick(g), "\(name(.gimmick(g)))で閉じ込めた写真を消すと、放せなくなります")
+        }
+        // フィルムが足りない（14。★仮：写真を使う仕掛けの数で数える）
+        if let film = course.camera?.film {
+            let needed = needs.filter { $0.filter.preset == nil }.count
+                + course.gimmicks.filter { if case .aligned = $0.trigger { true } else { false } }.count
+            if film < needed {
+                error(.course, "フィルムが \(film) 枚ですが、写真を使う所が \(needed) か所あります")
+            }
+        }
+        for gid in Set(watchingParts).sorted() {
+            warn(.gimmick(gid), "\(name(.gimmick(gid)))は「画面を見ているか」を使います。顔の向きが取れない機種では動きません")
         }
     }
 
@@ -205,11 +383,33 @@ private struct Checker {
         for (key, value) in dict {
             switch key {
             case "target":
-                if let s = value as? String, !placeIDs.contains(s), !itemIDs.contains(s) {
-                    error(loc, "\(name(loc))の対象「\(s)」が、置き場所にもアイテムにもありません")
+                if let s = value as? String, !placeIDs.contains(s), !itemIDs.contains(s), !thingIDs.contains(s) {
+                    error(loc, "\(name(loc))の対象「\(s)」が、置き場所にも物にもアイテムにもありません")
                 }
+            case "thing":
+                if let s = value as? String { ref(s, thingIDs, "物", loc) }
+            case "preset":
+                if let s = value as? String { ref(s, presetIDs, "あらかじめ撮った写真", loc) }
+            case "filter", "photo":
+                checkFilterJSON(value, loc: loc)
+            case "speed":
+                if let n = value as? Double { checkRange(n, Validator.speedRange, "動く速さ", "m/秒", loc) }
+            case "angle" where kind == "facing":
+                if let n = value as? Double { checkRange(n, Validator.facingAngleRange, "向きのずれ", "°", loc) }
             case "place":
                 if let s = value as? String { ref(s, placeIDs, "置き場所", loc) }
+            case "targets" where kind == "photo" || kind == "hasPhoto":
+                for s in value as? [String] ?? [] { ref(s, placeIDs.union(itemIDs).union(thingIDs), "置き場所・物・アイテム", loc) }
+            case "photos" where kind == "combine":
+                for f in value as? [Any] ?? [] { checkFilterJSON(f, loc: loc) }
+            case "art":
+                if let s = value as? String {
+                    if !placeIDs.contains(s) {
+                        ref(s, placeIDs, "置き場所", loc)
+                    } else if course.place(s)?.align == nil {
+                        error(loc, "\(name(loc))が使う置き場所「\(course.place(s)?.label ?? s)」に、そろう絵がありません")
+                    }
+                }
             case "places", "targets":
                 for s in value as? [String] ?? [] { ref(s, placeIDs, "置き場所", loc) }
             case "item":
@@ -238,14 +438,41 @@ private struct Checker {
                 for w in words where SpokenWords.reading(w).count == 2 {
                     warn(loc, "\(name(loc))の唱える言葉「\(w)」は短いので、ふつうの話し声でも動くかもしれません。\(SpokenWords.shortLength) 文字以上がおすすめです")
                 }
+            case "seconds" where kind == "showText":
+                if let n = value as? Double { checkRange(n, Validator.textSecondsRange, "消えるまでの秒", "秒", loc) }
             case "seconds":
                 if let n = value as? Double { checkRange(n, Validator.secondsRange, "秒", "秒", loc) }
+            case "distance" where kind == "fromViewpoint":
+                if let n = value as? Double { checkRange(n, Validator.alignDistanceRange, "視点からの距離", "m", loc) }
+            case "angle" where kind == "fromViewpoint":
+                if let n = value as? Double { checkRange(n, Validator.alignAngleRange, "視点からの角度", "°", loc) }
             case "distance":
                 if let n = value as? Double { checkRange(n, Validator.distanceRange, "距離", "m", loc) }
             default:
                 if value is [Any] || value is [String: Any] { walk(value, loc: loc) }
             }
         }
+    }
+
+    /// 写真の絞り込みの JSON（文字の配列か、オブジェクト）
+    mutating func checkFilterJSON(_ value: Any, loc: ValidationIssue.Location) {
+        let all = placeIDs.union(itemIDs).union(thingIDs)
+        if let list = value as? [String] {
+            for s in list { ref(s, all, "置き場所・物・アイテム", loc) }
+            return
+        }
+        guard let d = value as? [String: Any] else { return }
+        for s in d["shows"] as? [String] ?? [] { ref(s, all, "置き場所・物・アイテム", loc) }
+        if let a = d["from"] as? String {
+            if !placeIDs.contains(a) {
+                ref(a, placeIDs, "置き場所", loc)
+            } else if course.place(a)?.align == nil {
+                error(loc, "\(name(loc))が使う置き場所「\(course.place(a)?.label ?? a)」に、そろう絵がありません")
+            }
+        }
+        if let n = d["near"] as? String { ref(n, placeIDs, "置き場所", loc) }
+        if let nd = d["nearDistance"] as? Double { checkRange(nd, Validator.distanceRange, "近くの距離", "m", loc) }
+        if let p = d["preset"] as? String { ref(p, presetIDs, "あらかじめ撮った写真", loc) }
     }
 
     mutating func ref(_ id: String, _ set: Set<String>, _ what: String, _ loc: ValidationIssue.Location) {
@@ -377,6 +604,10 @@ private struct Checker {
             case .take(let i): taken[i] = gid ?? ""
             case .setFlag(let f, _): setFlags.insert(f)
             case .drawLines(let ps, _): usedPlaces.formUnion(ps)
+            case .moveThing(_, _, let ps, _, _, _): usedPlaces.formUnion(ps)
+            case .faceThing(_, _, let p?): usedPlaces.insert(p)
+            case .release(let p?): usedPlaces.insert(p)
+            case .holdThing(_, let i?, _): usedItems.insert(i)
             default: break
             }
             if let p = a.place { usedPlaces.insert(p) }
@@ -386,12 +617,23 @@ private struct Checker {
         for g in course.gimmicks {
             var triggerItems: [String] = []
             switch g.trigger {
-            case .combine(let items, _): triggerItems = items
-            case .use(let i, _): triggerItems = [i]
+            case .combine(let items, _, _): triggerItems = items
+            case .use(let i, _, nil): triggerItems = [i]
             case .itemGot(let i): triggerItems = [i]
             default: break
             }
             if let t = g.trigger.target { usedPlaces.insert(t) }
+            switch g.trigger {
+            case .aligned(let a): usedPlaces.insert(a)
+            case .combine(_, _, let c):
+                for f in c { usedPlaces.formUnion(f.targets); usedItems.formUnion(f.targets); f.from.map { usedPlaces.insert($0) }; f.near.map { usedPlaces.insert($0) } }
+            default:
+                if let f = g.trigger.photoFilter {
+                    usedPlaces.formUnion(f.targets); usedItems.formUnion(f.targets)
+                    f.from.map { usedPlaces.insert($0) }
+                    f.near.map { usedPlaces.insert($0) }
+                }
+            }
             if case .flagSet(let f) = g.trigger { usedFlags.insert(f) }
             if case .collect(let ts) = g.memory { usedPlaces.formUnion(ts) }
             if case .slots(let m) = g.memory { usedPlaces.formUnion(m.keys); triggerItems += m.values }
@@ -402,6 +644,13 @@ private struct Checker {
                 case .has(let i), .notHas(let i): condItems.append(i)
                 case .flag(let f, _): usedFlags.insert(f)
                 case .lookingAt(let t), .near(let t, _): usedPlaces.insert(t)
+                case .hasPhoto(let t, let f):
+                    let ts = t + (f?.targets ?? [])
+                    usedPlaces.formUnion(ts); usedItems.formUnion(ts)
+                    f?.from.map { usedPlaces.insert($0) }
+                    f?.near.map { usedPlaces.insert($0) }
+                case .looking(let t), .outOfView(let t), .facing(let t, _): usedPlaces.insert(t)
+                case .fromViewpoint(let a, _, _): usedPlaces.insert(a)
                 case .anyOf(let l): l.forEach(scan)
                 case .not(let x): scan(x)
                 default: break
@@ -425,6 +674,12 @@ private struct Checker {
             }
         }
         if let p = course.finale.place { usedPlaces.insert(p) }
+        for t in course.allThings {
+            usedPlaces.insert(t.place)
+            usedPlaces.formUnion(t.behavior.route?.places ?? [])
+            if let p = t.behavior.facingPlace { usedPlaces.insert(p) }
+            if let i = t.behavior.holdItem { usedItems.insert(i) }
+        }
         if course.finale.hints.isEmpty { warn(.finale, "大謎にヒントがありません") }
         for id in course.finale.uses {
             if placeIDs.contains(id) { usedPlaces.insert(id) }
@@ -436,6 +691,16 @@ private struct Checker {
         }
         for f in course.flags where !usedFlags.contains(f) && !setFlags.contains(f) {
             warn(.course, "旗「\(f)」は一度も使われていません")
+        }
+        // そろう絵の破片が、ほかの置き場所と近すぎる
+        for p in course.places where p.align != nil {
+            let others = course.places.filter { $0.id != p.id && $0.transform.count == 16 }.map { ($0, Vec3.position(of: $0.transform)) }
+            let near = Set(PhotoMath.pieces(for: p).flatMap { piece in
+                others.filter { (Vec3(piece.world)! - $0.1).length < Validator.alignNearWarning }.map(\.0.label)
+            })
+            if !near.isEmpty {
+                warn(.place(p.id), "\(name(.place(p.id)))の破片が、\(near.sorted().joined(separator: "・"))と近すぎます（タップしにくい）")
+            }
         }
         // 大謎の伏線が大謎より後にしか手に入らない
         let afterFinale = Set(course.finale.onSolved.compactMap { if case .give(let i) = $0 { i } else { nil } })
@@ -466,8 +731,8 @@ private struct Checker {
                     if case .has(let i) = c, !state.has(i) { missing.append(course.item(i)?.name ?? i) }
                     if case .flag(let f, true) = c, !state.flag(f) { missing.append("旗 \(f)") }
                 }
-                if case .use(let i, _) = g.trigger, !state.has(i) { missing.append(course.item(i)?.name ?? i) }
-                if case .combine(let items, _) = g.trigger {
+                if case .use(let i, _, nil) = g.trigger, !state.has(i) { missing.append(course.item(i)?.name ?? i) }
+                if case .combine(let items, _, _) = g.trigger {
                     missing += items.filter { !state.has($0) }.map { course.item($0)?.name ?? $0 }
                 }
             }
@@ -504,7 +769,14 @@ struct Reachability {
         let counters = s.counters.keys.sorted().map { "\($0)=\(min(s.counters[$0] ?? 0, 99))" }.joined(separator: ",")
         return [s.currentTurn ?? "-", s.solved.sorted().joined(separator: ","), s.inventory.sorted().joined(separator: ","),
                 flags, counters, s.fired.sorted().joined(separator: ","), s.opened.sorted().joined(separator: ","),
-                s.cleared ? "C" : ""].joined(separator: "|")
+                s.cleared ? "C" : "",
+                Set(s.allPhotos.filter { s.has($0.id) }.map { $0.shown.sorted().joined(separator: "+") + "#" + $0.tags.sorted().joined(separator: "+")
+                    + "#" + (s.captured?[$0.id] ?? []).sorted().joined(separator: "+") })
+                    .sorted().joined(separator: ","),
+                (s.things ?? [:]).keys.sorted().map { k in
+                    let t = s.things![k]!
+                    return "\(k)@\(t.place)/\(t.capturedIn ?? "")/\(t.behavior.effectiveVisibility.rawValue)"
+                }.joined(separator: ",")].joined(separator: "|")
     }
 
     func search() -> Result {
@@ -544,6 +816,10 @@ struct Reachability {
         }
         for g in course.gimmicks where !(g.repeat == .once && s.fired.contains(g.id)) {
             let sensors = Self.sensors(satisfying: g.conditions)
+            if let macro = cameraMacro(for: g, in: s) {
+                if !macro.isEmpty { list.append(macro.map { ($0, sensors) }) }
+                continue
+            }
             let steps: [Event]
             switch g.memory {
             case .count(let n)?:
@@ -573,6 +849,170 @@ struct Reachability {
         return list
     }
 
+    // MARK: カメラ
+
+    /// 写真が要る仕掛けの手（撮ったことにする写真と、そのあとのできごと）。写真が要らない仕掛けなら nil、撮れなければ空
+    func cameraMacro(for g: Gimmick, in s: GameState) -> [Event]? {
+        var needs: [PhotoFilter] = []
+        func owned(_ f: PhotoFilter) -> PhotoRecord? {
+            s.allPhotos.last { s.has($0.id) && f.matches($0, course: course) }
+        }
+        for c in g.conditions {
+            if case .hasPhoto(let t, let f) = c {
+                let filter = (f ?? .any).adding(shows: t)
+                if owned(filter) == nil { needs.append(filter) }
+            }
+        }
+        let viewArt = g.conditions.lazy.compactMap { c -> String? in
+            if case .fromViewpoint(let a, _, _) = c { a } else { nil }
+        }.first
+        /// 次に撮る写真の ID（needs を撮ったあと）
+        func nextID(_ extra: Int = 0) -> String { "photo_\((s.photoSerial ?? 0) + needs.count + extra)" }
+        var tail: [Event] = []
+        switch g.trigger {
+        case .photo:
+            var f = g.trigger.photoFilter ?? .any
+            if let art = viewArt, f.from == nil { f.from = art }
+            guard let shot = Self.shot(filter: f, course: course, state: s) else { return [] }
+            tail = [.photo(shot)]
+        case .aligned(let art):
+            guard let p = course.place(art) else { return [] }
+            let side: CameraSide = (p.align?.visibility ?? .normal).inPhoto(.back) ? .back : .front
+            tail = [.photo(Self.viewShot(p, camera: side))]
+        case .combine(let items, _, let conds) where !conds.isEmpty:
+            guard conds.allSatisfy({ $0.preset == nil }) else { return [] }
+            needs += conds
+            tail = [.combine(items: items, photos: conds.indices.map { "photo_\((s.photoSerial ?? 0) + needs.count - conds.count + 1 + $0)" })]
+        case .photoOpened(let f, let zoomed):
+            let filter = f ?? .any
+            if let r = owned(filter) {
+                tail = [.openPhoto(id: r.id, zoomed: zoomed)]
+            } else {
+                guard filter.preset == nil else { return [] }
+                needs.append(filter)
+                tail = [.openPhoto(id: nextID(), zoomed: zoomed)]
+            }
+        case .use(_, let target, let f?):
+            if let r = owned(f) {
+                tail = [.use(item: r.id, target: target)]
+            } else {
+                guard f.preset == nil else { return [] }
+                needs.append(f)
+                tail = [.use(item: nextID(), target: target)]
+            }
+        default:
+            if needs.isEmpty { return nil }
+            tail = [Self.event(for: g.trigger)]
+        }
+        guard g.memory == nil || needs.isEmpty else { return nil }
+        var macro: [Event] = []
+        for f in needs {
+            guard f.preset == nil, let shot = Self.shot(filter: f, course: course, state: s) else { return [] }
+            macro.append(.photo(shot))
+        }
+        return macro + tail
+    }
+
+    /// 視点（置き場所の transform）から撮った写真。内カメなら、写る向きが視点の向きになるようにする
+    static func viewShot(_ p: Place, camera: CameraSide) -> PhotoShot {
+        var shot = PhotoShot(transform: p.transform)
+        if camera == .front, let q = Quat(shot.orientation) {
+            shot.orientation = (q * Quat.yaw(180)).array
+        }
+        shot.camera = camera == .front ? .front : nil
+        return shot
+    }
+
+    /// 書いた置き場所・アイテムが全部写る写真（M7 の形）
+    static func shot(showing targets: [String], course: Course, state: GameState?) -> PhotoShot? {
+        shot(filter: PhotoFilter(shows: targets), course: course, state: state)
+    }
+
+    /// 絞り込みに合う写真（正面から。見え方の条件・写り方を満たす位置とカメラを探す）
+    static func shot(filter f: PhotoFilter, course: Course, state: GameState?) -> PhotoShot? {
+        let st = state ?? GameState.initial(for: course)
+        if let art = f.from {
+            guard let p = course.place(art) else { return nil }
+            var shot = viewShot(p, camera: f.camera ?? .back)
+            shot.face = f.face
+            if f.notWatching == true { shot.watching = false }
+            return shot
+        }
+        // 物のいる所とカメラを決める
+        var points: [Vec3] = []
+        var places: [Place] = []
+        var side = f.camera
+        for t in f.targets {
+            if let p = course.place(t) {
+                guard p.transform.count == 16 else { return nil }
+                places.append(p)
+                points.append(Vec3.position(of: p.transform))
+            } else if course.thing(t) != nil {
+                guard let ts = st.thing(t, in: course), ts.inRoom,
+                      let pos = ThingMath.position(ts, course: course, at: 0).flatMap(Vec3.init) else { return nil }
+                let vis = ts.behavior.effectiveVisibility
+                if let s = side {
+                    guard vis.inPhoto(s) else { return nil }
+                } else {
+                    side = vis.inPhoto(.back) ? .back : (vis.inPhoto(.front) ? .front : nil)
+                    guard side != nil else { return nil }
+                }
+                points.append(pos)
+            } else if let p = st.visible.lazy.compactMap({ e -> Place? in
+                if case .show(let pid, .item(t)) = e.action { course.place(pid) } else { nil }
+            }).first {
+                places.append(p)
+                points.append(Vec3.position(of: p.transform))
+            } else {
+                return nil
+            }
+        }
+        let camera = side ?? .back
+        if side == .front && !course.frontCameraEnabled { return nil }
+        func make(_ pos: Vec3, _ dir: Vec3, _ h: Double?) -> PhotoShot {
+            var q = Quat.looking(dir)
+            if camera == .front { q = q * Quat.yaw(180) }
+            return PhotoShot(position: pos.array, orientation: q.array, phoneHeight: h, camera: camera == .front ? .front : nil,
+                             face: f.face, watching: f.notWatching == true ? false : nil)
+        }
+        let maxDist = course.photoDistance
+        func ok(_ shot: PhotoShot) -> Bool {
+            places.allSatisfy { PhotoMath.isVisible($0, in: shot, maxDistance: maxDist) }
+                && points.allSatisfy { PhotoMath.isVisible(point: $0, rule: nil, in: shot, maxDistance: maxDist) }
+        }
+        if points.isEmpty {
+            // 何が写っていてもよい：近くから・下を向いて
+            let base = f.near.flatMap { course.place($0) }.map { Vec3.position(of: $0.transform) } ?? Vec3(0, -50, 0)
+            return make(base, Vec3(0, -1, 0.01), nil)
+        }
+        let center = points.reduce(Vec3(0, 0, 0), +) * (1 / Double(points.count))
+        if let n = f.near.flatMap({ course.place($0) }), n.transform.count == 16 {
+            let pos = Vec3.position(of: n.transform)
+            let shot = make(pos, center - pos, nil)
+            return ok(shot) ? shot : nil
+        }
+        var dirs: [Vec3] = places.compactMap { $0.view?.direction.flatMap(Vec3.init) }
+        dirs += (0..<8).map { i in Vec3(sin(Double(i) * .pi / 4), 0, -cos(Double(i) * .pi / 4)) }
+        dirs += [Vec3(0, -1, 0.01), Vec3(0, 1, 0.01)]
+        var heights: [Double?] = [nil]
+        for p in places {
+            if let v = p.view, v.minHeight != nil || v.maxHeight != nil {
+                let lo = v.minHeight ?? 0, hi = v.maxHeight ?? lo + 2
+                heights = [(lo + hi) / 2]
+            }
+        }
+        for dir in dirs {
+            let fw = dir.normalized
+            for dist in [0.3, 0.6, 1.0, 1.5, 2.0, 2.5] {
+                for h in heights {
+                    let shot = make(center - fw * dist, fw, h)
+                    if ok(shot) { return shot }
+                }
+            }
+        }
+        return nil
+    }
+
     /// きっかけに合うできごと
     static func event(for t: Trigger, target: String? = nil) -> Event {
         switch t {
@@ -586,9 +1026,15 @@ struct Reachability {
         case .trace(let x, let shape): .trace(target: target ?? x, shape: shape)
         case .shake: .shake
         case .tilt(let d): .tilt(direction: d)
-        case .combine(let items, _): .combine(items: items)
-        case .use(let i, let x): .use(item: i, target: target ?? x)
         case .speak(let words): .speak(texts: words)
+        case .combine(let items, _, _): .combine(items: items)
+        case .photo: .photo(PhotoShot(position: [0, 0, 0], orientation: [0, 0, 0, 1]))
+        case .photoOpened(_, let z): .openPhoto(id: "", zoomed: z)
+        case .gazeStart(let x): .gazeStart(target: target ?? x)
+        case .gazeEnd(let x): .gazeEnd(target: target ?? x)
+        case .unwatched(let x, let sec): .unwatched(target: target ?? x, from: 0, to: sec)
+        case .aligned(let a): .aligned(art: a)
+        case .use(let i, let x, _): .use(item: i, target: target ?? x)
         case .answer(let q, _):
             // 正解のときは謎の正解入力の手で起きるので、ここではまちがいを送る
             .answer(id: q, text: "\u{1}")
@@ -601,7 +1047,8 @@ struct Reachability {
 
     /// 条件のうち、AR の値で決まるものを満たすセンサー
     static func sensors(satisfying conditions: [Condition]) -> Sensors {
-        var s = Sensors(elapsed: 0)
+        // 視線の条件は、遊ぶ人がいつでも満たせるとみなす（画面を見ているかは機種によるので満たさない）
+        var s = Sensors(elapsed: 0, assumeGaze: true)
         func apply(_ c: Condition) {
             switch c {
             case .lookingAt(let t): s.lookingAt = t

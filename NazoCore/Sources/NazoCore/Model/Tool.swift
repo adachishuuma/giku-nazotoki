@@ -91,7 +91,7 @@ extension Course {
             var triggers = [g.trigger]
             if case .sequence(let steps, _)? = g.memory { triggers += steps }
             for t in triggers {
-                if case .use(let item, _) = t { ids.append(item) }
+                if case .use(let item, _, _) = t { ids.append(item) }
                 if case .speak = t { ids.append(ToolKind.megaphone.itemID) }
             }
             return ids

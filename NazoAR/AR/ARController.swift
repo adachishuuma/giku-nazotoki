@@ -3,6 +3,7 @@ import CoreMotion
 import NazoCore
 import Observation
 import RealityKit
+import Combine
 import UIKit
 
 /// AR の担当（ar.md）。置く・覚える・見え方・できごとを作る・結果を AR に出す。
@@ -70,8 +71,6 @@ final class ARController {
     private(set) var lookingAt: String?
     private(set) var peeking: Set<String> = []
     private(set) var isPinching = false
-    /// まっくらな部屋（まだあかりをつけていないスイッチの近く）にいる
-    private(set) var inDark = false
     /// 置き場所 ID → アンカーがある
     private(set) var placedIDs: Set<String> = []
 
@@ -126,14 +125,30 @@ final class ARController {
 
     // 描く物の覚え
     @ObservationIgnored private var renderInput: (questions: [Question], guides: [GimmickGuide], state: GameState)?
-    @ObservationIgnored private var darkPlaces: Set<String> = []
     /// 今さわると何か起きる置き場所（エンジンが決める）
     @ObservationIgnored private var targets = PlaceTargets()
     /// 最後のタップで謎カードを開いた置き場所。重なった別の謎へ順番に回すため
     @ObservationIgnored var openedCard: String?
-    /// この距離まで近づくと暗くなる（★仮、m）
-    static let darkDistance = 1.3
     @ObservationIgnored private var markerSelection: String?
+    /// そろう絵の破片（置き場所 ID → 破片をまとめた物と、作ったときの値）
+    @ObservationIgnored private var alignEntities: [String: (entity: Entity, art: AlignArt)] = [:]
+    /// そろう絵の「絵」の画像を読む（画像の名前 → 画像）。コースのフォルダは遊ぶ画面・作る画面が知っている
+    @ObservationIgnored var alignImageLoader: ((String) -> UIImage?)?
+    /// 物（M8）：物 ID → 板と、作ったときの見た目の鍵
+    @ObservationIgnored private var thingEntities: [String: (root: Entity, board: ModelEntity, key: String, center: Float)] = [:]
+    /// 物の今の状態（エンジンが返したもの）
+    @ObservationIgnored private var thingStates: [String: ThingState] = [:]
+    /// 物を毎フレーム動かす
+    @ObservationIgnored private var thingUpdate: (any Cancellable)?
+    /// 物の位置の計算に使う経過秒（遊ぶ画面が渡す。作る画面では 0）
+    @ObservationIgnored var elapsedProvider: (() -> Double)?
+    /// 撮る瞬間だけ、そのカメラの写真に写る物を出す（写真だけの物を出し、画面だけの物を隠す）
+    @ObservationIgnored var captureSide: CameraSide?
+    /// 遊ぶ人が画面を見ているか（顔の向きが取れる機種だけ。M8）
+    @ObservationIgnored private(set) var watchingScreen: Bool?
+    /// 内カメで撮るために AR を止めているか
+    @ObservationIgnored private(set) var pausedForFrontCamera = false
+    @ObservationIgnored private var runConfig: ARWorldTrackingConfiguration?
 
     // こする
     @ObservationIgnored private var rubTarget: String?
@@ -179,6 +194,9 @@ final class ARController {
         config.planeDetection = [.horizontal, .vertical]
         config.environmentTexturing = .automatic
         config.isLightEstimationEnabled = true
+        // 画面を見ているか（M8）：顔の向きが取れる機種だけ、ワールド追跡と同時に顔を追う（★実機で確かめる）
+        if ARWorldTrackingConfiguration.supportsUserFaceTracking { config.userFaceTrackingEnabled = true }
+        runConfig = config
         var options: ARSession.RunOptions = []
         usingMap = false
         if let worldMap,
@@ -265,6 +283,7 @@ final class ARController {
         if startCameraY == nil { startCameraY = camPos.y }
         updateAnchors(frame.anchors)
         updateFloor(frame.anchors)
+        updateWatching(frame.anchors, camera: cam)
 
         // カードなどをカメラに向ける
         for e in billboards where e.parent != nil {
@@ -299,10 +318,6 @@ final class ARController {
                 lookAngles[id] = Double(angle)
             }
         }
-
-        // 境目でちらつかないように、出るときは少し遠くまで暗いままにする
-        let dark = mode == .play && darkPlaces.contains { (distances[$0] ?? .infinity) < Self.darkDistance + (inDark ? 0.3 : 0) }
-        if inDark != dark { inDark = dark }
 
         updatePreview(frame)
         guard mode == .play else {
@@ -521,6 +536,7 @@ final class ARController {
     private func removeAllPlaceEntities() {
         for e in anchorEntities.values { e.removeFromParent() }
         anchorEntities = [:]
+        alignEntities = [:]
         contents = [:]
         billboards = []
         for e in worldRoot.children { e.removeFromParent() }
@@ -629,6 +645,7 @@ final class ARController {
         }
         anchorEntities[id]?.removeFromParent()
         anchorEntities[id] = nil
+        alignEntities[id] = nil
         updatePlacedIDs()
     }
 
@@ -816,7 +833,40 @@ final class ARController {
         return arView.project(a.position(relativeTo: nil))
     }
 
-    func isOnScreen(_ point: CGPoint) -> Bool { arView.bounds.contains(point) }
+    // MARK: 空中ペンの線（部屋の中の位置で覚えて、画面には 2D で描く）
+
+    /// 置き場所の、部屋の中の位置
+    func worldPosition(of id: String) -> SIMD3<Float>? {
+        guard let a = anchorEntities[id], a.isEnabled else { return nil }
+        return a.position(relativeTo: nil)
+    }
+
+    /// 画面の点から、カメラの前 depth m の部屋の中の位置
+    func worldPoint(screen point: CGPoint, depth: Float) -> SIMD3<Float>? {
+        guard let ray = arView.ray(through: point) else { return nil }
+        return ray.origin + simd_normalize(ray.direction) * depth
+    }
+
+    /// 線を描く深さ：指の近くに置き場所があれば、その光と同じ深さ。なければ 1m（★仮）
+    func penDepth(near point: CGPoint) -> Float {
+        let cam = arView.cameraTransform
+        let forward = cam.rotation.act([0, 0, -1])
+        let near = anchorEntities.values.compactMap { a -> (CGFloat, Float)? in
+            guard a.isEnabled else { return nil }
+            let p = a.position(relativeTo: nil)
+            let d = simd_dot(p - cam.translation, forward)
+            guard d > 0.1, let s = arView.project(p) else { return nil }
+            return (hypot(s.x - point.x, s.y - point.y), d)
+        }.filter { $0.0 < 160 }.min { $0.0 < $1.0 }
+        return near?.1 ?? 1.0
+    }
+
+    /// 部屋の中の位置を、今の画面の点にする。カメラの後ろなら nil
+    func project(world p: SIMD3<Float>) -> CGPoint? {
+        let cam = arView.cameraTransform
+        guard simd_dot(p - cam.translation, cam.rotation.act([0, 0, -1])) > 0.05 else { return nil }
+        return arView.project(p)
+    }
 
     // MARK: 遊ぶときに出す物
 
@@ -853,7 +903,6 @@ final class ARController {
             let shaped = Dictionary(input.state.visible.compactMap { e -> (String, String)? in
                 if case .show(let p, .model(let m)) = e.action { (p, m) } else { nil }
             }, uniquingKeysWith: { a, _ in a })
-            darkPlaces = Set(input.guides.map(\.place).filter { shaped[$0] == "switch" })
             let opened = Set(course.gimmicks.filter { input.state.fired.contains($0.id) }.flatMap(\.actions)
                 .compactMap { if case .effect(_, let p) = $0 { p } else { nil } })
             for g in input.guides {
@@ -881,7 +930,7 @@ final class ARController {
                         }
                     }, { if case .model(let m) = what { m == "switch" } else { true } }())
                     if case .model("switch") = what { heights[key] = 0.05 }
-                case .showText(let text, let place, let style):
+                case .showText(let text, let place, let style, _):
                     desired[key] = (place, { EntityFactory.spaceText(text, style: style) }, true)
                 case .reveal(let text, let place):
                     let p = entry.progress ?? 1
@@ -929,6 +978,8 @@ final class ARController {
             contents[key] = e
             if d.billboard { billboards.append(e) }
         }
+        syncAlign()
+        syncThings()
     }
 
     static func key(_ entry: VisibleEntry) -> String {
@@ -1028,5 +1079,292 @@ private struct PlaneShape {
 
     func isClose(to o: PlaneShape) -> Bool {
         kind == o.kind && simd_distance(extent, o.extent) < 0.03 && simd_distance(center, o.center) < 0.02 && abs(rotation - o.rotation) < 0.03
+    }
+}
+
+// MARK: - カメラ（写真を撮る・そろう絵の破片）
+
+extension ARController {
+    /// 撮れるか（追跡が安定しているときだけ。位置と向きが当てにならないと、そろう絵の判定がずれるため）
+    var canTakePhoto: Bool { tracking == .normal }
+
+    /// 今の画面の、撮った位置と向き。画面の右・上の向きも含める（縦持ち・横持ちに関わらず、見えている通りにする）
+    func currentShot() -> PhotoShot? {
+        let b = arView.bounds
+        guard b.width > 0, b.height > 0,
+              let center = arView.ray(through: CGPoint(x: b.midX, y: b.midY)),
+              let top = arView.ray(through: CGPoint(x: b.midX, y: b.minY)) else { return nil }
+        let f = simd_normalize(center.direction)
+        let t = simd_normalize(top.direction)
+        var up = t - f * simd_dot(t, f)
+        guard simd_length(up) > 1e-5 else { return nil }
+        up = simd_normalize(up)
+        let tanHalf = simd_dot(t, up) / max(simd_dot(t, f), 1e-5)
+        let right = simd_normalize(simd_cross(f, up))
+        let q = simd_quatf(simd_float3x3(columns: (right, up, -f)))
+        let pos = arView.cameraTransform.translation
+        return PhotoShot(position: [Double(pos.x), Double(pos.y), Double(pos.z)],
+                         orientation: [Double(q.imag.x), Double(q.imag.y), Double(q.imag.z), Double(q.real)],
+                         fovDeg: Double(2 * atan(tanHalf) * 180 / .pi), aspect: Double(b.width / b.height),
+                         phoneHeight: phoneHeight)
+    }
+
+    /// AR 画面を画像にする（カメラ映像と仮想の物の両方が入る）
+    func snapshot() async -> UIImage? {
+        await withCheckedContinuation { cont in
+            arView.snapshot(saveToHDR: false) { image in cont.resume(returning: image) }
+        }
+    }
+
+    /// 今のカメラの位置で、立ててまっすぐ前を向いた行列（そろう絵の視点にする。横に傾けていても絵が立つように）
+    func uprightCameraTransform() -> [Double]? {
+        guard tracking == .normal, let cam = arView.session.currentFrame?.camera.transform else { return nil }
+        let f = simd_normalize(-SIMD3<Float>(cam.columns.2.x, cam.columns.2.y, cam.columns.2.z))
+        var right = simd_cross(f, [0, 1, 0])
+        right = simd_length(right) > 1e-3 ? simd_normalize(right) : [1, 0, 0]
+        let up = simd_cross(right, f)
+        var t = simd_float4x4(columns: (SIMD4(right, 0), SIMD4(up, 0), SIMD4(-f, 0), SIMD4(cam.translation, 1)))
+        t.columns.3.w = 1
+        return t.doubles
+    }
+
+    /// そろう絵の視点を置く（作る人）
+    func placeViewpoint(id: String, transform: [Double]) {
+        guard let t = simd_float4x4(doubles: transform) else { return }
+        removeAnchor(id: id)
+        let a = ARAnchor(name: "place:\(id)", transform: t)
+        arView.session.add(anchor: a)
+        let e = AnchorEntity(anchor: a)
+        e.name = "place:\(id)"
+        arView.scene.addAnchor(e)
+        anchorEntities[id] = e
+        UINotificationFeedbackGenerator().notificationOccurred(.success)
+        redraw()
+    }
+
+    /// そろう絵の破片を、置き場所のアンカーの下に出す（作る画面でも遊ぶ画面でも）
+    fileprivate func syncAlign() {
+        guard let course else { return }
+        let arts = Dictionary(uniqueKeysWithValues: course.places.compactMap { p in p.align.map { (p.id, (p, $0)) } })
+        for (id, old) in alignEntities where arts[id]?.1 != old.art || old.entity.parent == nil {
+            old.entity.removeFromParent()
+            alignEntities[id] = nil
+        }
+        for (id, (place, art)) in arts where alignEntities[id] == nil {
+            guard let anchor = anchorEntities[id], let image = AlignArtImage.image(for: art, loader: alignImageLoader)?.cgImage else { continue }
+            let root = Entity()
+            root.name = "align:\(id)"
+            for piece in PhotoMath.pieces(for: place) {
+                let uv = piece.uv
+                let w = CGFloat(image.width), h = CGFloat(image.height)
+                let rect = CGRect(x: uv.u0 * w, y: uv.v0 * h, width: (uv.u1 - uv.u0) * w, height: (uv.v1 - uv.v0) * h).integral
+                guard let crop = image.cropping(to: rect),
+                      let texture = try? TextureResource.generate(from: crop, options: .init(semantic: .color)) else { continue }
+                var material = UnlitMaterial()
+                material.color = .init(tint: .white, texture: .init(texture))
+                // すき間が見えないよう、少し（★仮 2%）大きく作る
+                let mesh = MeshResource.generatePlane(width: Float(piece.width) * 1.02, height: Float(piece.height) * 1.02)
+                let e = ModelEntity(mesh: mesh, materials: [material])
+                e.position = SIMD3(Float(piece.local[0]), Float(piece.local[1]), Float(piece.local[2]))
+                root.addChild(e)
+            }
+            anchor.addChild(root)
+            alignEntities[id] = (root, art)
+        }
+    }
+}
+
+/// そろう絵の元の画像（文字は紙に書いた画像にする）
+enum AlignArtImage {
+    static func image(for art: AlignArt, loader: ((String) -> UIImage?)?) -> UIImage? {
+        if let name = art.image, !name.isEmpty { return loader?(name) }
+        guard let text = art.text, !text.isEmpty else { return nil }
+        let height: CGFloat = 256
+        let size = CGSize(width: height * CGFloat(art.effectiveAspect), height: height)
+        let format = UIGraphicsImageRendererFormat()
+        format.scale = 1
+        return UIGraphicsImageRenderer(size: size, format: format).image { ctx in
+            UIColor(red: 0.98, green: 0.95, blue: 0.86, alpha: 1).setFill()
+            ctx.fill(CGRect(origin: .zero, size: size))
+            let fontSize = min(height * 0.72, size.width / CGFloat(max(text.count, 1)) * 0.9)
+            let attrs: [NSAttributedString.Key: Any] = [
+                .font: UIFont.systemFont(ofSize: fontSize, weight: .heavy),
+                .foregroundColor: UIColor(red: 0.25, green: 0.12, blue: 0.05, alpha: 1),
+            ]
+            let str = NSAttributedString(string: text, attributes: attrs)
+            let b = str.size()
+            str.draw(at: CGPoint(x: (size.width - b.width) / 2, y: (size.height - b.height) / 2))
+        }
+    }
+}
+
+// MARK: - 物・視線・内カメ（M8）
+
+extension ARController {
+    /// 物の板をそろえる（見た目が変わった物だけ作り直す）
+    fileprivate func syncThings() {
+        guard let course else { return }
+        let state = renderInput?.state
+        var desired: [String: ThingState] = [:]
+        for t in course.allThings {
+            desired[t.id] = state?.thing(t.id, in: course) ?? ThingState(place: t.place, behavior: t.behavior)
+        }
+        thingStates = desired
+        for (id, old) in thingEntities where desired[id] == nil {
+            old.root.removeFromParent()
+            thingEntities[id] = nil
+        }
+        for t in course.allThings {
+            guard let ts = desired[t.id] else { continue }
+            let key = Self.thingKey(t, ts)
+            if let old = thingEntities[t.id], old.key == key, old.root.parent != nil { continue }
+            thingEntities[t.id]?.root.removeFromParent()
+            guard let composed = ThingArt.composed(look: t.look, behavior: ts.behavior, loader: alignImageLoader),
+                  let cg = composed.image.cgImage,
+                  let texture = try? TextureResource.generate(from: cg, options: .init(semantic: .color)) else { continue }
+            var material = UnlitMaterial()
+            material.color = .init(tint: .white, texture: .init(texture))
+            material.blending = .transparent(opacity: .init(floatLiteral: 1))
+            let height = Float(t.effectiveSize) / Float(composed.boardFraction)
+            let width = height * Float(composed.image.size.width / composed.image.size.height)
+            let board = ModelEntity(mesh: .generatePlane(width: width, height: height), materials: [material])
+            // 板の中心が、物の位置に来るようにずらす
+            let center = (0.5 - Float(composed.boardCenter)) * height
+            board.position.y = -center
+            board.name = "thing:\(t.id)"
+            board.generateCollisionShapes(recursive: false)
+            let root = Entity()
+            root.name = "thingRoot:\(t.id)"
+            root.addChild(board)
+            worldRoot.addChild(root)
+            thingEntities[t.id] = (root, board, key, center)
+        }
+        if worldRoot.parent == nil { arView.scene.addAnchor(worldRoot) }
+        if thingUpdate == nil {
+            thingUpdate = arView.scene.subscribe(to: SceneEvents.Update.self) { [weak self] _ in
+                MainActor.assumeIsolated { self?.updateThings() }
+            }
+        }
+    }
+
+    static func thingKey(_ t: Thing, _ s: ThingState) -> String {
+        let b = s.behavior
+        return [t.look.asset ?? "", t.look.image ?? "", t.look.text ?? "", b.speech ?? "", b.holdText ?? "", b.holdItem ?? "",
+                String(t.effectiveSize)].joined(separator: "|")
+    }
+
+    /// 毎フレーム：位置（動きの計算）・向き・動き方・写り方
+    fileprivate func updateThings() {
+        guard let course, !thingEntities.isEmpty else { return }
+        let now = elapsedProvider?() ?? 0
+        let cam = arView.cameraTransform.translation
+        for (id, e) in thingEntities {
+            guard let ts = thingStates[id] else { continue }
+            let vis = ts.behavior.effectiveVisibility
+            let shown = ts.capturedIn == nil && (captureSide.map { vis.inPhoto($0) } ?? (mode == .make ? vis != .hidden : vis.onScreen))
+            var blinkOff = false
+            if ts.behavior.effectiveMotion == .blink { blinkOff = Int(now * 2) % 2 == 1 && captureSide == nil }
+            e.root.isEnabled = shown && !blinkOff
+            guard e.root.isEnabled else { continue }
+            var pos: SIMD3<Float>
+            if ts.behavior.route == nil, let a = anchorEntities[ts.place] {
+                pos = a.position(relativeTo: nil)
+            } else if let p = ThingMath.position(ts, course: course, at: now) {
+                pos = SIMD3(Float(p[0]), Float(p[1]), Float(p[2]))
+            } else {
+                continue
+            }
+            let t = Float(now)
+            switch ts.behavior.effectiveMotion {
+            case .float: pos.y += 0.04 * sin(t * 2.2)
+            default: break
+            }
+            e.root.position = pos
+            // 向く
+            var target: SIMD3<Float>?
+            switch ts.behavior.effectiveFacing {
+            case .player: target = cam
+            case .place:
+                if let pid = ts.behavior.facingPlace, let a = anchorEntities[pid] { target = a.position(relativeTo: nil) }
+            case .fixed: target = nil
+            }
+            if let target, hypot(target.x - pos.x, target.z - pos.z) > 0.02 {
+                // 板の表（+Z）を相手に向ける（立てたまま左右だけ）
+                let away = SIMD3<Float>(2 * pos.x - target.x, pos.y, 2 * pos.z - target.z)
+                e.root.look(at: away, from: pos, relativeTo: nil)
+            } else if ts.behavior.effectiveFacing == .fixed {
+                e.root.orientation = (anchorEntities[ts.place]?.orientation(relativeTo: nil)) ?? simd_quatf(angle: 0, axis: [0, 1, 0])
+            }
+            switch ts.behavior.effectiveMotion {
+            case .sway: e.board.orientation = simd_quatf(angle: 0.18 * sin(t * 2.5), axis: [0, 0, 1])
+            case .spin: e.board.orientation = simd_quatf(angle: t * 2, axis: [0, 1, 0])
+            default: e.board.orientation = simd_quatf(angle: 0, axis: [0, 1, 0])
+            }
+        }
+        // そろう絵の破片の写り方
+        for (id, a) in alignEntities {
+            let vis = a.art.visibility ?? .normal
+            a.entity.isEnabled = captureSide.map { vis.inPhoto($0) } ?? (mode == .make || vis.onScreen)
+            _ = id
+        }
+    }
+
+    /// タップした物の ID（物の板をタップしたとき）
+    func thingID(at point: CGPoint) -> String? {
+        for e in arView.entities(at: point) {
+            var cur: Entity? = e
+            while let c = cur {
+                if c.name.hasPrefix("thing:") { return String(c.name.dropFirst("thing:".count)) }
+                cur = c.parent
+            }
+        }
+        return nil
+    }
+
+    // MARK: 視線
+
+    /// 顔の向きから、画面を見ているかを決める（顔が画面の方を ★30° 以内で向いていれば見ている）
+    fileprivate func updateWatching(_ anchors: [ARAnchor], camera: simd_float4x4) {
+        guard runConfig?.userFaceTrackingEnabled == true else {
+            watchingScreen = nil
+            return
+        }
+        guard let face = anchors.compactMap({ $0 as? ARFaceAnchor }).first, face.isTracked else {
+            watchingScreen = false
+            return
+        }
+        let facePos = face.transform.translation
+        let faceForward = simd_normalize(SIMD3(face.transform.columns.2.x, face.transform.columns.2.y, face.transform.columns.2.z))
+        watchingScreen = Self.angleDeg(faceForward, camera.translation - facePos) < 30
+    }
+
+    /// 今のスマホの位置と向き（視線の判定に使う。1 秒に ★5 回、遊ぶ画面が送る）
+    func currentPose() -> PoseSample? {
+        guard tracking == .normal, !pausedForFrontCamera, let s = currentShot() else { return nil }
+        return PoseSample(position: s.position, orientation: s.orientation, fovDeg: s.fovDeg, aspect: s.aspect, watching: watchingScreen)
+    }
+
+    // MARK: 内カメ（作り方 A：AR を止めて内カメで撮り、再開する）
+
+    func pauseForFrontCamera() {
+        guard isSupported, !pausedForFrontCamera else { return }
+        pausedForFrontCamera = true
+        arView.session.pause()
+    }
+
+    func resumeAfterFrontCamera() {
+        guard pausedForFrontCamera else { return }
+        pausedForFrontCamera = false
+        if let runConfig { arView.session.run(runConfig, options: []) }
+    }
+
+    /// 物の今の位置（内カメの写真に描き足すのに使う）
+    func thingWorldPosition(_ id: String, at elapsed: Double) -> [Double]? {
+        guard let course, let ts = thingStates[id] else { return nil }
+        if ts.behavior.route == nil, let a = anchorEntities[ts.place] {
+            let p = a.position(relativeTo: nil)
+            return [Double(p.x), Double(p.y), Double(p.z)]
+        }
+        return ThingMath.position(ts, course: course, at: elapsed)
     }
 }

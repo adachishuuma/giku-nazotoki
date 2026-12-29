@@ -50,12 +50,19 @@ struct PlayRootView: View {
             case .note(let id):
                 NoteSheet(vm: vm, itemID: id)
                     .presentationDetents([.medium])
+            case .photos:
+                PhotosSheet(vm: vm)
+                    .presentationDetents([.large])
             }
             }
             // 後ろのカメラ映像が透けると文字が読みにくいので、透けない背景にする
             .presentationBackground { if case .question = sheet { MapPaper() } else { Color(.systemBackground) } }
             // 後ろの画面とそろえる。違うままだと、ホームボタンのある iPhone でシートを引き上げたときに画面が固まる
             .statusBarHidden()
+        }
+        .alert("写真が いっぱい。古い写真から 消しますか？", isPresented: $vm.askPhotoLimit) {
+            Button("古い順に消して撮る", role: .destructive) { vm.deleteOldestAndShoot() }
+            Button("やめる", role: .cancel) {}
         }
         .alert("保存できませんでした。もう一度試してね", isPresented: Binding(
             get: { vm.saveError != nil }, set: { if !$0 { vm.saveError = nil } }
@@ -91,20 +98,39 @@ struct PlayRootView: View {
             if vm.isTrial {
                 TrialBoardView(vm: vm)
             } else {
-                ARContainerView(controller: vm.ar).ignoresSafeArea()
+                ARContainerView(controller: vm.ar)
+                    .ignoresSafeArea()
+                    // カメラのアップ：画面の真ん中を大きく見せる（撮る写真も同じ範囲になる）
+                    .scaleEffect(vm.cameraMode ? vm.zoom : 1)
+                if vm.cameraMode && vm.cameraSide == .front {
+                    // 内カメ：AR を止めて内カメの映像を映す（鏡のように見せる）
+                    Group {
+                        if vm.frontLive {
+                            FrontCameraPreview(session: vm.frontCamera.session)
+                        } else {
+                            Color.black
+                        }
+                    }
+                    .ignoresSafeArea()
+                } else if vm.cameraMode {
+                    // 2 本指で広げる・つまむとアップ・もどす（カメラモードでは部屋の物は反応しないので、上にかぶせてよい）
+                    ZoomPinchLayer(vm: vm)
+                }
             }
 
             if vm.phase == .aligning || vm.phase == .alignFailed {
                 AlignOverlay(vm: vm, onClose: close)
             } else {
-                // まっくらな部屋：真ん中だけ、懐中電灯のように見える
-                if vm.inDark { DarkRoom().transition(.opacity) }
                 // ブラックライト：画面のふちが紫に光る
                 UVFlash(trigger: vm.uvFlash)
                 // 空中ペン：指で画面に線を描く（2D）
                 PenCanvas(vm: vm)
-                // 2. 照準
-                if !vm.isTrial { Crosshair(active: vm.ar.lookingAt != nil, sensing: vm.ar.sensing) }
+                // 2. 照準（カメラモードでは、代わりに写る範囲の枠）
+                if vm.cameraMode {
+                    CameraFrame()
+                } else if !vm.isTrial {
+                    Crosshair(active: vm.ar.lookingAt != nil, sensing: vm.ar.sensing)
+                }
                 // 4. 状態欄と操作バー
                 VStack(spacing: 8) {
                     PlayHUD(vm: vm)
@@ -119,7 +145,10 @@ struct PlayRootView: View {
                         Badge(text: msg)
                             .padding(.bottom, 8)
                     }
-                    if vm.heldItem != nil {
+                    if vm.cameraMode {
+                        Badge(text: "📷 カメラ　\(vm.photos.count) / \(maxPhotos) 枚")
+                        CameraBar(vm: vm)
+                    } else if vm.heldItem != nil {
                         HeldItemBar(vm: vm)
                     } else {
                         PaperButton(vm: vm)
@@ -129,7 +158,6 @@ struct PlayRootView: View {
                 .padding(.horizontal, 12)
                 .padding(.vertical, 8)
                 .animation(.easeInOut(duration: 0.25), value: vm.banner)
-                .animation(.easeOut(duration: 0.5), value: vm.inDark)
 
                 if vm.showMagnifier, let text = vm.magnifyText {
                     Magnifier(text: text)
@@ -137,6 +165,16 @@ struct PlayRootView: View {
                 // 6. 正解の表示
                 if let id = vm.correct {
                     CorrectOverlay(vm: vm, questionID: id)
+                }
+                ShutterFlash(trigger: vm.shutterFlash)
+                // 画面20 そろった瞬間
+                if let id = vm.alignedPhoto {
+                    AlignedOverlay(vm: vm, photoID: id)
+                }
+                // 画面21 閉じ込めた・放した
+                if let show = vm.captureShow {
+                    CaptureOverlay(vm: vm, show: show)
+                        .transition(.opacity)
                 }
             }
         }
@@ -253,6 +291,9 @@ struct PlayActionBar: View {
             if vm.state.inventory.contains(ToolKind.airPen.itemID) {
                 barButton("🖊️", "空中ペン") { vm.heldItem = ToolKind.airPen.itemID }
             }
+            if vm.hasCamera {
+                barButton("📷", "カメラ") { vm.enterCamera() }
+            }
             barButton("💡", "ヒント") { vm.open(.hint(nil)) }
             barButton("🗺️", "地図") {
                 vm.memoTab = .map
@@ -289,7 +330,8 @@ struct HeldItemBar: View {
     @State private var drag: CGSize = .zero
 
     var body: some View {
-        let item = vm.heldItem.flatMap { vm.course.item($0) }
+        let photo = vm.isPhoto(vm.heldItem)
+        let item = photo ? ItemDef(id: vm.heldItem ?? "", name: "写真", icon: "🖼️") : vm.heldItem.flatMap { vm.course.item($0) }
         VStack(alignment: .trailing, spacing: 10) {
             if vm.penMode {
                 // 空中ペンは、画面に指で描く。ドラッグして使う絵は出さない
@@ -436,20 +478,6 @@ struct BannerView: View {
             .padding(.horizontal, 14)
             .padding(.vertical, 8)
             .background(PlayStyle.barBackground, in: RoundedRectangle(cornerRadius: 12))
-    }
-}
-
-// MARK: - まっくらな部屋
-
-struct DarkRoom: View {
-    var body: some View {
-        GeometryReader { geo in
-            RadialGradient(colors: [.black.opacity(0.25), .black.opacity(0.75), .black.opacity(0.97)], center: .center,
-                           startRadius: 30, endRadius: geo.size.width * 0.42)
-        }
-        .ignoresSafeArea()
-        .allowsHitTesting(false)
-        .accessibilityLabel("まっくらで よく見えない")
     }
 }
 
@@ -722,6 +750,12 @@ struct TrialBoardView: View {
                     chip("✋ こする") { vm.trialRub(place.id) }
                     if place.view != nil { chip("👀 覗く") { vm.trialPeek(place.id) } }
                     chip("🚶 近づく") { vm.trialApproach(place.id) }
+                    if vm.hasCamera {
+                        chip(place.align != nil ? "📷 視点から撮る" : "📷 撮る") {
+                            vm.trialLookingAt = place.id
+                            vm.shutter()
+                        }
+                    }
                 }
             }
         }
@@ -746,7 +780,7 @@ struct TrialBoardView: View {
             case .question(let q): return "🃏 \(vm.course.question(q)?.title ?? q)"
             case .model(let m): return "📦 \(PartCatalog.models.first { $0.value == m }?.label ?? m)"
             }
-        case .showText(let t, _, let style): return style == .glow ? "✨ \(t)" : "🔤 \(t)"
+        case .showText(let t, _, let style, _): return style == .glow ? "✨ \(t)" : "🔤 \(t)"
         case .reveal(let t, _):
             let n = Int(Double(t.count) * (e.progress ?? 1))
             return "🔤 \(t.prefix(n))\(String(repeating: "・", count: t.count - n))"
@@ -761,7 +795,7 @@ extension Action {
     /// 置き場所に出す結果の置き場所
     var placeID: String? {
         switch self {
-        case .show(let p, _), .hide(let p, _), .showText(_, let p, _), .reveal(_, let p), .magnify(_, let p), .effect(_, let p): p
+        case .show(let p, _), .hide(let p, _), .showText(_, let p, _, _), .reveal(_, let p), .magnify(_, let p), .effect(_, let p): p
         default: nil
         }
     }
@@ -803,18 +837,30 @@ struct PenCanvas: View {
 
     var body: some View {
         let color = vm.penSuccess ? PlayStyle.gold : Color(red: 0.6, green: 0.95, blue: 1)
+        // 毎フレーム、部屋の中の位置から画面の位置を計算し直す（線が描いた所に留まる）
+        TimelineView(.animation(paused: vm.penStrokes.isEmpty)) { _ in
         Canvas { ctx, _ in
             for stroke in vm.penStrokes where !stroke.isEmpty {
+                let points = stroke.map { vm.ar.project(world: $0) }
                 var path = Path()
-                path.move(to: stroke[0])
-                for p in stroke.dropFirst() { path.addLine(to: p) }
-                if stroke.count == 1 { path.addEllipse(in: CGRect(x: stroke[0].x - 3, y: stroke[0].y - 3, width: 6, height: 6)) }
+                var pen = false
+                // カメラの後ろに回った所は描かない（線を切る）
+                for p in points {
+                    if let p {
+                        if pen { path.addLine(to: p) } else { path.move(to: p) }
+                        pen = true
+                    } else {
+                        pen = false
+                    }
+                }
+                if stroke.count == 1, let p = points[0] { path.addEllipse(in: CGRect(x: p.x - 3, y: p.y - 3, width: 6, height: 6)) }
                 let style = StrokeStyle(lineWidth: 6, lineCap: .round, lineJoin: .round)
                 // にじんだ光 → 白い芯
                 ctx.stroke(path, with: .color(color.opacity(0.35)), style: StrokeStyle(lineWidth: 18, lineCap: .round, lineJoin: .round))
                 ctx.stroke(path, with: .color(color), style: style)
                 ctx.stroke(path, with: .color(.white.opacity(0.9)), style: StrokeStyle(lineWidth: 2, lineCap: .round, lineJoin: .round))
             }
+        }
         }
         .shadow(color: color.opacity(0.8), radius: 8)
         .ignoresSafeArea()

@@ -50,11 +50,22 @@ struct Run {
     var log: [String] = []
     private var queue: [(event: Event, depth: Int)] = []
     private var depth = 0
+    /// このできごとで撮った写真（撮った・そろったできごとの間だけ）
+    private(set) var currentPhoto: PhotoRecord?
+    /// 今処理しているできごと（結果 release が、使った写真と相手を知るのに使う）
+    private var currentEvent: Event?
+
+    /// 今の経過秒
+    var now: Double { sensors.elapsed ?? state.pose?.at ?? 0 }
 
     init(course: Course, state: GameState, sensors: Sensors) {
         self.course = course
         self.state = state
         self.sensors = sensors
+        // M7 の途中保存：写真が持ち物に入っていなければ、全部入れる（M8 から写真は持ち物）
+        if let photos = state.photos, !photos.isEmpty, !photos.contains(where: { state.inventory.contains($0.id) }) {
+            self.state.inventory += photos.map(\.id)
+        }
     }
 
     // MARK: 流れ
@@ -67,6 +78,10 @@ struct Run {
         if state.gameOver == true {
             log.append("ゲームオーバーなので、できごと \(first.kind) は使わない")
             return
+        }
+        // 決めた秒が過ぎた文字は消しておく
+        if let now = sensors.elapsed {
+            state.visible.removeAll { $0.until.map { $0 <= now } ?? false }
         }
         let before = state
         defer { countWrongUse(first, before: before) }
@@ -90,6 +105,8 @@ struct Run {
         guard case .use(let item, _) = event, before.has(item), state == before else { return }
         // いつでも使える道具（空中ペン）と、場所に使わない道具（拡声器）は、何も起きなくても、まちがいに数えない
         if let tool = ToolKind(itemID: item), tool.anytime || !tool.usedOnPlace { return }
+        // 写真を物に使って何も起きなくても、まちがいに数えない（★仮）
+        if before.allPhotos.contains(where: { $0.id == item }) { return }
         let count = (state.wrongUses ?? 0) + 1
         state.wrongUses = count
         outputs.append(.wrongUse(count: count, limit: Engine.maxWrongUses))
@@ -104,8 +121,9 @@ struct Run {
     }
 
     private mutating func handle(_ event: Event) {
-        var sensors = self.sensors
+        let sensors = self.sensors
         var answerCorrect: Bool?
+        currentEvent = event
 
         // エンジンが自分で行う処理
         switch event {
@@ -126,9 +144,39 @@ struct Run {
                let answer = hit.answers.first {
                 enqueue(.answer(id: hit.id, text: answer))
             }
-        case .combine(let items):
-            guard !items.isEmpty, items.allSatisfy({ state.has($0) }) else {
+        case .combine(let items, let photos):
+            guard !(items.isEmpty && photos.isEmpty), items.allSatisfy({ state.has($0) }) else {
                 log.append("持っていないアイテムは合わせられない")
+                return
+            }
+            guard photos.allSatisfy({ state.photo($0) != nil }) else {
+                log.append("ない写真は合わせられない")
+                return
+            }
+        case .photo(let shot):
+            guard state.has(cameraItemID) else {
+                log.append("カメラを持っていないので撮れない")
+                return
+            }
+            if let left = state.filmLeft(in: course), left <= 0 {
+                log.append("フィルムが残っていないので撮れない")
+                return
+            }
+            if shot.side == .front && !course.frontCameraEnabled {
+                log.append("このコースでは内カメで撮れない")
+                return
+            }
+            takePhoto(shot, elapsed: sensors.elapsed)
+        case .deletePhoto(let id):
+            state.photos?.removeAll { $0.id == id }
+            state.inventory.removeAll { $0 == id }
+            return
+        case .pose(let sample):
+            updateGaze(sample)
+            return
+        case .openPhoto(let id, _):
+            guard state.photo(id) != nil else {
+                log.append("ない写真は開けない")
                 return
             }
         default:
@@ -181,7 +229,8 @@ struct Run {
             log.append("★未決：記憶 random はまだ動かない（\(g.id)）")
             return nil
         default:
-            relevant = Self.matches(g.trigger, event, correct: correct, ignoringTarget: false)
+            relevant = Self.matches(g.trigger, event, correct: correct, ignoringTarget: false,
+                                    photo: currentPhoto, photos: state.allPhotos, course: course)
         }
         guard relevant else { return nil }
 
@@ -269,8 +318,9 @@ struct Run {
         }
     }
 
-    /// きっかけとできごとが合うか
-    static func matches(_ t: Trigger, _ e: Event, correct: Bool?, ignoringTarget ig: Bool) -> Bool {
+    /// きっかけとできごとが合うか。photo は撮った写真、photos は持っている写真（合わせる台の写真を探す）
+    static func matches(_ t: Trigger, _ e: Event, correct: Bool?, ignoringTarget ig: Bool,
+                        photo: PhotoRecord? = nil, photos: [PhotoRecord] = [], course: Course? = nil) -> Bool {
         switch (t, e) {
         case (.start, .start), (.shake, .shake):
             return true
@@ -287,12 +337,32 @@ struct Run {
             return (ig || a == b) && shape == es
         case (.tilt(let a), .tilt(let b)):
             return a == b
-        case (.combine(let items, let ordered), .combine(let es)):
-            return ordered ? items == es : items.sorted() == es.sorted()
-        case (.use(let item, let a), .use(let ei, let b)):
-            return item == ei && (ig || a == b)
         case (.speak(let words), .speak(let texts)):
             return SpokenWords.matches(words, heard: texts)
+        case (.combine(let items, let ordered, let conds), .combine(let es, let pids)):
+            guard ordered ? items == es : items.sorted() == es.sorted() else { return false }
+            let records = pids.compactMap { id in photos.first { $0.id == id } }
+            return records.count == pids.count && Self.photosMatch(records, conds, ordered: ordered, course: course)
+        case (.photo, .photo):
+            guard let photo, let f = t.photoFilter else { return false }
+            return f.matches(photo, course: course)
+        case (.photoOpened(let f, let zoomed), .openPhoto(let id, let ez)):
+            guard let r = photos.first(where: { $0.id == id }) else { return false }
+            return (!zoomed || ez) && (f ?? .any).matches(r, course: course)
+        case (.gazeStart(let a), .gazeStart(let b)), (.gazeEnd(let a), .gazeEnd(let b)):
+            return ig || a == b
+        case (.unwatched(let a, let sec), .unwatched(let b, let from, let to)):
+            // sec 秒ごとに 1 回合う（見ると数え直す）
+            return (ig || a == b) && sec > 0 && (to / sec).rounded(.down) > (from / sec).rounded(.down)
+        case (.aligned(let a), .aligned(let b)):
+            return a == b
+        case (.use(let item, let a, let f), .use(let ei, let b)):
+            guard ig || a == b else { return false }
+            if let f {
+                guard let r = photos.first(where: { $0.id == ei }) else { return false }
+                return f.matches(r, course: course)
+            }
+            return item == ei
         case (.answer(let q, let c), .answer(let id, _)):
             return q == id && (c == nil || c == correct)
         case (.solved(let st), .solved(let id)):
@@ -304,6 +374,23 @@ struct Run {
         default:
             return false
         }
+    }
+
+    /// 台の写真を、写真の条件に 1 枚ずつ割り当てられるか（数もちょうど同じ）
+    static func photosMatch(_ records: [PhotoRecord], _ conds: [PhotoFilter], ordered: Bool, course: Course?) -> Bool {
+        guard records.count == conds.count else { return false }
+        if ordered { return zip(records, conds).allSatisfy { $1.matches($0, course: course) } }
+        var used = Array(repeating: false, count: records.count)
+        func assign(_ i: Int) -> Bool {
+            if i == conds.count { return true }
+            for j in records.indices where !used[j] && conds[i].matches(records[j], course: course) {
+                used[j] = true
+                if assign(i + 1) { return true }
+                used[j] = false
+            }
+            return false
+        }
+        return assign(0)
     }
 
     /// 条件を満たすか
@@ -320,6 +407,23 @@ struct Run {
             sensors.phoneHeight.map { h in (lo.map { h >= $0 } ?? true) && (hi.map { h <= $0 } ?? true) } ?? false
         case .inTurn(let t): state.currentTurn == t
         case .elapsed(let op, let s): sensors.elapsed.map { op.compare($0, s) } ?? false
+        case .hasPhoto(let targets, let f):
+            state.allPhotos.contains { r in state.has(r.id) && (f ?? .any).adding(shows: targets).matches(r, course: course) }
+        case .looking(let t):
+            sensors.assumeGaze || gazePoint(t).map { p in state.pose.map { PhotoMath.isCentered(point: p, pose: $0.sample) } ?? false } ?? false
+        case .outOfView(let t):
+            sensors.assumeGaze || (state.pose.map { pose in gazePoint(t).map { PhotoMath.isOutOfView(point: $0, pose: pose.sample) } ?? true } ?? false)
+        case .facing(let t, let angle):
+            sensors.assumeGaze || gazePoint(t).map { p in
+                state.pose.map { PhotoMath.isFacing(point: p, pose: $0.sample, angle: angle ?? PhotoMath.facingAngle) } ?? false
+            } ?? false
+        case .watchingScreen(let v): state.pose?.sample.watching == v
+        case .fromViewpoint(let art, let dist, let angle):
+            if let photo = currentPhoto, let place = course.place(art) {
+                PhotoMath.isFromViewpoint(place, shot: photo.shot, distance: dist, angle: angle)
+            } else {
+                false
+            }
         case .anyOf(let list): list.contains { check($0, sensors: sensors) }
         case .not(let inner): !check(inner, sensors: sensors)
         }
@@ -384,6 +488,170 @@ struct Run {
         }
     }
 
+    // MARK: 写真
+
+    /// 写真を記録し、そろう絵がそろったら aligned を続けて起こす（rule-engine.md「撮ったときの処理の順番」）
+    private mutating func takePhoto(_ shot: PhotoShot, elapsed: Double?) {
+        let serial = (state.photoSerial ?? 0) + 1
+        state.photoSerial = serial
+        let dist = course.photoDistance
+        let places = course.places.filter { $0.align == nil && PhotoMath.isVisible($0, in: shot, maxDistance: dist) }.map(\.id)
+        var items: [String] = []
+        for entry in state.visible {
+            if case .show(let p, .item(let i)) = entry.action, places.contains(p), !items.contains(i) { items.append(i) }
+        }
+        // 物は、撮った瞬間にいる位置と写り方で判定する
+        let things = course.allThings.compactMap { t -> String? in
+            guard let ts = state.thing(t.id, in: course), ts.inRoom, ts.behavior.effectiveVisibility.inPhoto(shot.side),
+                  let pos = ThingMath.position(ts, course: course, at: now),
+                  PhotoMath.isVisible(point: pos, in: shot, maxDistance: dist) else { return nil }
+            return t.id
+        }
+        var record = PhotoRecord(id: "photo_\(serial)", takenAt: elapsed ?? 0, turn: state.currentTurn, shot: shot,
+                                 places: places, items: items)
+        record.index = serial
+        if !things.isEmpty { record.things = things }
+        var aligned: [String] = []
+        // そろう絵の破片に写り方があれば、そのカメラで写るときだけそろう
+        for p in course.places where p.align != nil && (p.align?.visibility ?? .normal).inPhoto(shot.side)
+            && PhotoMath.isFromViewpoint(p, shot: shot) {
+            record.tags.append(PhotoRecord.alignTag(p.id))
+            aligned.append(p.id)
+        }
+        state.photos = state.allPhotos + [record]
+        // 写真は持ち物にも入る（★仮：itemGot は起こさない）
+        state.inventory.append(record.id)
+        currentPhoto = record
+        for a in aligned { enqueue(.aligned(art: a)) }
+    }
+
+    // MARK: 視線（M8）
+
+    /// 視線の対象の位置（物なら今いる所。閉じ込められた物・いない物は nil）
+    func gazePoint(_ id: String) -> [Double]? {
+        if course.thing(id) != nil {
+            guard let ts = state.thing(id, in: course), ts.inRoom else { return nil }
+            return ThingMath.position(ts, course: course, at: now)
+        }
+        guard let p = course.place(id), p.transform.count == 16 else { return nil }
+        return Vec3.position(of: p.transform).array
+    }
+
+    /// 視線のきっかけ（見た瞬間・目をそらした・〇秒見ていない）が見る対象
+    private var gazeTargets: (all: Set<String>, unwatched: Set<String>) {
+        var all = Set<String>(), unwatched = Set<String>()
+        for g in course.gimmicks {
+            switch g.trigger {
+            case .gazeStart(let t), .gazeEnd(let t): all.insert(t)
+            case .unwatched(let t, _):
+                all.insert(t)
+                unwatched.insert(t)
+            default: break
+            }
+        }
+        return (all, unwatched)
+    }
+
+    /// pose を受け取って視線の記録を更新し、視線のできごとを起こす（rule-engine.md「視線の判定」）
+    private mutating func updateGaze(_ sample: PoseSample) {
+        let now = sensors.elapsed ?? state.pose.map { $0.at + 0.2 } ?? 0
+        let prevAt = state.pose?.at ?? now
+        state.pose = PoseRecord(sample: sample, at: now)
+        let targets = gazeTargets
+        guard !targets.all.isEmpty else { return }
+        var gaze = state.gaze ?? [:]
+        for t in targets.all.sorted() {
+            var g = gaze[t] ?? GazeState(lastSeen: now)
+            let centered = gazePoint(t).map { PhotoMath.isCentered(point: $0, pose: sample) } ?? false
+            if centered {
+                let since = g.since ?? now
+                g.since = since
+                if !g.looking && now - since >= PhotoMath.gazeSeconds - PhotoMath.epsilon {
+                    g.looking = true
+                    enqueue(.gazeStart(target: t))
+                }
+            } else {
+                g.since = nil
+                if g.looking {
+                    g.looking = false
+                    enqueue(.gazeEnd(target: t))
+                }
+            }
+            if g.looking {
+                g.lastSeen = now
+            } else if targets.unwatched.contains(t) {
+                let from = max(0, prevAt - g.lastSeen), to = now - g.lastSeen
+                if to > from { enqueue(.unwatched(target: t, from: from, to: to)) }
+            }
+            gaze[t] = g
+        }
+        state.gaze = gaze
+    }
+
+    // MARK: 物（M8）
+
+    private mutating func updateThing(_ id: String, _ change: (inout ThingState) -> Void) {
+        guard var ts = state.thing(id, in: course) else {
+            log.append("物 \(id) がない")
+            return
+        }
+        change(&ts)
+        var all = state.things ?? [:]
+        all[id] = ts
+        state.things = all
+    }
+
+    private func placePoint(_ id: String) -> Vec3? {
+        guard let p = course.place(id), p.transform.count == 16 else { return nil }
+        return Vec3.position(of: p.transform)
+    }
+
+    /// 物を動かす（rule-engine.md「物の動きの計算」）
+    private mutating func move(_ id: String, to: MoveTarget, places: [String], distance: Double?, speed: Double?, loop: Bool?) {
+        guard let ts = state.thing(id, in: course), let cur = ThingMath.position(ts, course: course, at: now).flatMap(Vec3.init) else {
+            log.append("物 \(id) の位置が分からない")
+            return
+        }
+        var pts = [cur]
+        var endPlace: String?
+        switch to {
+        case .place:
+            guard let pid = places.first, let goal = placePoint(pid) else {
+                log.append("物 \(id) を動かす置き場所がない")
+                return
+            }
+            let dir = goal - cur, len = dir.length
+            if let d = distance, d < len {
+                pts.append(cur + dir * (d / len))
+            } else {
+                pts.append(goal)
+                endPlace = pid
+            }
+        case .path:
+            pts += places.compactMap(placePoint)
+            if loop != true { endPlace = places.last }
+        case .towardPlayer, .awayFromPlayer:
+            guard let player = state.pose.flatMap({ Vec3($0.sample.position) }) else {
+                log.append("遊ぶ人の位置が分からないので、物 \(id) を動かせない")
+                return
+            }
+            // 物の高さのまま、横に動く
+            let flat = Vec3(player.x, cur.y, player.z) - cur
+            if to == .towardPlayer {
+                var travel = max(0, flat.length - ThingMath.approachStop)
+                if let d = distance { travel = min(travel, d) }
+                pts.append(cur + flat.normalized * travel)
+            } else {
+                pts.append(cur - flat.normalized * (distance ?? ThingMath.awayDistance))
+            }
+        }
+        let route = ThingRoute(points: pts.map(\.array), speed: speed ?? ThingRoute.defaultSpeed, startedAt: now, loop: loop)
+        updateThing(id) { s in
+            s.behavior.route = route
+            if let e = endPlace { s.place = e }
+        }
+    }
+
     // MARK: 反映
 
     private mutating func apply(_ action: Action, gimmick: String?, progress: Double?) {
@@ -404,9 +672,20 @@ struct Run {
                 if case .reveal(let t, let p) = $0.action { t == text && p == place } else { false }
             }
             state.visible.append(VisibleEntry(action: action, progress: progress))
-        case .showText, .magnify, .drawLines:
+        case .showText(_, _, _, let seconds):
+            state.visible.removeAll { $0.action == action }
+            state.visible.append(VisibleEntry(action: action, until: seconds.flatMap { s in sensors.elapsed.map { $0 + s } }))
+        case .magnify, .drawLines:
             state.visible.removeAll { $0.action == action }
             state.visible.append(VisibleEntry(action: action))
+        case .tagPhoto(let tag):
+            let id = currentPhoto?.id ?? state.allPhotos.last?.id
+            guard let id, let i = state.photos?.firstIndex(where: { $0.id == id }) else {
+                log.append("写真がないので意味を付けられない")
+                return
+            }
+            if !state.photos![i].tags.contains(tag) { state.photos![i].tags.append(tag) }
+            if currentPhoto?.id == id { currentPhoto = state.photos![i] }
         case .give(let item):
             if !state.has(item) {
                 state.inventory.append(item)
@@ -429,6 +708,70 @@ struct Run {
             state.currentTurn = i + 1 < course.turns.count ? course.turns[i + 1].id : nil
         case .clear:
             state.cleared = true
+        case .setVisibility(let id, let v):
+            updateThing(id) { $0.behavior.visibility = v }
+        case .moveThing(let id, let to, let places, let dist, let speed, let loop):
+            move(id, to: to, places: places, distance: dist, speed: speed, loop: loop)
+        case .faceThing(let id, let facing, let p):
+            updateThing(id) {
+                $0.behavior.facing = facing
+                $0.behavior.facingPlace = p
+            }
+        case .setMotion(let id, let m):
+            updateThing(id) { $0.behavior.motion = m }
+        case .speak(let id, let text):
+            updateThing(id) { $0.behavior.speech = text.isEmpty ? nil : text }
+        case .holdThing(let id, let item, let text):
+            updateThing(id) {
+                $0.behavior.holdItem = item
+                $0.behavior.holdText = text
+            }
+        case .capture(let only):
+            guard let photo = currentPhoto else {
+                log.append("撮ったできごとではないので、閉じ込められない")
+                return
+            }
+            let ids = (photo.things ?? []).filter { only == nil || $0 == only }
+            guard !ids.isEmpty else {
+                log.append("写真に閉じ込める物が写っていない")
+                return
+            }
+            for id in ids { updateThing(id) { $0.capturedIn = photo.id } }
+            var cap = state.captured ?? [:]
+            cap[photo.id, default: []] += ids
+            state.captured = cap
+        case .release(let place):
+            guard case .use(let pid, let target) = currentEvent, let ids = state.captured?[pid], !ids.isEmpty else {
+                log.append("閉じ込めた物がいる写真を使ったできごとではないので、放せない")
+                return
+            }
+            let dest = place ?? (course.place(target) != nil ? target : state.thing(target, in: course)?.place ?? target)
+            for id in ids {
+                updateThing(id) {
+                    $0.capturedIn = nil
+                    $0.place = dest
+                    $0.behavior.route = nil
+                }
+            }
+            state.captured?[pid] = nil
+        case .givePhoto(let preset):
+            guard let pp = course.presetPhoto(preset) else {
+                log.append("あらかじめ撮った写真 \(preset) がない")
+                return
+            }
+            let id = "preset_\(preset)"
+            guard state.photo(id) == nil else {
+                if !state.has(id) { state.inventory.append(id) }
+                return
+            }
+            var r = PhotoRecord(id: id, takenAt: now, turn: state.currentTurn, shot: PhotoShot(position: [0, 0, 0], orientation: [0, 0, 0, 1]),
+                                places: pp.shows.filter { course.place($0) != nil },
+                                items: pp.shows.filter { course.item($0) != nil }, tags: pp.tags ?? [])
+            let things = pp.shows.filter { course.thing($0) != nil }
+            if !things.isEmpty { r.things = things }
+            r.preset = preset
+            state.photos = state.allPhotos + [r]
+            state.inventory.append(id)
         case .message, .effect, .sound, .haptic:
             break
         }

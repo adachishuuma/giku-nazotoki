@@ -19,10 +19,13 @@ public struct MemoryState: Codable, Equatable, Sendable {
 public struct VisibleEntry: Codable, Equatable, Sendable {
     public var action: Action
     public var progress: Double?
+    /// この経過秒になったら消える（結果 showText の seconds。なしなら消えない）
+    public var until: Double?
 
-    public init(action: Action, progress: Double? = nil) {
+    public init(action: Action, progress: Double? = nil, until: Double? = nil) {
         self.action = action
         self.progress = progress
+        self.until = until
     }
 }
 
@@ -51,6 +54,18 @@ public struct GameState: Codable, Equatable, Sendable {
     /// まちがった使い方が多すぎて、ゲームオーバーになった
     public var gameOver: Bool?
     public var startedAt: Date?
+    /// 撮った写真（撮った順。カメラ。前の版の途中保存にはないので、なしも可）
+    public var photos: [PhotoRecord]?
+    /// 今までに撮った枚数（写真 ID を付けるのに使う。消しても減らない）
+    public var photoSerial: Int?
+    /// 物 ID → 物の今の状態（M8。変わった物だけ入る。なければコースのはじめの状態）
+    public var things: [String: ThingState]?
+    /// 写真 ID → その写真に閉じ込めた物 ID（M8）
+    public var captured: [String: [String]]?
+    /// 物・置き場所 ID → 視線の記録（M8）
+    public var gaze: [String: GazeState]?
+    /// 最後に届いたスマホの位置と向き（M8）
+    public var pose: PoseRecord?
 
     public init(
         currentTurn: String?, solved: [String] = [], inventory: [String] = [],
@@ -87,4 +102,22 @@ public struct GameState: Codable, Equatable, Sendable {
     public func isSolved(_ id: String) -> Bool { solved.contains(id) }
     public func has(_ item: String) -> Bool { inventory.contains(item) }
     public func flag(_ name: String) -> Bool { flags[name] ?? false }
+    public var allPhotos: [PhotoRecord] { photos ?? [] }
+    public func photo(_ id: String) -> PhotoRecord? { photos?.first { $0.id == id } }
+
+    /// 物の今の状態（変わっていなければコースのはじめの状態）
+    public func thing(_ id: String, in course: Course) -> ThingState? {
+        if let s = things?[id] { return s }
+        return course.thing(id).map { ThingState(place: $0.place, behavior: $0.behavior) }
+    }
+
+    /// 物の今の位置
+    public func thingPosition(_ id: String, in course: Course, at elapsed: Double) -> [Double]? {
+        thing(id, in: course).flatMap { ThingMath.position($0, course: course, at: elapsed) }
+    }
+
+    /// フィルムの残り（なしなら無制限）
+    public func filmLeft(in course: Course) -> Int? {
+        course.camera?.film.map { max(0, $0 - (photoSerial ?? 0)) }
+    }
 }

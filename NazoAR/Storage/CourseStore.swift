@@ -39,8 +39,14 @@ final class CourseStore {
         reload()
         replaceOutdatedSample()
         upgradeSample()
-        if courses.isEmpty, let sample = try? CourseIO.loadSampleCourse() {
+        if courses.isEmpty, !FileManager.default.fileExists(atPath: sampleDeletedMark.path), let sample = try? CourseIO.loadSampleCourse() {
             try? save(sample)
+        }
+        // 見本 2（カメラ）も、消していなければ足す
+        if let camera = try? CourseIO.loadCameraSample(), course(camera.id) == nil,
+           !FileManager.default.fileExists(atPath: cameraSampleDeletedMark.path) {
+            try? save(camera)
+            markSetupDone(camera.id)
         }
         // 見本コースは手順を終えたものとして、最初から作る画面を出す
         if let sample = try? CourseIO.loadSampleCourse(), course(sample.id) != nil, !isSetupDone(sample.id) {
@@ -124,10 +130,35 @@ final class CourseStore {
         reload()
     }
 
-    func delete(_ id: String) {
-        try? FileManager.default.removeItem(at: folder(id))
+    /// コースを消す。消せなかったら、そのわけを返す
+    @discardableResult
+    func delete(_ id: String) -> String? {
+        var failure: String?
+        do {
+            if FileManager.default.fileExists(atPath: folder(id).path) {
+                try FileManager.default.removeItem(at: folder(id))
+            }
+        } catch {
+            // 中のファイルを 1 つずつ消してから、もう一度
+            let files = (try? FileManager.default.contentsOfDirectory(at: folder(id), includingPropertiesForKeys: nil)) ?? []
+            files.forEach { try? FileManager.default.removeItem(at: $0) }
+            if (try? FileManager.default.removeItem(at: folder(id))) == nil,
+               FileManager.default.fileExists(atPath: folder(id).appendingPathComponent("course.json").path) {
+                failure = "iPhone の空き容量を確かめて、もう一度試してね"
+            }
+        }
+        // 見本を消したら、次に開いたときに また作らない
+        if let sample = try? CourseIO.loadSampleCourse(), sample.id == id {
+            try? Data().write(to: sampleDeletedMark)
+        }
+        if id == "sample-camera" { try? Data().write(to: cameraSampleDeletedMark) }
         reload()
+        return failure
     }
+
+    /// 見本コースを消した印
+    private var sampleDeletedMark: URL { root.appendingPathComponent(".sample-deleted") }
+    private var cameraSampleDeletedMark: URL { root.appendingPathComponent(".sample-camera-deleted") }
 
     func course(_ id: String) -> Course? { courses.first { $0.id == id } }
 
@@ -204,6 +235,112 @@ final class CourseStore {
         try map.write(to: file(id, "room.worldmap"), options: .atomic)
         if let snapshot { try snapshot.write(to: file(id, "snapshot.jpg"), options: .atomic) }
         mapsVersion += 1
+    }
+
+    // MARK: 写真（カメラ）とそろう絵の画像
+
+    private func photoURL(_ id: String, _ photo: String) -> URL {
+        folder(id).appendingPathComponent("photos", isDirectory: true).appendingPathComponent("\(photo).jpg")
+    }
+
+    func photo(_ id: String, _ photo: String) -> UIImage? {
+        (try? Data(contentsOf: photoURL(id, photo))).flatMap(UIImage.init(data:))
+    }
+
+    @discardableResult
+    func writePhoto(_ image: UIImage, _ photo: String, for id: String) -> Bool {
+        guard let data = image.jpegData(compressionQuality: 0.8) else { return false }
+        let url = photoURL(id, photo)
+        return (try? FileManager.default.createDirectory(at: url.deletingLastPathComponent(), withIntermediateDirectories: true)) != nil
+            && (try? data.write(to: url, options: .atomic)) != nil
+    }
+
+    func deletePhoto(_ id: String, _ photo: String) {
+        try? FileManager.default.removeItem(at: photoURL(id, photo))
+    }
+
+    /// 写真を全部消す（最初から遊ぶとき）
+    func deletePhotos(_ id: String) {
+        try? FileManager.default.removeItem(at: folder(id).appendingPathComponent("photos", isDirectory: true))
+    }
+
+    private func alignURL(_ id: String, _ name: String) -> URL {
+        folder(id).appendingPathComponent("align", isDirectory: true).appendingPathComponent(name)
+    }
+
+    func alignImage(_ id: String, _ name: String) -> UIImage? {
+        (try? Data(contentsOf: alignURL(id, name))).flatMap(UIImage.init(data:))
+    }
+
+    /// そろう絵の画像を保存して、その名前を返す
+    func writeAlignImage(_ image: UIImage, for id: String) -> String? {
+        // 大きすぎると破片を作るのが重いので、長い辺を 1024 にそろえる
+        let scale = min(1, 1024 / max(image.size.width, image.size.height))
+        let size = CGSize(width: image.size.width * scale, height: image.size.height * scale)
+        let format = UIGraphicsImageRendererFormat()
+        format.scale = 1
+        let small = UIGraphicsImageRenderer(size: size, format: format).image { _ in image.draw(in: CGRect(origin: .zero, size: size)) }
+        guard let data = small.jpegData(compressionQuality: 0.85) else { return nil }
+        let name = "align-\(UUID().uuidString.prefix(8).lowercased()).jpg"
+        let url = alignURL(id, name)
+        guard (try? FileManager.default.createDirectory(at: url.deletingLastPathComponent(), withIntermediateDirectories: true)) != nil,
+              (try? data.write(to: url, options: .atomic)) != nil else { return nil }
+        return name
+    }
+
+    // MARK: 作っておいた仕掛け（コースとは別に保存し、コースを作るときに取り込む）
+
+    /// 作っておいた仕掛けを入れておく、見えないコースの ID（コース一覧には出ない：course.json を作らないため）
+    static let libraryID = "_gimmick-library"
+
+    /// 作っておいた仕掛け（物・置き場所・持ち物もいっしょに入れておく）
+    func library() -> Course {
+        if let data = try? Data(contentsOf: file(Self.libraryID, "library.json")), let c = try? CourseIO.decodeCourse(data) {
+            return c
+        }
+        var c = Self.newCourse(id: Self.libraryID)
+        c.title = "作っておいた仕掛け"
+        c.turns[0].questions[0].title = "この謎（取り込むときに決める）"
+        c.finale.title = "大謎"
+        return c
+    }
+
+    func saveLibrary(_ course: Course) {
+        try? FileManager.default.createDirectory(at: folder(Self.libraryID), withIntermediateDirectories: true)
+        try? CourseIO.encode(course).write(to: file(Self.libraryID, "library.json"), options: .atomic)
+    }
+
+    /// 画像を、あるコースから別のコースへ写す（作っておいた物を取り込むとき）
+    func copyImage(_ name: String, from source: String, to target: String) {
+        let src = imageURL(source, name), dst = imageURL(target, name)
+        guard FileManager.default.fileExists(atPath: src.path), !FileManager.default.fileExists(atPath: dst.path) else { return }
+        try? FileManager.default.createDirectory(at: dst.deletingLastPathComponent(), withIntermediateDirectories: true)
+        try? FileManager.default.copyItem(at: src, to: dst)
+    }
+
+    // MARK: 作る人の画像（物の絵など。M8。M7 の align フォルダの画像も読む）
+
+    private func imageURL(_ id: String, _ name: String) -> URL {
+        folder(id).appendingPathComponent("images", isDirectory: true).appendingPathComponent(name)
+    }
+
+    func image(_ id: String, _ name: String) -> UIImage? {
+        (try? Data(contentsOf: imageURL(id, name))).flatMap(UIImage.init(data:)) ?? alignImage(id, name)
+    }
+
+    /// 作る人の画像を保存して、その名前を返す（長い辺を 1024 に）
+    func writeImage(_ image: UIImage, prefix: String, for id: String) -> String? {
+        let scale = min(1, 1024 / max(image.size.width, image.size.height))
+        let size = CGSize(width: image.size.width * scale, height: image.size.height * scale)
+        let format = UIGraphicsImageRendererFormat()
+        format.scale = 1
+        let small = UIGraphicsImageRenderer(size: size, format: format).image { _ in image.draw(in: CGRect(origin: .zero, size: size)) }
+        guard let data = small.pngData() else { return nil }
+        let name = "\(prefix)-\(UUID().uuidString.prefix(8).lowercased()).png"
+        let url = imageURL(id, name)
+        guard (try? FileManager.default.createDirectory(at: url.deletingLastPathComponent(), withIntermediateDirectories: true)) != nil,
+              (try? data.write(to: url, options: .atomic)) != nil else { return nil }
+        return name
     }
 
     /// 新しいコースのひな形

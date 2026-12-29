@@ -9,7 +9,7 @@ struct TreasureTests {
         case .look: .lookAt(target: p, seconds: 2)
         case .rub: .rub(target: p, count: 3)
         case .approach: .approach(target: p, distance: 0.4)
-        case .chest, .keyChest, .dark: .tap(target: p)
+        case .chest, .keyChest: .tap(target: p)
         default: .use(item: style.tool!.itemID, target: p)
         }
     }
@@ -135,7 +135,7 @@ struct TreasureTests {
         #expect(!p.state.flag("show:q_6"))
 
         p.send(.answer(id: "q_1", text: "たまご"))
-        p.send(.tap(target: "p_2"))
+        p.send(.lookAt(target: "p_2", seconds: 2), Sensors(lookingAt: "p_2"))
         p.send(.answer(id: "q_2", text: "かさ"))
         // 小問C を残したまま合言葉を当てても、あとから戻れる（詰まない）
         p.send(.answer(id: "t_1", text: "たから"))

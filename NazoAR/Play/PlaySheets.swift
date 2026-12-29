@@ -305,11 +305,22 @@ struct InventorySheet: View {
     var vm: PlayViewModel
     @State private var selected: String?
     @State private var table: [String] = []
+    @State private var positions: [String: CGPoint] = [:]
+    @State private var tableDragging = false
     @State private var result: String?
     @State private var nothing = false
+    @State private var tab = Tab.items
+
+    enum Tab: String, CaseIterable, Identifiable {
+        case items = "持ち物"
+        case photos = "写真"
+        var id: String { rawValue }
+    }
 
     var body: some View {
-        let items = vm.state.inventory
+        // 写真も持ち物に入っているが、持ち物の一覧には出さない（写真タブで見る）
+        let photoIDs = Set(vm.photos.map(\.id))
+        let items = vm.state.inventory.filter { !photoIDs.contains($0) }
         ScrollView {
             VStack(alignment: .leading, spacing: 16) {
                 HStack {
@@ -317,6 +328,42 @@ struct InventorySheet: View {
                     Spacer()
                     SheetCloseButton { vm.sheet = nil }
                 }
+                if vm.hasCamera || !vm.photos.isEmpty {
+                    Picker("", selection: $tab) {
+                        ForEach(Tab.allCases) { Text($0.rawValue).tag($0) }
+                    }
+                    .pickerStyle(.segmented)
+                }
+                if tab == .photos {
+                    PhotoGrid(vm: vm) { id in placeOnTable(id) }
+                    Text("写真も 合わせる台に 置けるよ").font(PlayStyle.small).foregroundStyle(.secondary)
+                } else {
+                itemsPage(items)
+                }
+                tableArea(items)
+            }
+            .padding(20)
+        }
+        .scrollDisabled(tableDragging)
+        .interactiveDismissDisabled(tableDragging)
+        .onAppear {
+            if let id = vm.pendingTablePhoto {
+                vm.pendingTablePhoto = nil
+                tab = .photos
+                placeOnTable(id)
+            }
+        }
+    }
+
+    private func isPhoto(_ id: String) -> Bool { vm.state.photo(id) != nil }
+
+    private func placeOnTable(_ id: String) {
+        guard table.count < 4, !table.contains(id) else { return }
+        table.append(id)
+        nothing = false
+    }
+
+    @ViewBuilder private func itemsPage(_ items: [String]) -> some View {
                 if items.isEmpty {
                     Text("まだ何も持っていない").foregroundStyle(.secondary)
                 }
@@ -347,6 +394,15 @@ struct InventorySheet: View {
                             .padding(16)
                             .background { MapFrame() }
                     }
+                } else if let s = selected, let def = vm.course.item(s), items.contains(s), s == cameraItemID {
+                    // カメラは部屋の物に使わない（まちがいに数えられないように）。撮るモードにする
+                    HStack {
+                        Text("\(def.icon) \(def.name)").font(.system(size: 17, weight: .bold))
+                        Spacer()
+                        Button("カメラで撮る") { vm.enterCamera() }
+                            .buttonStyle(.borderedProminent)
+                            .tint(PlayStyle.blue)
+                    }
                 } else if let s = selected, let def = vm.course.item(s), items.contains(s) {
                     HStack {
                         Text("\(def.icon) \(def.name)").font(.system(size: 17, weight: .bold))
@@ -362,25 +418,23 @@ struct InventorySheet: View {
                         .tint(PlayStyle.blue)
                     }
                 }
+    }
 
+    @ViewBuilder private func tableArea(_ items: [String]) -> some View {
                 VStack(spacing: 10) {
-                    HStack(spacing: 6) {
-                        if table.isEmpty {
-                            Text("合わせる台（ドラッグか「台に置く」）").foregroundStyle(.secondary)
-                        }
-                        ForEach(Array(table.enumerated()), id: \.offset) { i, id in
-                            if i > 0 { Text("＋").bold() }
-                            Text(vm.course.item(id)?.icon ?? "").font(.system(size: 28))
+                    CombineTable(vm: vm, table: $table, positions: $positions, isDragging: $tableDragging) { ids in
+                        for raw in ids {
+                            let id = raw.hasPrefix("photo:") ? String(raw.dropFirst("photo:".count)) : raw
+                            if !id.isEmpty && (items.contains(id) || isPhoto(id)) { placeOnTable(id) }
                         }
                     }
-                    .frame(maxWidth: .infinity, minHeight: 70)
-                    .overlay(RoundedRectangle(cornerRadius: 12).stroke(PlayStyle.gold, style: StrokeStyle(lineWidth: 2, dash: [6])))
-                    .dropDestination(for: String.self) { ids, _ in
-                        for id in ids where !id.isEmpty && table.count < 4 && !table.contains(id) && items.contains(id) { table.append(id) }
-                        return true
+                    if !table.isEmpty {
+                        Text("指で ドラッグして ならべよう。写真は となりに 近づけると くっつく。左から 順に 合わせるよ")
+                            .font(PlayStyle.small).foregroundStyle(.secondary)
+                            .frame(maxWidth: .infinity, alignment: .leading)
                     }
                     HStack {
-                        Button("戻す") { table = []; nothing = false }.buttonStyle(.bordered).disabled(table.isEmpty)
+                        Button("戻す") { table = []; positions = [:]; nothing = false }.buttonStyle(.bordered).disabled(table.isEmpty)
                         Button("合わせる") { combine() }
                             .buttonStyle(.borderedProminent)
                             .tint(PlayStyle.blue)
@@ -401,16 +455,17 @@ struct InventorySheet: View {
                         .background(PlayStyle.gold.opacity(0.15), in: RoundedRectangle(cornerRadius: 12))
                     }
                 }
-            }
-            .padding(20)
-        }
     }
 
     private func combine() {
         let before = Set(vm.state.inventory)
-        if vm.combine(table) {
+        let order = CombineTable.ordered(table, positions: positions)
+        let items = order.filter { !isPhoto($0) }
+        let photos = order.filter(isPhoto)
+        if vm.combine(items, photos: photos) {
             result = vm.state.inventory.first { !before.contains($0) }
             table = []
+            positions = [:]
             nothing = false
         } else {
             nothing = true

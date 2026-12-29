@@ -10,7 +10,7 @@ let package = Package(
     targets: [
         .target(
             name: "NazoCore",
-            resources: [.copy("Resources/sample-course.json")]
+            resources: [.copy("Resources/sample-course.json"), .copy("Resources/sample-camera.json")]
         ),
         .testTarget(
             name: "NazoCoreTests",

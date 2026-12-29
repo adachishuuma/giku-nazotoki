@@ -244,6 +244,8 @@ AR の処理そのものは `ARController` にある。PlacementView は ARContr
 | 「このページでやること」の文を変える | Make/WizardParts.swift（`ExplainCard`） |
 | 用語の説明を変える | Make/WizardParts.swift（`GlossarySheet`） |
 | 作る画面に新しい画面を足す | Make/EditorModel.swift（`EditRoute`）＋ CourseEditorView.swift（`EditDestination`） |
+| カメラの画面（シャッター・写真の一覧・そろった瞬間）を変える | Play/CameraViews.swift。写真タブと合わせる台は Play/PlaySheets.swift（`InventorySheet`） |
+| そろう絵の設置の画面を変える | Make/AlignSetupView.swift |
 | コース一覧を変える | NazoARApp.swift（`CourseListView`） |
 
 ボタンを押したときの**動き**（答えの判定、保存など）を変えるときは、画面のファイルではなく `PlayViewModel` / `EditorModel` を触る。

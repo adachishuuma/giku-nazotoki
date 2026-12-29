@@ -23,10 +23,10 @@ struct PartCatalogTests {
 
     @Test("rule-engine.md の部品は全部メニューにある（★未決の timer・random、入れ子の anyOf・not を除く）")
     func coversTable() {
-        #expect(Set(PartCatalog.triggers.map(\.kind)).count == 17)
-        #expect(Set(PartCatalog.conditions.map(\.kind)).count == 10)
+        #expect(Set(PartCatalog.triggers.map(\.kind)).count == 23)
+        #expect(Set(PartCatalog.conditions.map(\.kind)).count == 16)
         #expect(Set(PartCatalog.memories.map(\.kind)).count == 6)
-        #expect(Set(PartCatalog.actions.map(\.kind)).count == 18)
+        #expect(Set(PartCatalog.actions.map(\.kind)).count == 28)
     }
 
     @Test("短い日本語の文になる")

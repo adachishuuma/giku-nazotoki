@@ -49,6 +49,8 @@
 | `PlayFullScreens.swift` | 全画面で出る画面。はじめる前、カメラが使えないとき、クリア、時間切れ |
 | `TurnSheetView.swift` | ターンの問題用紙（マスに書く）と、答えを入れる所（叫んで答える謎では出さない） |
 | `VoiceListener.swift` | 拡声器を持っている間だけ、マイクの声を文字にする。許可の確認、聞き取りのやり直し、マイクの開け閉め。言葉が合うかは NazoCore の `SpokenWords` が決める |
+| `CombineTable.swift` | 合わせる台。写真・アイテムを指でドラッグして並べ、写真どうしはくっつく。左から並んだ順で合わせる |
+| `CameraViews.swift` | カメラ（画面17〜20）。写る範囲の枠・シャッターの光・カメラの操作バー・写真の一覧と拡大・そろった瞬間。持ち物のシートの［写真］タブと合わせる台の写真は `PlaySheets.swift` |
 
 ## 3. 作る画面（`NazoAR/Make/`）
 
@@ -71,17 +73,20 @@
 | `CourseEditorView.swift` | **完成後の編集画面**（ターン・小問・大謎の一覧、試しに遊ぶ）。コースの情報（題名・時間）の画面もここ |
 | `TurnEditView.swift` | ターン・小問・大謎それぞれの編集画面 |
 | `GimmickEditView.swift` | 仕掛け（もし・いつ・どうなる）の編集画面と、部品を選んで中身を決める画面。「▶︎ 試す」で仕掛けを試せる |
+| `GimmickLibraryView.swift` | 仕掛けをつくる（コースとは別に作っておく画面）と、作っておいた仕掛けをコースに取り込むシート。取り込みの中身は EditorModel.importGimmick、保存は CourseStore.library / saveLibrary |
+| `ThingEditView.swift` / `PhotoFilterEditor.swift` | 物をつくる画面（M8）／写真の絞り込みを決める画面（M8） |
 | `PlacementView.swift` | **AR で部屋に置く画面**。黄色の輪で置く場所を見せ、「ここに置く」で置く。部屋の地図の保存もここ |
 | `ValidationView.swift` | 検証の結果（詰み・矛盾のチェック）を一覧で見せる |
 | `TurnSheetSection.swift` | ターンの問題用紙の、上と下の文を書く欄と、できあがりの見本 |
 | `LetterShapeGuide.swift` | 光を結んだ線の形（N など）を答えにするときの、小問の置き方の見本 |
 | `SpokenAnswerSection.swift` | 「拡声器で叫んで答える」のスイッチ。小問・ターンの答え・大謎で同じ部品を使う |
+| `AlignSetupView.swift` | **そろう絵の設置**（カメラ）。視点を決める → 文字か絵を選ぶ → 破片の数・奥行き・広さ → 確かめる。編集画面の「部屋」から開く |
 
 ## 4. AR（`NazoAR/AR/`）
 
 | ファイル | 何をしているか |
 |---|---|
-| `ARController.swift` | **AR の中心**。<br>・カメラと位置の追跡を動かす<br>・置き場所（アンカー）を置く・消す・部屋の地図で位置を合わせる<br>・遊ぶとき：見つめた・近づいた・覗いたなどのできごとを見つけて、遊ぶ画面の係に知らせる<br>・作るとき：置き場所の目印と、置く場所の黄色の輪を出す<br>・判定の基準の値（★仮）もここにある |
+| `ARController.swift` | **AR の中心**。<br>・カメラと位置の追跡を動かす<br>・置き場所（アンカー）を置く・消す・部屋の地図で位置を合わせる<br>・遊ぶとき：見つめた・近づいた・覗いたなどのできごとを見つけて、遊ぶ画面の係に知らせる<br>・作るとき：置き場所の目印と、置く場所の黄色の輪を出す<br>・判定の基準の値（★仮）もここにある<br>・カメラ：撮った位置と向き（`currentShot`）、AR 画面を画像にする（`snapshot`）、そろう絵の視点を置く・破片を出す（`syncAlign`。置き方は NazoCore の `PhotoMath.pieces`） |
 | `ARContainerView.swift` | AR のカメラ映像を SwiftUI の画面に埋め込むための橋渡し |
 | `EntityFactory.swift` | AR の中に出す物の見た目を作る（謎カードの板、模型、持ち物、空中の文字、線、置き場所の目印、黄色の輪など） |
 
@@ -89,7 +94,7 @@
 
 | ファイル | 何をしているか |
 |---|---|
-| `CourseStore.swift` | iPhone の中にコースを保存・読み込みする。コースごとのフォルダに次のファイルを置く。<br>・`course.json`（コースの中身）<br>・`save.json`（遊んでいる途中の進み具合）<br>・`room.worldmap`（部屋の地図）と写真<br>・`setup.done`（ウィザードを終えた印）<br>見本のコースを最初に入れるのもここ |
+| `CourseStore.swift` | iPhone の中にコースを保存・読み込みする。コースごとのフォルダに次のファイルを置く。<br>・`course.json`（コースの中身）<br>・`save.json`（遊んでいる途中の進み具合）<br>・`room.worldmap`（部屋の地図）と写真<br>・`setup.done`（ウィザードを終えた印）<br>・`photos/`（撮った写真）と `align/`（そろう絵の画像）<br>見本のコース（と見本 2「写真に残された手がかり」）を最初に入れるのもここ |
 
 ## 6. 共通（`NazoAR/Shared/`）
 
@@ -112,6 +117,7 @@
 | `Model/GameState.swift` | 遊んでいる途中の状態（解いた謎、持ち物、記憶など） |
 | `Model/PartCatalog.swift` | 部品の一覧と説明。作る画面の部品選びはこれを見て作られる |
 | `Model/CourseIO.swift` | コースを JSON に書く・読む |
+| `Model/Camera.swift` | カメラ：写真の記録（`PhotoRecord`）・撮った位置と向き（`PhotoShot`）・そろう絵（`AlignArt`）と、写っていたか・視点から撮ったか・破片の置き方の計算（`PhotoMath`） |
 | `Engine/Engine.swift` | **ルールエンジン**。できごとと今の状態を受け取り、仕掛けを調べて「どうなるか」を返す |
 | `Engine/Event.swift` | エンジンに渡すできごと（見つめた・タップした・答えた…）と、返す結果の形 |
 | `Answers/Answers.swift` | 答えの判定（ひらがな・カタカナ・空白の違いを吸収する）と、文字の取り出し |
@@ -120,6 +126,7 @@
 | `Validation/Validator.swift` | **検証**。詰み（先に進めなくなる）や矛盾がないかを調べる |
 | `Validation/GimmickTester.swift` | 作る画面の「▶︎ 試す」で、仕掛けを 1 つだけ動かしてみる |
 | `Resources/sample-course.json` | 見本のコース |
+| `Resources/sample-camera.json` | 見本 2「写真に残された手がかり」（カメラ） |
 | `NazoCore/Tests/` | NazoCore のテスト（Mac で `swift test` で動く） |
 
 ---
