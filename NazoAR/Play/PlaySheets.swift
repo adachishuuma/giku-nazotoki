@@ -352,6 +352,7 @@ struct InventorySheet: View {
     var vm: PlayViewModel
     @State private var selected: String?
     @State private var table: [String] = []
+    @State private var positions: [String: CGPoint] = [:]
     @State private var result: String?
     @State private var nothing = false
     @State private var tab = Tab.items
@@ -463,31 +464,19 @@ struct InventorySheet: View {
 
     @ViewBuilder private func tableArea(_ items: [String]) -> some View {
                 VStack(spacing: 10) {
-                    HStack(spacing: 0) {
-                        if table.isEmpty {
-                            Text("合わせる台（ドラッグか「台に置く」）").foregroundStyle(.secondary)
-                        }
-                        ForEach(Array(table.enumerated()), id: \.offset) { i, id in
-                            // 写真どうしは、すき間なく横につなげて 1 枚の長い絵のように。アイテムは「＋」でつなぐ
-                            if i > 0 && !(isPhoto(id) && isPhoto(table[i - 1])) { Text("＋").bold().padding(.horizontal, 6) }
-                            if isPhoto(id) {
-                                tablePhoto(id, index: i)
-                            } else {
-                                Text(vm.course.item(id)?.icon ?? "").font(.system(size: 28))
-                            }
-                        }
-                    }
-                    .frame(maxWidth: .infinity, minHeight: 70)
-                    .overlay(RoundedRectangle(cornerRadius: 12).stroke(PlayStyle.gold, style: StrokeStyle(lineWidth: 2, dash: [6])))
-                    .dropDestination(for: String.self) { ids, _ in
+                    CombineTable(vm: vm, table: $table, positions: $positions) { ids in
                         for raw in ids {
                             let id = raw.hasPrefix("photo:") ? String(raw.dropFirst("photo:".count)) : raw
                             if !id.isEmpty && (items.contains(id) || isPhoto(id)) { placeOnTable(id) }
                         }
-                        return true
+                    }
+                    if !table.isEmpty {
+                        Text("指で ドラッグして ならべよう。写真は となりに 近づけると くっつく。左から 順に 合わせるよ")
+                            .font(PlayStyle.small).foregroundStyle(.secondary)
+                            .frame(maxWidth: .infinity, alignment: .leading)
                     }
                     HStack {
-                        Button("戻す") { table = []; nothing = false }.buttonStyle(.bordered).disabled(table.isEmpty)
+                        Button("戻す") { table = []; positions = [:]; nothing = false }.buttonStyle(.bordered).disabled(table.isEmpty)
                         Button("合わせる") { combine() }
                             .buttonStyle(.borderedProminent)
                             .tint(PlayStyle.blue)
@@ -510,32 +499,15 @@ struct InventorySheet: View {
                 }
     }
 
-    /// 台の写真（高さ 70pt。左右の矢印で順番を入れかえる）
-    private func tablePhoto(_ id: String, index i: Int) -> some View {
-        Group {
-            if let image = vm.photoImage(id) {
-                Image(uiImage: image).resizable().scaledToFill()
-            } else {
-                Color(.systemGray4).overlay { Text("🖼️") }
-            }
-        }
-        .frame(width: 70, height: 70)
-        .clipped()
-        .contextMenu {
-            if i > 0 { Button("左へ") { table.swapAt(i, i - 1) } }
-            if i + 1 < table.count { Button("右へ") { table.swapAt(i, i + 1) } }
-            Button("台から外す") { table.remove(at: i) }
-        }
-        .accessibilityLabel("台の写真 \(i + 1) 枚目")
-    }
-
     private func combine() {
         let before = Set(vm.state.inventory)
-        let items = table.filter { !isPhoto($0) }
-        let photos = table.filter(isPhoto)
+        let order = CombineTable.ordered(table, positions: positions)
+        let items = order.filter { !isPhoto($0) }
+        let photos = order.filter(isPhoto)
         if vm.combine(items, photos: photos) {
             result = vm.state.inventory.first { !before.contains($0) }
             table = []
+            positions = [:]
             nothing = false
         } else {
             nothing = true
