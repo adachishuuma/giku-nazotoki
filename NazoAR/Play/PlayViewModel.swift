@@ -97,9 +97,17 @@ final class PlayViewModel {
     /// 拡声器を持っている間、声を聞く係
     let voice = VoiceListener()
     var holdsMegaphone: Bool { heldItem == ToolKind.megaphone.itemID }
-    /// 声を聞いてよいとき：拡声器を持って遊んでいる間だけ（シートを開いた・一時停止・閉じたときは聞かない）
+    /// 開いて見ている紙（小問・大謎・ターンの問題用紙）の ID。持っている道具は、この紙に効く
+    var openPaper: String? {
+        switch sheet {
+        case .question(let id): id
+        case .memo where memoTab == .answers: currentPaper?.id
+        default: nil
+        }
+    }
+    /// 声を聞いてよいとき：拡声器を持って、部屋か紙を見ている間だけ（ほかのシート・一時停止・閉じたときは聞かない）
     var wantsVoice: Bool {
-        holdsMegaphone && phase == .playing && sheet == nil && correct == nil && !cameraMode && !stopped && !isTrial
+        holdsMegaphone && phase == .playing && (sheet == nil || openPaper != nil) && correct == nil && !cameraMode && !stopped && !isTrial
     }
     var newItemDot = false
     /// 地図のシートで開いているページ
@@ -349,7 +357,9 @@ final class PlayViewModel {
         guard phase == .playing || phase == .timeUp || (phase == .aligning && event == .start) else { return false }
         var s = sensors
         s.elapsed = preciseElapsed
-        if s.lookingAt == nil { s.lookingAt = isTrial ? trialLookingAt : ar.lookingAt }
+        // 紙を開いている間の声は、紙に向けたもの。後ろの部屋の物には届かない
+        let toPaper = openPaper != nil && event.kind == "speak"
+        if s.lookingAt == nil, !toPaper { s.lookingAt = isTrial ? trialLookingAt : ar.lookingAt }
         // 1. エンジンに渡す 2. 新しい状態に置き換える 3. 結果を反映する 4. 途中保存
         let result = engine.process(event, state: save.state, sensors: s)
         // スマホの向き（1 秒に 5 回）は、何も起きなければ覚えるだけ（保存も描き直しもしない）

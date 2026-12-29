@@ -85,4 +85,27 @@ struct CourseCodingTests {
         s.visible = [VisibleEntry(action: .reveal(text: "12", place: "p_wall"), progress: 0.5)]
         #expect(try CourseIO.decodeState(CourseIO.encode(s)) == s)
     }
+
+    @Test("なくした部品（息・伸ばす声）の仕掛けが残ったコースも、それだけ外して読める。隠れていた謎は最初から出る")
+    func removedParts() throws {
+        let ok = Gimmick(id: "g", title: "", trigger: .shake, actions: [.message(text: "ok")])
+        var json = try #require(JSONSerialization.jsonObject(with: CourseIO.encode(miniCourse(gimmicks: [ok], flags: ["f", "show:q2", "paper:q1"]))) as? [String: Any])
+        var list = try #require(json["gimmicks"] as? [[String: Any]])
+        list.append(["id": "show:q2", "title": "", "trigger": ["kind": "blow", "seconds": 1], "actions": [["kind": "effect", "effect": "dim", "place": "p2"]]])
+        list.append(["id": "paper:q1", "title": "", "trigger": ["kind": "sustain", "seconds": 3], "conditions": [["kind": "reading", "question": "q1"]],
+                     "actions": [["kind": "setFlag", "flag": "paper:q1", "value": true]]])
+        json["gimmicks"] = list
+        var turns = try #require(json["turns"] as? [[String: Any]])
+        var questions = try #require(turns[0]["questions"] as? [[String: Any]])
+        questions[1]["appearsWhen"] = "show:q2"
+        turns[0]["questions"] = questions
+        json["turns"] = turns
+        var c = try CourseIO.decodeCourse(JSONSerialization.data(withJSONObject: json))
+        c.refreshReveals()
+        #expect(c.gimmick("g") == ok && c.gimmick("show:q2") == nil && c.gimmick("paper:q1") == nil)
+        #expect(c.question("q2")?.appearsWhen == nil && c.flags == ["f"])
+        // 本当に知らない部品は、今までどおり読めない
+        json["gimmicks"] = [["id": "x", "title": "", "trigger": ["kind": "unknown"], "actions": []]]
+        #expect(throws: (any Error).self) { try CourseIO.decodeCourse(JSONSerialization.data(withJSONObject: json)) }
+    }
 }

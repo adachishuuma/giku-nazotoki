@@ -16,7 +16,30 @@ public enum CourseIO {
     }
 
     public static func decodeCourse(_ data: Data) throws -> Course {
-        try makeDecoder().decode(Course.self, from: data)
+        do {
+            return try makeDecoder().decode(Course.self, from: data)
+        } catch {
+            guard let cleaned = droppingRemovedParts(data) else { throw error }
+            return try makeDecoder().decode(Course.self, from: cleaned)
+        }
+    }
+
+    /// 前にためした「息を吹く・声を伸ばす」の仕掛けを外す（なくした部品が 1 つでもあると、コース全体が読めなくなるため）。
+    /// 外すものがなければ nil
+    private static func droppingRemovedParts(_ data: Data) -> Data? {
+        guard var course = (try? JSONSerialization.jsonObject(with: data)) as? [String: Any],
+              let gimmicks = course["gimmicks"] as? [[String: Any]] else { return nil }
+        func usesRemoved(_ value: Any) -> Bool {
+            if let list = value as? [Any] { return list.contains(where: usesRemoved) }
+            guard let part = value as? [String: Any] else { return false }
+            if let kind = part["kind"] as? String, ["blow", "sustain", "reading"].contains(kind) { return true }
+            return part["effect"] as? String == "dim" || part.values.contains(where: usesRemoved)
+        }
+        let kept = gimmicks.filter { !usesRemoved($0) }
+        guard kept.count < gimmicks.count else { return nil }
+        course["gimmicks"] = kept
+        if let flags = course["flags"] as? [String] { course["flags"] = flags.filter { !$0.hasPrefix("paper:") } }
+        return try? JSONSerialization.data(withJSONObject: course)
     }
 
     public static func encode(_ course: Course) throws -> Data {

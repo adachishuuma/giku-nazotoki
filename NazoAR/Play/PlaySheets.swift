@@ -77,6 +77,7 @@ struct QuestionSheet: View {
             .foregroundStyle(MapPaper.ink)
         }
         }
+        .safeAreaInset(edge: .bottom, spacing: 0) { if !solved { PaperToolBar(vm: vm) } }
         // 紙はいつも明るい色なので、暗い画面の設定でも文字を濃いままにする
         .environment(\.colorScheme, .light)
     }
@@ -219,7 +220,9 @@ struct MemoSheet: View {
             .padding(.top, 16)
             switch vm.memoTab {
             case .map: TreasureMapView(vm: vm)
-            case .answers: AnswersPage(vm: vm)
+            case .answers:
+                AnswersPage(vm: vm)
+                    .safeAreaInset(edge: .bottom, spacing: 0) { if vm.openPaper != nil { PaperToolBar(vm: vm) } }
             case .note: NotebookView(vm: vm)
             }
         }
