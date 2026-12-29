@@ -509,7 +509,12 @@ final class PlayViewModel {
     /// 謎カードから、問題を見ながら書けるノートを開く
     func openNote(for question: String) {
         noteQuestion = question
-        memoTab = .note
+        openMemo(.note)
+    }
+
+    /// 地図・こたえ・ノートのどれかを、そのページから開く
+    func openMemo(_ tab: MemoTab) {
+        memoTab = tab
         open(.memo)
     }
 

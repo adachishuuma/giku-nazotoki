@@ -19,6 +19,7 @@ struct HowToCard: View {
                 Label("新しいコースを作る", systemImage: "plus.circle.fill")
             }
             .buttonStyle(PrimaryButtonStyle())
+            RulesButton()
         }
         .padding(16)
         .background(Color(.secondarySystemGroupedBackground), in: RoundedRectangle(cornerRadius: PlayStyle.cardRadius))

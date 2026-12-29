@@ -48,6 +48,7 @@ struct StartView: View {
             VStack(spacing: 10) {
                 Label("部屋の電気をつけてから始めてね", systemImage: "lightbulb")
                     .font(PlayStyle.body)
+                RulesButton()
                 Button("スタート") { tapStart() }
                     .buttonStyle(PrimaryButtonStyle())
             }

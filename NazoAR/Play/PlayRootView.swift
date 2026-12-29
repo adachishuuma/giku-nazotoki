@@ -186,7 +186,7 @@ struct PlayActionBar: View {
     var vm: PlayViewModel
 
     var body: some View {
-        HStack {
+        HStack(spacing: 0) {
             if let p = vm.isTrial ? vm.trialPeeking : vm.ar.peeking.first {
                 barButton("✋", "拾う") { vm.isTrial ? vm.trialTap(p) : vm.tapped(p) }
             }
@@ -194,15 +194,11 @@ struct PlayActionBar: View {
                 vm.newItemDot = false
                 vm.open(.inventory)
             }
-            // 空中ペンは、いつでもすぐ持てる
-            if vm.state.inventory.contains(ToolKind.airPen.itemID) {
-                barButton("🖊️", "空中ペン") { vm.heldItem = ToolKind.airPen.itemID }
-            }
+            // 空中ペンなどの道具は、持ち物から取り出す（朝陽）
+            barButton("🗺️", "地図") { vm.openMemo(.map) }
+            barButton("✅", "こたえ") { vm.openMemo(.answers) }
+            barButton("📓", "ノート") { vm.openMemo(.note) }
             barButton("💡", "ヒント") { vm.open(.hint(nil)) }
-            barButton("🗺️", "地図") {
-                vm.memoTab = .map
-                vm.open(.memo)
-            }
             barButton("☰", "メニュー") { vm.pause() }
         }
         .padding(.vertical, 6)

@@ -19,7 +19,7 @@ public enum TreasureHunt: String, CaseIterable, Sendable {
             timeLimitSec: self == .small ? 900 : 1800,
             turns: turns,
             finale: Finale(id: "q_final", title: "海賊の宝箱", prompt: Prompt(text: finaleText), answers: ["7", "なな"],
-                           hints: ["地図の「こたえ」を見て、指で数えてみよう", self == .small ? "たまご（3）＋かさ（2）＋そら（2）" : "たから（3）＋ほうせき（4）"],
+                           hints: ["「こたえ」を見て、指で数えてみよう", self == .small ? "たまご（3）＋かさ（2）＋そら（2）" : "たから（3）＋ほうせき（4）"],
                            place: "p_final")
         )
         for q in turns.flatMap(\.questions) {

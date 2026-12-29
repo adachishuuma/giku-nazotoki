@@ -174,6 +174,7 @@ struct CourseEditorView: View {
                 NavigationLink(value: EditRoute.turn(t.id)) {
                     TurnBox(index: i, turn: t, course: model.course)
                 }
+                .swipeToDelete { deletingTurn = t }
             }
             .onMove { from, to in model.update { $0.turns.move(fromOffsets: from, toOffset: to) } }
             .onDelete { idx in deletingTurn = idx.first.map { model.course.turns[$0] } }
@@ -199,6 +200,8 @@ struct CourseEditorView: View {
                 }
             }
             .textCase(nil)
+        } footer: {
+            Text("ターンは 左にスワイプで消せます。小問は、ターンを開いてから 左にスワイプ。")
         }
     }
 
@@ -263,6 +266,7 @@ struct CourseEditorView: View {
                     EditorRow(icon: "gearshape.fill", color: PlayStyle.gold, title: g.title,
                               detail: PartCatalog.summary(JSONValue.from(g.trigger), family: .trigger, course: model.course))
                 }
+                .swipeToDelete { deletingGimmick = g }
             }
             .onDelete { idx in deletingGimmick = idx.first.map { handMade[$0] } }
             Button { model.addGimmick() } label: { Label("仕掛けを自分で組み立てる", systemImage: "plus.circle.fill") }

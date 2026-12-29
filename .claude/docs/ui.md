@@ -35,6 +35,7 @@ NazoAR/
 │   └── EditorModel.swift         （UI ではない：作る画面の係）
 └── Shared/
     ├── PlayStyle.swift        見た目の共通の決まり
+    ├── RulesView.swift        遊び方・ルールの画面とボタン、左スワイプの「削除」（朝陽）
     └── KeyboardDismisser.swift  外をタップしてキーボードを閉じる
 ```
 
@@ -110,8 +111,8 @@ NazoAR/
 │     BannerView（お知らせ）      │
 │                          │
 │ HeldItemBar（手に持っている物）  │
-│ PlayActionBar（メモ・持ち物・    │ ← 下のボタン
-│   ヒント・メニュー）            │
+│ PlayActionBar（持ち物・地図・    │ ← 下のボタン
+│   こたえ・ノート・ヒント・メニュー）│
 └──────────────────────────┘
 ```
 
@@ -237,6 +238,8 @@ AR の処理そのものは `ARController` にある。PlacementView は ARContr
 | やりたいこと | 触るファイル |
 |---|---|
 | 色・文字の大きさを変える | Shared/PlayStyle.swift |
+| 遊び方・ルールの文を変える | Shared/RulesView.swift |
+| 一覧の行を左スワイプで消せるようにする | Shared/RulesView.swift の `swipeToDelete`（`List` の行に付ける。消す前に必ず確かめる） |
 | 遊ぶ画面のボタンを足す・並べ替える | Play/PlayRootView.swift（`PlayActionBar`） |
 | 謎のカードの見た目を変える | Play/PlaySheets.swift（`QuestionSheet`） |
 | クリア・時間切れの画面を変える | Play/PlayFullScreens.swift |

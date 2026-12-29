@@ -177,7 +177,7 @@ struct HintSheet: View {
             } else {
                 let list = openQuestions
                 if list.isEmpty {
-                    Text("出ている謎は全部解けたよ。地図の「こたえ」を見てみよう").foregroundStyle(.secondary)
+                    Text("出ている謎は全部解けたよ。下の「こたえ」を見てみよう").foregroundStyle(.secondary)
                 }
                 ForEach(list, id: \.id) { q in
                     Button {
@@ -401,7 +401,7 @@ struct InventorySheet: View {
                         Button("台に置く") { if table.count < 4 && !table.contains(s) { table.append(s) } }
                             .buttonStyle(.bordered)
                             .disabled(table.count >= 4 || table.contains(s))
-                        Button("部屋で使う") {
+                        Button(ToolKind(itemID: s) == nil ? "部屋で使う" : "道具を使う") {
                             vm.heldItem = s
                             vm.sheet = nil
                         }
@@ -479,6 +479,7 @@ struct PauseSheet: View {
             if !vm.isTrial {
                 Button("位置を合わせ直す") { vm.realign() }.buttonStyle(PrimaryButtonStyle(color: .gray))
             }
+            RulesButton()
             Button("最初からやり直す") { confirmRestart = true }
                 .buttonStyle(TextButtonStyle(color: PlayStyle.redText))
             Button("やめる") {

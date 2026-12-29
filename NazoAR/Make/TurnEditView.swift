@@ -20,6 +20,7 @@ private struct TurnForm: View {
     @Binding var turn: Turn
     @Environment(ARController.self) private var ar
     @State private var actionEditing: PartEditing?
+    @State private var deleting: Question?
 
     var body: some View {
         Form {
@@ -30,10 +31,11 @@ private struct TurnForm: View {
             } footer: {
                 Text("手順：① 小問を考えて置く → ② 下の「つなぎ方」で答えから文字を取り出す → ③ ターンの答えにする")
             }
-            Section("小問カード") {
+            Section {
                 // 1 問を 1 行にする。1 行に何枚も並べると、どれを押しても全部のリンクが動き、ちがう小問が開いてしまう
                 ForEach(turn.questions, id: \.id) { q in
                     NavigationLink(value: EditRoute.question(q.id)) { questionRow(q) }
+                        .swipeToDelete { deleting = q }
                 }
                 HStack {
                     Button("＋ 解く謎") { model.addQuestion(to: turn.id, kind: .solve) }
@@ -41,6 +43,10 @@ private struct TurnForm: View {
                     Button("＋ 仕掛けの小問") { model.addQuestion(to: turn.id, kind: .gimmick) }
                 }
                 .buttonStyle(TextButtonStyle())
+            } header: {
+                Text("小問カード")
+            } footer: {
+                Text("左にスワイプで消せます。")
             }
 
             Section {
@@ -103,6 +109,14 @@ private struct TurnForm: View {
         }
         .partEditorSheet($actionEditing, course: model.course)
         .navigationTitle(turn.title)
+        .alert("「\(deleting?.title ?? "")」を消しますか？",
+               isPresented: Binding(get: { deleting != nil }, set: { if !$0 { deleting = nil } }),
+               presenting: deleting) { q in
+            Button("消す", role: .destructive) { withAnimation { model.deleteQuestion(q.id) } }
+            Button("やめる", role: .cancel) {}
+        } message: { _ in
+            Text("問題・正解・ヒントも消えて、元に戻せません。")
+        }
     }
 
     private func questionRow(_ q: Question) -> some View {
