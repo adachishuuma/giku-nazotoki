@@ -102,7 +102,29 @@ struct CameraBar: View {
 
     var body: some View {
         VStack(spacing: 8) {
-            ZoomButtons(vm: vm)
+            HStack(spacing: 8) {
+                if vm.canUseFront {
+                    Button {
+                        vm.setCameraSide(vm.cameraSide == .back ? .front : .back)
+                        UIImpactFeedbackGenerator(style: .light).impactOccurred()
+                    } label: {
+                        Label(vm.cameraSide == .back ? "内カメにする" : "外カメにもどす", systemImage: "arrow.triangle.2.circlepath.camera")
+                            .font(.system(size: 13, weight: .bold))
+                            .padding(.horizontal, 10).padding(.vertical, 6)
+                            .background(.black.opacity(0.5), in: Capsule())
+                            .foregroundStyle(.white)
+                    }
+                    .accessibilityLabel("カメラを切り替える")
+                }
+                if let left = vm.filmLeft {
+                    Text("のこり \(left) 枚")
+                        .font(.system(size: 13, weight: .bold))
+                        .padding(.horizontal, 10).padding(.vertical, 6)
+                        .background(.black.opacity(0.5), in: Capsule())
+                        .foregroundStyle(left > 0 ? .white : .red)
+                }
+            }
+            if vm.cameraSide == .back { ZoomButtons(vm: vm) }
             if !vm.canShoot && !vm.isTrial {
                 Badge(text: "ゆっくり動かしてから 撮ってね")
             }
@@ -240,6 +262,17 @@ struct PhotoThumb: View {
                         .padding(4)
                 }
             }
+            .overlay(alignment: .bottomLeading) {
+                if !(vm.state.captured?[photo.id] ?? []).isEmpty {
+                    Text("とじこめた")
+                        .font(.system(size: 10, weight: .bold))
+                        .padding(.horizontal, 5)
+                        .padding(.vertical, 2)
+                        .background(PlayStyle.blue, in: Capsule())
+                        .foregroundStyle(.white)
+                        .padding(4)
+                }
+            }
             .accessibilityLabel("写真 \(photo.id)")
     }
 }
@@ -252,9 +285,11 @@ struct PhotoZoomView: View {
     @State private var scale: CGFloat = 1
     @State private var base: CGFloat = 1
     @State private var confirmDelete = false
+    @State private var sentZoomed = false
 
     var body: some View {
         let photo = vm.photos.first { $0.id == photoID }
+        let captured = vm.state.captured?[photoID] ?? []
         VStack(spacing: 12) {
             HStack {
                 Spacer()
@@ -273,10 +308,11 @@ struct PhotoZoomView: View {
                 .scaleEffect(scale)
                 .gesture(MagnifyGesture()
                     .onChanged { scale = min(4, max(1, base * $0.magnification)) }
-                    .onEnded { _ in base = scale })
+                    .onEnded { _ in base = scale; sendZoomIfNeeded() })
                 .onTapGesture(count: 2) {
                     withAnimation { scale = scale > 1 ? 1 : 2 }
                     base = scale
+                    sendZoomIfNeeded()
                 }
             }
             .clipped()
@@ -291,10 +327,20 @@ struct PhotoZoomView: View {
                                 .background(PlayStyle.gold, in: Capsule()).foregroundStyle(.black)
                         }
                     }
+                    if !captured.isEmpty {
+                        Text("この写真に とじこめている：\(captured.compactMap { vm.course.thing($0)?.label }.joined(separator: "・"))")
+                            .font(PlayStyle.small)
+                            .foregroundStyle(PlayStyle.blue)
+                    }
                     HStack {
                         Button("消す", role: .destructive) { confirmDelete = true }
                             .buttonStyle(.bordered)
                         Spacer()
+                        Button("部屋の物に使う") {
+                            onClose()
+                            vm.holdPhoto(photoID)
+                        }
+                        .buttonStyle(.bordered)
                         Button("合わせる台に置く") { onPlace(photoID) }
                             .buttonStyle(.borderedProminent)
                             .tint(PlayStyle.blue)
@@ -306,12 +352,22 @@ struct PhotoZoomView: View {
         }
         .padding(.vertical, 12)
         .background(Color(.systemBackground))
+        .onAppear { vm.openPhoto(photoID, zoomed: false) }
         .confirmationDialog("この写真を 消しますか？（消すと もどせません）", isPresented: $confirmDelete, titleVisibility: .visible) {
             Button("消す", role: .destructive) {
                 vm.deletePhoto(photoID)
                 onClose()
             }
         }
+    }
+}
+
+extension PhotoZoomView {
+    /// 1.5 倍より大きく見たら、アップで見たことを 1 回だけ知らせる
+    fileprivate func sendZoomIfNeeded() {
+        guard scale > 1.5, !sentZoomed else { return }
+        sentZoomed = true
+        vm.openPhoto(photoID, zoomed: true)
     }
 }
 
@@ -334,5 +390,39 @@ struct PhotosSheet: View {
             }
             .padding(20)
         }
+    }
+}
+
+// MARK: - 画面21 閉じ込めた・放した
+
+struct CaptureOverlay: View {
+    var vm: PlayViewModel
+    var show: PlayViewModel.CaptureShow
+    @State private var appear = false
+
+    var body: some View {
+        let thing = vm.course.thing(show.thing)
+        let art = thing.flatMap { t in
+            ThingArt.composed(look: t.look, behavior: t.behavior, loader: vm.courseImage, mirrored: false, includeExtras: false)?.image
+        }
+        VStack(spacing: 14) {
+            Group {
+                if let art {
+                    Image(uiImage: art).resizable().scaledToFit()
+                } else {
+                    Text("✨").font(.system(size: 60))
+                }
+            }
+            .frame(width: 120, height: 120)
+            .scaleEffect(appear ? 1 : (show.released ? 0.3 : 1.4))
+            .opacity(appear ? 1 : 0)
+            Text(show.released ? "\(thing?.label ?? "")を 部屋に はなした" : "\(thing?.label ?? "")を 写真に とじこめた")
+                .font(.system(size: 20, weight: .bold))
+                .foregroundStyle(.white)
+        }
+        .padding(28)
+        .background(.black.opacity(0.7), in: RoundedRectangle(cornerRadius: 24))
+        .allowsHitTesting(false)
+        .onAppear { withAnimation(.spring(duration: 0.5)) { appear = true } }
     }
 }

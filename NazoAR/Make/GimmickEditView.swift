@@ -309,9 +309,39 @@ struct PartEditorView: View {
     private func field(_ f: PartField) -> some View {
         switch f.type {
         case .place:
-            idPicker(f.label, string(f.key), course.places.map { ($0.id, $0.label) })
+            if f.optional {
+                optionalPicker(f, course.places.map { ($0.id, $0.label) })
+            } else {
+                idPicker(f.label, string(f.key), course.places.map { ($0.id, $0.label) })
+            }
         case .item:
-            idPicker(f.label, string(f.key), course.items.map { ($0.id, "\($0.icon) \($0.name)") })
+            if f.optional {
+                optionalPicker(f, course.items.map { ($0.id, "\($0.icon) \($0.name)") })
+            } else {
+                idPicker(f.label, string(f.key), course.items.map { ($0.id, "\($0.icon) \($0.name)") })
+            }
+        case .thing:
+            if f.optional {
+                optionalPicker(f, thingOptions)
+            } else {
+                idPicker(f.label, string(f.key), thingOptions)
+            }
+        case .placeOrThing:
+            idPicker(f.label, string(f.key), thingOptions + course.places.map { ($0.id, "📍 \($0.label)") })
+        case .shows:
+            orderedList(f.label, list(f.key), showOptions)
+        case .preset:
+            idPicker(f.label, string(f.key), (course.presetPhotos ?? []).map { ($0.id, "🖼️ \($0.label)") })
+        case .photoFilter:
+            NavigationLink {
+                PhotoFilterEditor(value: Binding(get: { object[f.key]?.object ?? [:] },
+                                                 set: { object[f.key] = $0.isEmpty && f.optional ? nil : .object($0) }),
+                                  course: course, title: f.label)
+            } label: {
+                LabeledContent(f.label, value: PhotoFilterEditor.summary(object[f.key]?.object ?? [:], course: course))
+            }
+        case .photoFilters:
+            photoFiltersField(f)
         case .question:
             idPicker(f.label, string(f.key), allQuestions)
         case .questionOrTurn:
@@ -334,7 +364,12 @@ struct PartEditorView: View {
         case .counter:
             idPicker(f.label, string(f.key), course.counters.map { ($0, $0) })
         case .text:
-            TextField(f.label, text: string(f.key))
+            if f.optional {
+                TextField(f.label, text: Binding(get: { object[f.key]?.string ?? "" },
+                                                 set: { object[f.key] = $0.isEmpty ? nil : .string($0) }))
+            } else {
+                TextField(f.label, text: string(f.key))
+            }
         case .number(let r):
             if f.optional {
                 optionalNumber(f, r)
@@ -354,7 +389,9 @@ struct PartEditorView: View {
                 get: { v }, set: { object[f.key] = .number(Double($0)) }
             ), in: r)
         case .bool:
-            if f.optional {
+            if f.optional && f.key != "correct" {
+                Toggle(f.label, isOn: Binding(get: { object[f.key]?.bool ?? false }, set: { object[f.key] = $0 ? .bool(true) : nil }))
+            } else if f.optional {
                 Picker(f.label, selection: Binding(
                     get: { object[f.key]?.bool.map { $0 ? 1 : 0 } ?? 2 },
                     set: { object[f.key] = $0 == 2 ? nil : .bool($0 == 1) }
@@ -383,6 +420,56 @@ struct PartEditorView: View {
             whatField(f)
         case .slots:
             slotsField(f)
+        }
+    }
+
+    private var thingOptions: [(String, String)] {
+        course.allThings.map { ($0.id, "👻 \($0.label)") }
+    }
+
+    private var showOptions: [(String, String)] {
+        thingOptions + course.places.filter { $0.align == nil }.map { ($0.id, "📍 \($0.label)") }
+            + course.items.filter { $0.id != cameraItemID }.map { ($0.id, "\($0.icon) \($0.name)") }
+    }
+
+    /// なしも選べる ID の選択
+    private func optionalPicker(_ f: PartField, _ options: [(String, String)]) -> some View {
+        Picker(f.label, selection: Binding(get: { object[f.key]?.string ?? "" },
+                                           set: { object[f.key] = $0.isEmpty ? nil : .string($0) })) {
+            Text("（なし）").tag("")
+            ForEach(options, id: \.0) { Text($0.1).tag($0.0) }
+        }
+    }
+
+    /// 合わせる台の写真の条件（1 つ＝写真 1 枚）
+    @ViewBuilder
+    private func photoFiltersField(_ f: PartField) -> some View {
+        let list = object[f.key]?.array ?? []
+        VStack(alignment: .leading, spacing: 6) {
+            Text(f.label).font(PlayStyle.small).foregroundStyle(.secondary)
+            ForEach(Array(list.enumerated()), id: \.offset) { i, v in
+                HStack {
+                    NavigationLink {
+                        PhotoFilterEditor(value: Binding(
+                            get: { (object[f.key]?.array ?? [])[safe: i].flatMap { PhotoFilterEditor.object(from: $0) } ?? [:] },
+                            set: { o in
+                                var arr = object[f.key]?.array ?? []
+                                if i < arr.count { arr[i] = .object(o) }
+                                object[f.key] = .array(arr)
+                            }), course: course, title: "写真 \(i + 1) 枚目")
+                    } label: {
+                        Text("\(i + 1). \(PhotoFilterEditor.summary(PhotoFilterEditor.object(from: v) ?? [:], course: course))")
+                    }
+                    Button {
+                        var arr = list
+                        arr.remove(at: i)
+                        object[f.key] = arr.isEmpty ? nil : .array(arr)
+                    } label: { Image(systemName: "minus.circle.fill").foregroundStyle(PlayStyle.red) }
+                    .buttonStyle(.borderless)
+                }
+            }
+            Button("＋ 写真を足す") { object[f.key] = .array(list + [.object([:])]) }
+                .buttonStyle(.borderless)
         }
     }
 

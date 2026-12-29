@@ -9,6 +9,234 @@ public let cameraItemID = "camera"
 /// 1 コースに残せる写真の数（★仮）。上限は遊ぶ画面が守る
 public let maxPhotos = 30
 
+/// どちらのカメラか
+public enum CameraSide: String, Codable, Sendable, CaseIterable {
+    /// 外カメ（スマホの -Z の方を向く）
+    case back
+    /// 内カメ（画面の方を向く）
+    case front
+}
+
+/// カメラの設定（コースの camera。M8）
+public struct CameraSettings: Codable, Equatable, Sendable {
+    /// フィルムの枚数（なしなら無制限。1〜99）。写真を消しても戻らない（★仮）
+    public var film: Int?
+    /// 内カメで撮れるか（なしなら はい ★仮）
+    public var front: Bool?
+    /// 写ったとみなす距離の上限（m。なしなら ★3）
+    public var photoDistance: Double?
+
+    public init(film: Int? = nil, front: Bool? = nil, photoDistance: Double? = nil) {
+        self.film = film
+        self.front = front
+        self.photoDistance = photoDistance
+    }
+}
+
+/// あらかじめ撮った写真（コースの presetPhotos。M8）
+public struct PresetPhoto: Codable, Equatable, Sendable, Identifiable {
+    public var id: String
+    /// images フォルダの画像の名前
+    public var image: String
+    public var label: String
+    /// 写っている物・置き場所・アイテム
+    public var shows: [String]
+    public var tags: [String]?
+
+    public init(id: String, image: String, label: String, shows: [String] = [], tags: [String]? = nil) {
+        self.id = id
+        self.image = image
+        self.label = label
+        self.shows = shows
+        self.tags = tags
+    }
+}
+
+/// 写真の絞り込み：「どんな写真か」。全部なしなら、どの写真でも合う（rule-engine.md「写真の絞り込み」）
+public struct PhotoFilter: Codable, Equatable, Sendable, ExpressibleByArrayLiteral {
+    /// 写っている物・置き場所・アイテム（全部）
+    public var shows: [String]?
+    /// そろう絵の置き場所。その視点から撮った
+    public var from: String?
+    /// この置き場所の近くから撮った
+    public var near: String?
+    /// near の距離（m。なしなら ★1）
+    public var nearDistance: Double?
+    public var camera: CameraSide?
+    /// 顔が写っていた
+    public var face: Bool?
+    /// 画面を見ていないときに撮った
+    public var notWatching: Bool?
+    /// 何枚目の写真か
+    public var index: Int?
+    /// この意味が付いている
+    public var tag: String?
+    /// あらかじめ撮ったこの写真
+    public var preset: String?
+
+    public static let defaultNearDistance = 1.0
+    /// どの写真でも合う
+    public static let any = PhotoFilter(shows: nil)
+
+    public init(shows: [String]? = nil, from: String? = nil, near: String? = nil, nearDistance: Double? = nil,
+                camera: CameraSide? = nil, face: Bool? = nil, notWatching: Bool? = nil, index: Int? = nil,
+                tag: String? = nil, preset: String? = nil) {
+        self.shows = shows
+        self.from = from
+        self.near = near
+        self.nearDistance = nearDistance
+        self.camera = camera
+        self.face = face
+        self.notWatching = notWatching
+        self.index = index
+        self.tag = tag
+        self.preset = preset
+    }
+
+    /// ["p1", "p2"] と書けば「p1 と p2 が写っている写真」
+    public init(arrayLiteral elements: String...) {
+        self.init(shows: elements)
+    }
+
+    /// JSON：文字の配列なら写っている物だけ、オブジェクトなら全部の空欄
+    public init(from decoder: Decoder) throws {
+        if let list = try? decoder.singleValueContainer().decode([String].self) {
+            self.init(shows: list)
+            return
+        }
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        self.init(shows: try c.decodeIfPresent([String].self, forKey: .shows),
+                  from: try c.decodeIfPresent(String.self, forKey: .from),
+                  near: try c.decodeIfPresent(String.self, forKey: .near),
+                  nearDistance: try c.decodeIfPresent(Double.self, forKey: .nearDistance),
+                  camera: try c.decodeIfPresent(CameraSide.self, forKey: .camera),
+                  face: try c.decodeIfPresent(Bool.self, forKey: .face),
+                  notWatching: try c.decodeIfPresent(Bool.self, forKey: .notWatching),
+                  index: try c.decodeIfPresent(Int.self, forKey: .index),
+                  tag: try c.decodeIfPresent(String.self, forKey: .tag),
+                  preset: try c.decodeIfPresent(String.self, forKey: .preset))
+    }
+
+    enum CodingKeys: String, CodingKey {
+        case shows, from, near, nearDistance, camera, face, notWatching, index, tag, preset
+    }
+
+    /// 写っている物だけなら、文字の配列で書く（M7 の形）
+    public func encode(to encoder: Encoder) throws {
+        if let s = shows, PhotoFilter(shows: s) == self {
+            var c = encoder.singleValueContainer()
+            try c.encode(s)
+            return
+        }
+        var c = encoder.container(keyedBy: CodingKeys.self)
+        try c.encodeIfPresent(shows, forKey: .shows)
+        try c.encodeIfPresent(from, forKey: .from)
+        try c.encodeIfPresent(near, forKey: .near)
+        try c.encodeIfPresent(nearDistance, forKey: .nearDistance)
+        try c.encodeIfPresent(camera, forKey: .camera)
+        try c.encodeIfPresent(face, forKey: .face)
+        try c.encodeIfPresent(notWatching, forKey: .notWatching)
+        try c.encodeIfPresent(index, forKey: .index)
+        try c.encodeIfPresent(tag, forKey: .tag)
+        try c.encodeIfPresent(preset, forKey: .preset)
+    }
+
+    public var isEmpty: Bool { self == PhotoFilter.any }
+    public var targets: [String] { shows ?? [] }
+
+    /// 写っている物を足した絞り込み
+    public func adding(shows more: [String]) -> PhotoFilter {
+        guard !more.isEmpty else { return self }
+        var f = self
+        f.shows = (shows ?? []) + more.filter { !(shows ?? []).contains($0) }
+        return f
+    }
+
+    /// 短い日本語の文（例「猫が写っている・内カメ」）
+    public func summary(course: Course) -> String {
+        func label(_ id: String) -> String {
+            course.place(id)?.label ?? course.thing(id)?.label ?? course.item(id)?.name ?? id
+        }
+        var parts: [String] = []
+        if let s = shows, !s.isEmpty { parts.append(s.map(label).joined(separator: "と") + "が写っている") }
+        if let a = from { parts.append("\(label(a))の視点から") }
+        if let n = near { parts.append("\(label(n))の近くから") }
+        if let c = camera { parts.append(c == .front ? "内カメ" : "外カメ") }
+        if face == true { parts.append("顔が写っている") }
+        if notWatching == true { parts.append("見ていないときに撮った") }
+        if let i = index { parts.append("\(i) 枚目") }
+        if let t = tag { parts.append("意味「\(t)」") }
+        if let p = preset { parts.append(course.presetPhoto(p)?.label ?? p) }
+        return parts.isEmpty ? "どの写真でも" : parts.joined(separator: "・")
+    }
+
+    /// 写真が絞り込みに合うか
+    public func matches(_ r: PhotoRecord, course: Course?) -> Bool {
+        if let s = shows, !r.shows(s) { return false }
+        if let c = camera, (r.camera ?? .back) != c { return false }
+        if face == true, r.face != true { return false }
+        if notWatching == true, r.watching != false { return false }
+        if let i = index, r.index != i { return false }
+        if let t = tag, !r.tags.contains(t) { return false }
+        if let p = preset, r.preset != p { return false }
+        if let art = from {
+            guard r.preset == nil, let place = course?.place(art), PhotoMath.isFromViewpoint(place, shot: r.shot) else { return false }
+        }
+        if let n = near {
+            guard r.preset == nil, let place = course?.place(n), place.transform.count == 16, let cam = Vec3(r.position) else { return false }
+            if (cam - Vec3.position(of: place.transform)).length > (nearDistance ?? Self.defaultNearDistance) + PhotoMath.epsilon { return false }
+        }
+        return true
+    }
+}
+
+/// AR の画面を見ている間、アプリが送るスマホの位置と向き（M8。視線の判定に使う）
+public struct PoseSample: Codable, Equatable, Sendable {
+    public var position: [Double]
+    public var orientation: [Double]
+    public var fovDeg: Double
+    public var aspect: Double
+    /// 遊ぶ人が画面を見ているか（顔の向きが取れない機種ではなし）
+    public var watching: Bool?
+
+    public init(position: [Double], orientation: [Double], fovDeg: Double = 60, aspect: Double = 0.75, watching: Bool? = nil) {
+        self.position = position
+        self.orientation = orientation
+        self.fovDeg = fovDeg
+        self.aspect = aspect
+        self.watching = watching
+    }
+
+    public var shot: PhotoShot { PhotoShot(position: position, orientation: orientation, fovDeg: fovDeg, aspect: aspect) }
+}
+
+/// 物・置き場所ごとの視線の記録（遊びの状態の gaze）
+public struct GazeState: Codable, Equatable, Sendable {
+    /// 画面の中央に入り始めた経過秒
+    public var since: Double?
+    /// 見ている（中央に決めた秒だけ入った）
+    public var looking: Bool
+    /// 最後に見ていた経過秒（はじめは最初の pose の秒）
+    public var lastSeen: Double
+
+    public init(since: Double? = nil, looking: Bool = false, lastSeen: Double) {
+        self.since = since
+        self.looking = looking
+        self.lastSeen = lastSeen
+    }
+}
+
+/// 最後に届いたスマホの位置と向き
+public struct PoseRecord: Codable, Equatable, Sendable {
+    public var sample: PoseSample
+    public var at: Double
+
+    public init(sample: PoseSample, at: Double) {
+        self.sample = sample
+        self.at = at
+    }
+}
+
 /// シャッターを押したときに、アプリが送るもの（撮った位置と向き）
 public struct PhotoShot: Codable, Equatable, Sendable {
     /// カメラの位置（部屋の中、m）
@@ -21,14 +249,31 @@ public struct PhotoShot: Codable, Equatable, Sendable {
     public var aspect: Double
     /// スマホの床からの高さ（m）
     public var phoneHeight: Double?
+    /// どちらのカメラか（なしなら外カメ。M8）
+    public var camera: CameraSide?
+    /// 顔が写っていたか（内カメのときだけ。M8）
+    public var face: Bool?
+    /// 画面を見ていたか（取れない機種ではなし。M8）
+    public var watching: Bool?
 
     public init(position: [Double], orientation: [Double], fovDeg: Double = 60, aspect: Double = 0.75,
-                phoneHeight: Double? = nil) {
+                phoneHeight: Double? = nil, camera: CameraSide? = nil, face: Bool? = nil, watching: Bool? = nil) {
         self.position = position
         self.orientation = orientation
         self.fovDeg = fovDeg
         self.aspect = aspect
         self.phoneHeight = phoneHeight
+        self.camera = camera
+        self.face = face
+        self.watching = watching
+    }
+
+    public var side: CameraSide { camera ?? .back }
+
+    /// 写る向き（内カメは、スマホの向きを上の軸のまわりに 180° 回した向き）
+    var lensOrientation: Quat? {
+        guard let q = Quat(orientation) else { return nil }
+        return side == .front ? q * Quat.yaw(180) : q
     }
 
     /// 4×4 の行列（列優先）の位置と向きで撮った写真（置き場所の transform など）
@@ -54,9 +299,24 @@ public struct PhotoRecord: Codable, Equatable, Sendable {
     public var items: [String]
     /// この写真に付いた意味（そろった写真には "align:置き場所 ID"）
     public var tags: [String]
+    /// 何枚目か（1 から。消しても詰めない。M8）
+    public var index: Int?
+    /// どちらのカメラか（なしなら外カメ。M8）
+    public var camera: CameraSide?
+    /// 顔が写っていたか（M8）
+    public var face: Bool?
+    /// 撮ったとき画面を見ていたか（M8）
+    public var watching: Bool?
+    /// 写っていた物（M8）
+    public var things: [String]?
+    /// あらかじめ撮った写真から渡したものなら、その ID（M8）
+    public var preset: String?
 
     public init(id: String, takenAt: Double, turn: String?, shot: PhotoShot,
                 places: [String] = [], items: [String] = [], tags: [String] = []) {
+        camera = shot.camera
+        face = shot.face
+        watching = shot.watching
         self.id = id
         self.takenAt = takenAt
         self.turn = turn
@@ -71,13 +331,17 @@ public struct PhotoRecord: Codable, Equatable, Sendable {
     }
 
     public var shot: PhotoShot {
-        PhotoShot(position: position, orientation: orientation, fovDeg: fovDeg, aspect: aspect, phoneHeight: phoneHeight)
+        PhotoShot(position: position, orientation: orientation, fovDeg: fovDeg, aspect: aspect, phoneHeight: phoneHeight,
+                  camera: camera, face: face, watching: watching)
     }
 
-    /// 書いた置き場所・アイテムが全部写っているか（空なら何でも合う）
+    /// 書いた置き場所・アイテム・物が全部写っているか（空なら何でも合う）
     public func shows(_ targets: [String]) -> Bool {
-        targets.allSatisfy { places.contains($0) || items.contains($0) }
+        targets.allSatisfy { places.contains($0) || items.contains($0) || (things ?? []).contains($0) }
     }
+
+    /// 写っていた物・置き場所・アイテムの全部
+    public var shown: [String] { places + items + (things ?? []) }
 
     public static func alignTag(_ place: String) -> String { "align:\(place)" }
 }
@@ -97,6 +361,8 @@ public struct AlignArt: Codable, Equatable, Sendable {
     public var angleDeg: Double
     /// ★最初は出さない
     public var guide: Bool?
+    /// 破片の写り方（なしなら normal。M8）
+    public var visibility: ThingVisibility?
 
     public static let defaultPieces = 6
     public static let defaultDepthMin = 0.5
@@ -123,7 +389,7 @@ public struct AlignArt: Codable, Equatable, Sendable {
     }
 
     enum CodingKeys: String, CodingKey {
-        case text, image, pieces, depthMin, depthMax, spanDeg, aspect, seed, distance, angleDeg, guide
+        case text, image, pieces, depthMin, depthMax, spanDeg, aspect, seed, distance, angleDeg, guide, visibility
     }
 
     public init(from decoder: Decoder) throws {
@@ -139,6 +405,7 @@ public struct AlignArt: Codable, Equatable, Sendable {
         distance = try c.decodeIfPresent(Double.self, forKey: .distance) ?? Self.defaultDistance
         angleDeg = try c.decodeIfPresent(Double.self, forKey: .angleDeg) ?? Self.defaultAngleDeg
         guide = try c.decodeIfPresent(Bool.self, forKey: .guide)
+        visibility = try c.decodeIfPresent(ThingVisibility.self, forKey: .visibility)
     }
 
     /// 実際に使う横 ÷ 縦
@@ -187,23 +454,61 @@ public enum PhotoMath {
     public static let frameMargin = 0.9
     static let epsilon = 1e-6
 
+    /// 視線：画面の中央のこの割合に入れば「見ている」（★仮）
+    public static let gazeCenter = 0.3
+    /// 視線：この秒だけ中央に入ったら「見た瞬間」（★仮）
+    public static let gazeSeconds = 0.3
+    /// この方向を向いている：向きのずれの上限（度、★仮）
+    public static let facingAngle = 30.0
+
     /// 置き場所が写っていたか
-    public static func isVisible(_ place: Place, in shot: PhotoShot) -> Bool {
+    public static func isVisible(_ place: Place, in shot: PhotoShot, maxDistance: Double = PhotoMath.maxDistance) -> Bool {
         guard place.transform.count == 16 else { return false }
-        return isVisible(point: Vec3.position(of: place.transform), rule: place.view, in: shot)
+        return isVisible(point: Vec3.position(of: place.transform), rule: place.view, in: shot, maxDistance: maxDistance)
     }
 
-    static func isVisible(point p: Vec3, rule: ViewRule?, in shot: PhotoShot) -> Bool {
-        guard let cam = Vec3(shot.position), let q = Quat(shot.orientation) else { return false }
+    /// 点が写っていたか（物にも使う）
+    public static func isVisible(point: [Double], in shot: PhotoShot, maxDistance: Double = PhotoMath.maxDistance) -> Bool {
+        guard let p = Vec3(point) else { return false }
+        return isVisible(point: p, rule: nil, in: shot, maxDistance: maxDistance)
+    }
+
+    static func isVisible(point p: Vec3, rule: ViewRule?, in shot: PhotoShot, maxDistance: Double = PhotoMath.maxDistance) -> Bool {
+        guard let cam = Vec3(shot.position), let q = shot.lensOrientation else { return false }
         let d = p - cam
         let dist = d.length
-        let z = d.dot(q.forward)
-        guard z > epsilon, dist <= maxDistance + epsilon else { return false }
-        let tanV = tan(shot.fovDeg * .pi / 360) * frameMargin
-        let tanH = tan(shot.fovDeg * .pi / 360) * shot.aspect * frameMargin
-        guard abs(d.dot(q.right) / z) <= tanH + epsilon, abs(d.dot(q.up) / z) <= tanV + epsilon else { return false }
+        guard dist <= maxDistance + epsilon, inFrame(d, q: q, fovDeg: shot.fovDeg, aspect: shot.aspect, margin: frameMargin) else {
+            return false
+        }
         if let rule { return satisfies(rule, distance: dist, forward: q.forward, phoneHeight: shot.phoneHeight) }
         return true
+    }
+
+    /// カメラから見た向き d が、画面の中央の margin の割合に入るか（カメラの前にあるか）
+    static func inFrame(_ d: Vec3, q: Quat, fovDeg: Double, aspect: Double, margin: Double) -> Bool {
+        let z = d.dot(q.forward)
+        guard z > epsilon else { return false }
+        let tanV = tan(fovDeg * .pi / 360) * margin
+        let tanH = tan(fovDeg * .pi / 360) * aspect * margin
+        return abs(d.dot(q.right) / z) <= tanH + epsilon && abs(d.dot(q.up) / z) <= tanV + epsilon
+    }
+
+    /// 視線：その点が画面の中央（★30%）に入っているか
+    public static func isCentered(point: [Double], pose: PoseSample) -> Bool {
+        guard let p = Vec3(point), let cam = Vec3(pose.position), let q = Quat(pose.orientation) else { return false }
+        return inFrame(p - cam, q: q, fovDeg: pose.fovDeg, aspect: pose.aspect, margin: gazeCenter)
+    }
+
+    /// 視界の外：画面の中にない（カメラの後ろ、または画角の外）
+    public static func isOutOfView(point: [Double], pose: PoseSample) -> Bool {
+        guard let p = Vec3(point), let cam = Vec3(pose.position), let q = Quat(pose.orientation) else { return true }
+        return !inFrame(p - cam, q: q, fovDeg: pose.fovDeg, aspect: pose.aspect, margin: 1)
+    }
+
+    /// この方向を向いている：カメラの向きと、点への向きのずれが angle 以内
+    public static func isFacing(point: [Double], pose: PoseSample, angle: Double = PhotoMath.facingAngle) -> Bool {
+        guard let p = Vec3(point), let cam = Vec3(pose.position), let q = Quat(pose.orientation) else { return false }
+        return q.forward.angleDeg(to: p - cam) <= angle + epsilon
     }
 
     /// 見え方の条件（AR の判定と同じ考え方）
@@ -221,7 +526,7 @@ public enum PhotoMath {
 
     /// 視点（置き場所の transform）から撮られたか。distance・angle がなければ、そろう絵の値を使う。境目ちょうどはそろった
     public static func isFromViewpoint(_ place: Place, shot: PhotoShot, distance: Double? = nil, angle: Double? = nil) -> Bool {
-        guard place.transform.count == 16, let cam = Vec3(shot.position), let q = Quat(shot.orientation) else { return false }
+        guard place.transform.count == 16, let cam = Vec3(shot.position), let q = shot.lensOrientation else { return false }
         let maxDist = distance ?? place.align?.distance ?? AlignArt.defaultDistance
         let maxAngle = angle ?? place.align?.angleDeg ?? AlignArt.defaultAngleDeg
         let view = Vec3.position(of: place.transform)
@@ -372,6 +677,14 @@ struct Quat {
     }
 
     var forward: Vec3 { rotate(Vec3(0, 0, -1)) }
+
+    /// 回転をつなぐ（a のあとに、a の座標で b）
+    static func * (a: Quat, b: Quat) -> Quat {
+        Quat(a.w * b.x + a.x * b.w + a.y * b.z - a.z * b.y,
+             a.w * b.y - a.x * b.z + a.y * b.w + a.z * b.x,
+             a.w * b.z + a.x * b.y - a.y * b.x + a.z * b.w,
+             a.w * b.w - a.x * b.x - a.y * b.y - a.z * b.z)
+    }
     var right: Vec3 { rotate(Vec3(1, 0, 0)) }
     var up: Vec3 { rotate(Vec3(0, 1, 0)) }
 

@@ -12,6 +12,8 @@ enum EditRoute: Hashable {
     case placement(String?)
     /// そろう絵の設置（カメラ）。置き場所 ID を渡すと、そのそろう絵を直す
     case alignArt(String?)
+    /// 物を置く・ふるまいを決める（M8）。物 ID を渡すと、その物を直す
+    case thing(String?)
     case validation
     case courseInfo
     /// くわしい設定（置き場所の名前・アイテム・旗と数の記憶）
@@ -43,6 +45,7 @@ final class EditorModel {
 
     func newID(_ prefix: String) -> String {
         let used = Set(course.places.map(\.id) + course.items.map(\.id) + course.gimmicks.map(\.id) + course.turns.map(\.id)
+            + course.allThings.map(\.id)
             + course.turns.flatMap { $0.questions.map(\.id) } + [course.finale.id])
         var n = 1
         while used.contains("\(prefix)_\(n)") { n += 1 }
@@ -148,6 +151,116 @@ final class EditorModel {
         return id
     }
 
+    // MARK: 作っておいた仕掛けを取り込む
+
+    /// その仕掛けが「この謎」（作っておいた仕掛けの小問・大謎）を使っているか。使っていれば、取り込むときにどの謎か決める
+    static func usesQuestion(_ gimmickID: String, in library: Course) -> Bool {
+        guard let g = library.gimmick(gimmickID) else { return false }
+        let qids = Set(library.allQuestions.map(\.id))
+        var found = false
+        walkStrings(g) { if qids.contains($0) { found = true }; return $0 }
+        return found
+    }
+
+    /// 作っておいた仕掛けを、このコースに写す。使っている物・置き場所・持ち物・旗と数もいっしょに写し、
+    /// ID はこのコースで新しく付け直す。「この謎」は question に付け替える（★仮：置き場所は毎回新しく作り、部屋にはまだ置かない）
+    @discardableResult
+    func importGimmick(_ gimmickID: String, from library: Course, question: String?, copyImage: (String) -> Void) -> String? {
+        guard var g = library.gimmick(gimmickID) else { return nil }
+        var map: [String: String] = [:]
+        var newPlaces: [Place] = [], newThings: [Thing] = [], newItems: [ItemDef] = []
+        var usedIDs = Set<String>()
+        func fresh(_ prefix: String) -> String {
+            let base = Set(course.places.map(\.id) + course.items.map(\.id) + course.gimmicks.map(\.id) + course.turns.map(\.id)
+                + course.allThings.map(\.id) + course.allQuestions.map(\.id)).union(usedIDs)
+            var n = 1
+            while base.contains("\(prefix)_\(n)") { n += 1 }
+            usedIDs.insert("\(prefix)_\(n)")
+            return "\(prefix)_\(n)"
+        }
+        let qids = Set(library.allQuestions.map(\.id))
+        // 1 つの文字列を、このコースの ID に置き換える（必要なら中身も写す）
+        func remap(_ id: String) -> String {
+            if let m = map[id] { return m }
+            if qids.contains(id) { return question ?? id }
+            if let p = library.place(id) {
+                let nid = fresh("p")
+                map[id] = nid
+                var np = p
+                np.id = nid
+                np.transform = Place.identity
+                newPlaces.append(np)
+                return nid
+            }
+            if let t = library.thing(id) {
+                let nid = fresh("thing")
+                map[id] = nid
+                var nt = t
+                nt.id = nid
+                nt = Self.walkStrings(nt) { remap($0) }
+                nt.id = nid
+                if let img = nt.look.image { copyImage(img) }
+                newThings.append(nt)
+                return nid
+            }
+            if let item = library.item(id) {
+                // 同じ ID の持ち物（道具など）がコースにあれば、それを使う
+                if let same = course.item(id), same.name == item.name {
+                    map[id] = id
+                    return id
+                }
+                let nid = course.item(id) == nil ? id : fresh("item")
+                map[id] = nid
+                var ni = item
+                ni.id = nid
+                newItems.append(ni)
+                return nid
+            }
+            return id
+        }
+        g = Self.walkStrings(g) { remap($0) }
+        let gid = fresh("g")
+        g.id = gid
+        let flags = library.flags.filter { f in Self.contains(g, f) }
+        let counters = library.counters.filter { c in Self.contains(g, c) }
+        update { c in
+            c.places += newPlaces
+            c.items += newItems
+            if !newThings.isEmpty { c.things = (c.things ?? []) + newThings }
+            for f in flags where !c.flags.contains(f) { c.flags.append(f) }
+            for n in counters where !c.counters.contains(n) { c.counters.append(n) }
+            c.gimmicks.append(g)
+        }
+        return gid
+    }
+
+    private static func contains<T: Codable>(_ value: T, _ text: String) -> Bool {
+        var found = false
+        walkStrings(value) { if $0 == text { found = true }; return $0 }
+        return found
+    }
+
+    /// 値の中の文字列を、全部 change で置き換える（JSON にして戻す）
+    @discardableResult
+    static func walkStrings<T: Codable>(_ value: T, _ change: (String) -> String) -> T {
+        guard let data = try? JSONEncoder().encode(value),
+              let obj = try? JSONSerialization.jsonObject(with: data, options: [.fragmentsAllowed]) else { return value }
+        func walk(_ o: Any) -> Any {
+            if let s = o as? String { return change(s) }
+            if let a = o as? [Any] { return a.map(walk) }
+            if let d = o as? [String: Any] {
+                var r: [String: Any] = [:]
+                for (k, v) in d { r[k] = k == "kind" ? v : walk(v) }
+                return r
+            }
+            return o
+        }
+        let out = walk(obj)
+        guard let back = try? JSONSerialization.data(withJSONObject: out, options: [.fragmentsAllowed]),
+              let decoded = try? JSONDecoder().decode(T.self, from: back) else { return value }
+        return decoded
+    }
+
     @discardableResult
     func addPlace(label: String) -> String {
         let id = newID("p")
@@ -231,6 +344,7 @@ final class EditorModel {
         case .gimmick(let id): course.question(ofTemplate: id).map { $0.id == course.finale.id ? .finale : .question($0.id) } ?? .gimmick(id)
         case .place(let id): .placement(id)
         case .course, .item: nil
+        case .thing(let id): .thing(id)
         }
     }
 }

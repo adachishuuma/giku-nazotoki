@@ -125,6 +125,22 @@ final class PlayViewModel {
     var pendingTablePhoto: String?
     /// 撮っている途中（画像にしている間は、続けて押せない）
     private(set) var takingPhoto = false
+    /// 外カメ・内カメ（M8）。変えるときは setCameraSide を使う
+    private(set) var cameraSide: CameraSide = .back
+    /// 内カメ（映している間だけ動く）
+    @ObservationIgnored let frontCamera = FrontCamera()
+    /// 内カメに切り替えた瞬間の位置と向き（内カメの間は AR が止まるので、これで判定する ★仮）
+    @ObservationIgnored private var frontShot: PhotoShot?
+    /// 内カメを映しているか（画面の切り替えに使う）
+    private(set) var frontLive = false
+    /// 閉じ込めた・放したの表示（画面21）
+    var captureShow: CaptureShow?
+
+    struct CaptureShow: Equatable, Identifiable {
+        let id = UUID()
+        var thing: String
+        var released: Bool
+    }
 
     // 試しモード（AR が動かない端末・シミュレーター）
     var isTrial: Bool { !ar.isSupported }
@@ -146,7 +162,22 @@ final class PlayViewModel {
         engine = Engine(course: course)
         save = SaveFile(state: .initial(for: course, startedAt: Date()))
         let id = course.id
-        ar.alignImageLoader = { [weak store] name in store?.alignImage(id, name) }
+        ar.alignImageLoader = { [weak store] name in store?.image(id, name) }
+        ar.elapsedProvider = { [weak self] in self?.preciseElapsed ?? 0 }
+    }
+
+    /// 1 秒より細かい経過秒（物の動き・視線に使う）
+    var preciseElapsed: Double {
+        save.elapsed + (phase == .playing && sheet != .pause ? secondsSinceTick : 0)
+    }
+
+    /// 視線の判定と物の動きのために、スマホの向きを送るか（物か視線の部品があるときだけ）
+    private var needsPose: Bool {
+        if !course.allThings.isEmpty { return true }
+        return course.gimmicks.contains { g in
+            ["gazeStart", "gazeEnd", "unwatched"].contains(g.trigger.kind)
+                || g.conditions.contains { ["looking", "outOfView", "facing", "watchingScreen"].contains($0.kind) }
+        }
     }
 
     var hasSave: Bool { store.hasSave(course.id) }
@@ -261,7 +292,19 @@ final class PlayViewModel {
                 if tick % 10 == 0 { self.persist() }
             }
         }
+        // 視線（M8）：1 秒に ★5 回、スマホの位置と向きを送る
+        poseTask?.cancel()
+        guard needsPose else { return }
+        poseTask = Task { @MainActor [weak self] in
+            while !Task.isCancelled {
+                try? await Task.sleep(for: .milliseconds(200))
+                guard let self else { return }
+                guard self.phase == .playing, self.sheet != .pause, let pose = self.ar.currentPose() else { continue }
+                self.send(.pose(pose))
+            }
+        }
     }
+    @ObservationIgnored private var poseTask: Task<Void, Never>?
 
     /// 遊ぶ画面を閉じた（このあと、シートが閉じた知らせなどで遊びを再開しない）
     private(set) var stopped = false
@@ -269,6 +312,13 @@ final class PlayViewModel {
     func stop() {
         stopped = true
         clockTask?.cancel()
+        poseTask?.cancel()
+        if cameraSide == .front {
+            cameraSide = .back
+            frontLive = false
+            let cam = frontCamera
+            Task { await cam.stop() }
+        }
         alignTask?.cancel()
         bannerTask?.cancel()
         ar.eventsEnabled = false
@@ -282,22 +332,28 @@ final class PlayViewModel {
     func send(_ event: GameEvent, sensors: Sensors = Sensors()) {
         guard phase == .playing || phase == .timeUp || (phase == .aligning && event == .start) else { return }
         var s = sensors
-        s.elapsed = save.elapsed
+        s.elapsed = preciseElapsed
         if s.lookingAt == nil { s.lookingAt = isTrial ? trialLookingAt : ar.lookingAt }
         // 1. エンジンに渡す 2. 新しい状態に置き換える 3. 結果を反映する 4. 途中保存
         let result = engine.process(event, state: save.state, sensors: s)
+        // スマホの向き（1 秒に 5 回）は、何も起きなければ覚えるだけ（保存も描き直しもしない）
+        if case .pose = event, result.outputs.isEmpty {
+            save.state = result.state
+            return
+        }
         let before = Set(engine.availableQuestions(in: save.state).map(\.id))
+        let oldState = save.state
         save.state = result.state
         if engine.availableQuestions(in: save.state).contains(where: { !before.contains($0.id) }) { revealedAt = Date() }
         // 先に AR へ出してから、開く・きらきらなどの効果をかける（出てきた謎の光にも効くように）
         renderAR()
-        reflect(result.outputs)
+        reflect(result.outputs, before: oldState)
         if phase != .cleared { persist() }
         refreshAR()
     }
 
     /// 結果ごとの反映（play-screens.md 3 章の表）
-    private func reflect(_ outputs: [Output]) {
+    private func reflect(_ outputs: [Output], before old: GameState) {
         // 線は 2D で、すぐ出す（立体の線を伸ばす待ち時間はない）
         let lineDelay = outputs.contains { if case .action(.drawLines, _, _) = $0 { true } else { false } } ? 0.8 : 0.0
         for o in outputs {
@@ -349,6 +405,16 @@ final class PlayViewModel {
                         enqueueBanner("\(turn.title)へ")
                     } else {
                         enqueueBanner("大謎へ")
+                    }
+                case .capture:
+                    // 前は部屋にいて、今は写真の中にいる物
+                    if let t = course.allThings.first(where: { old.thing($0.id, in: course)?.capturedIn == nil && state.thing($0.id, in: course)?.capturedIn != nil }) {
+                        showCapture(t.id, released: false)
+                    }
+                case .release:
+                    // 前は写真の中にいて、今は部屋に戻った物
+                    if let t = course.allThings.first(where: { old.thing($0.id, in: course)?.capturedIn != nil && state.thing($0.id, in: course)?.capturedIn == nil }) {
+                        showCapture(t.id, released: true)
                     }
                 case .clear:
                     phase = .cleared
@@ -603,7 +669,42 @@ final class PlayViewModel {
     func exitCamera() {
         cameraMode = false
         zoom = 1
+        if cameraSide == .front { setCameraSide(.back) }
         refreshAR()
+    }
+
+    /// 外カメ・内カメを切り替える。内カメの間は AR を止めて内カメの映像を映す
+    func setCameraSide(_ side: CameraSide) {
+        guard side != cameraSide, !takingPhoto else { return }
+        if side == .front {
+            guard canUseFront, let shot = ar.currentShot() else {
+                enqueueBanner("ゆっくり動かしてから 切り替えてね")
+                return
+            }
+            frontShot = shot
+            cameraSide = .front
+            zoom = 1
+            ar.pauseForFrontCamera()
+            Task { @MainActor [weak self] in
+                guard let self else { return }
+                if await self.frontCamera.start() {
+                    self.frontLive = true
+                } else {
+                    self.enqueueBanner("内カメを使えませんでした")
+                    self.setCameraSide(.back)
+                }
+            }
+        } else {
+            cameraSide = .back
+            frontLive = false
+            frontShot = nil
+            Task { @MainActor [weak self] in
+                guard let self else { return }
+                await self.frontCamera.stop()
+                self.ar.resumeAfterFrontCamera()
+                self.enqueueBanner("位置を 合わせ直しています")
+            }
+        }
     }
 
     /// カメラのアップ（デジタルズーム。1〜5 倍 ★仮）
@@ -615,16 +716,31 @@ final class PlayViewModel {
     }
 
     /// シャッターを押せるか
-    var canShoot: Bool { !takingPhoto && (isTrial || ar.canTakePhoto) }
+    var canShoot: Bool { !takingPhoto && (isTrial || (cameraSide == .front ? frontLive : ar.canTakePhoto)) }
+
+    /// フィルムの残り（数が決まっているコースだけ）
+    var filmLeft: Int? { state.filmLeft(in: course) }
+
+    /// 内カメに切り替えられるか
+    var canUseFront: Bool { course.frontCameraEnabled && !isTrial }
 
     func shutter() {
         guard phase == .playing, canShoot else { return }
+        if let left = filmLeft, left <= 0 {
+            enqueueBanner("フィルムが もう ない")
+            UINotificationFeedbackGenerator().notificationOccurred(.error)
+            return
+        }
         if photos.count >= maxPhotos {
             askPhotoLimit = true
             return
         }
         if isTrial {
             trialPhoto()
+            return
+        }
+        if cameraSide == .front && canUseFront {
+            shootFront()
             return
         }
         guard var shot = ar.currentShot() else {
@@ -638,15 +754,88 @@ final class PlayViewModel {
         shutterFlash += 1
         AudioServicesPlaySystemSound(1108)
         UIImpactFeedbackGenerator(style: .light).impactOccurred()
+        shot.camera = .back
+        shot.watching = ar.watchingScreen
+        // 撮る瞬間だけ、写真に写る物を出す（写真だけの物）・画面だけの物を隠す
+        ar.captureSide = .back
         Task { @MainActor [weak self] in
+            try? await Task.sleep(for: .milliseconds(60))
             let image = await self?.ar.snapshot()
             guard let self else { return }
+            self.ar.captureSide = nil
             self.takingPhoto = false
             guard let image else {
                 self.enqueueBanner("写真を保存できませんでした")
                 return
             }
             self.record(shot, image: Self.cropCenter(image, zoom: zoom))
+        }
+    }
+
+    /// 内カメで撮る（作り方 A：AR を止めて内カメで撮り、再開する）
+    private func shootFront() {
+        guard frontLive, var shot = frontShot else { return }
+        shot.camera = .front
+        shot.watching = true  // 内カメで撮るときは画面を見ている
+        takingPhoto = true
+        shutterFlash += 1
+        AudioServicesPlaySystemSound(1108)
+        UIImpactFeedbackGenerator(style: .light).impactOccurred()
+        Task { @MainActor [weak self] in
+            guard let self else { return }
+            let raw = await self.frontCamera.capture()
+            self.takingPhoto = false
+            guard let raw else {
+                self.enqueueBanner("内カメで撮れませんでした")
+                return
+            }
+            shot.face = await FrontCamera.hasFace(raw)
+            let before = Set(self.photos.map(\.id))
+            self.send(.photo(shot))
+            guard let photo = self.photos.last, !before.contains(photo.id) else { return }
+            // 写っていた物を描き足す
+            let now = self.preciseElapsed
+            let things: [(look: ThingLook, behavior: ThingBehavior, size: Double, position: [Double])] = (photo.things ?? []).compactMap { id -> (look: ThingLook, behavior: ThingBehavior, size: Double, position: [Double])? in
+                guard let t = self.course.thing(id), let ts = self.state.thing(id, in: self.course),
+                      let pos = self.ar.thingWorldPosition(id, at: now) else { return nil }
+                return (t.look, ts.behavior, t.effectiveSize, pos)
+            }
+            let id = self.course.id
+            let image = FrontCamera.compose(raw, shot: shot, things: things, loader: { [weak store = self.store] name in store?.image(id, name) })
+            if !self.store.writePhoto(image, photo.id, for: self.course.id) {
+                self.enqueueBanner("写真を保存できませんでした")
+            }
+            self.enqueueBanner(photo.face == true ? "自撮りを のこした" : "写真に のこした")
+        }
+    }
+
+    /// 写真を開いた（大きく見た）ことをエンジンに知らせる
+    func openPhoto(_ id: String, zoomed: Bool) {
+        send(.openPhoto(id: id, zoomed: zoomed))
+    }
+
+    /// 写真を手に持つ（部屋の物に使う）
+    func holdPhoto(_ id: String) {
+        heldItem = id
+        sheet = nil
+        cameraMode = false
+        refreshAR()
+    }
+
+    /// 持っている物が写真か
+    func isPhoto(_ id: String?) -> Bool {
+        guard let id else { return false }
+        return state.allPhotos.contains { $0.id == id }
+    }
+
+    /// 閉じ込めた・放したの表示（画面21）
+    private func showCapture(_ thing: String, released: Bool) {
+        captureShow = CaptureShow(thing: thing, released: released)
+        UINotificationFeedbackGenerator().notificationOccurred(.success)
+        let shown = captureShow?.id
+        Task { @MainActor [weak self] in
+            try? await Task.sleep(for: .seconds(2.2))
+            if self?.captureShow?.id == shown { self?.captureShow = nil }
         }
     }
 
@@ -709,6 +898,8 @@ final class PlayViewModel {
     }
 
     func photoImage(_ id: String) -> UIImage? { store.photo(course.id, id) }
+    /// コースの画像（物の絵など）
+    func courseImage(_ name: String) -> UIImage? { store.image(course.id, name) }
 
     /// 写真の札（意味）を、画面に出す言葉にする
     func photoTags(_ photo: PhotoRecord) -> [String] {
@@ -798,6 +989,8 @@ final class PlayViewModel {
         guard let item = heldItem else { return }
         if let place = ar.place(at: point, radius: 80, now: engine.useTargets(of: item, in: state)) {
             use(on: place)
+        } else if let thing = ar.thingID(at: point) {
+            use(on: thing)
         } else {
             enqueueBanner("使いたい物を映してね")
         }

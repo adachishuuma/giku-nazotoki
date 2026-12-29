@@ -73,9 +73,9 @@ extension Course {
     public var toolsInUse: [ToolKind] {
         let used = Set(gimmicks.flatMap { g -> [String] in
             var ids: [String] = []
-            if case .use(let item, _) = g.trigger { ids.append(item) }
+            if case .use(let item, _, _) = g.trigger { ids.append(item) }
             if case .sequence(let steps, _)? = g.memory {
-                for case .use(let item, _) in steps { ids.append(item) }
+                for case .use(let item, _, _) in steps { ids.append(item) }
             }
             return ids
         })

@@ -284,6 +284,61 @@ final class CourseStore {
         return name
     }
 
+    // MARK: 作っておいた仕掛け（コースとは別に保存し、コースを作るときに取り込む）
+
+    /// 作っておいた仕掛けを入れておく、見えないコースの ID（コース一覧には出ない：course.json を作らないため）
+    static let libraryID = "_gimmick-library"
+
+    /// 作っておいた仕掛け（物・置き場所・持ち物もいっしょに入れておく）
+    func library() -> Course {
+        if let data = try? Data(contentsOf: file(Self.libraryID, "library.json")), let c = try? CourseIO.decodeCourse(data) {
+            return c
+        }
+        var c = Self.newCourse(id: Self.libraryID)
+        c.title = "作っておいた仕掛け"
+        c.turns[0].questions[0].title = "この謎（取り込むときに決める）"
+        c.finale.title = "大謎"
+        return c
+    }
+
+    func saveLibrary(_ course: Course) {
+        try? FileManager.default.createDirectory(at: folder(Self.libraryID), withIntermediateDirectories: true)
+        try? CourseIO.encode(course).write(to: file(Self.libraryID, "library.json"), options: .atomic)
+    }
+
+    /// 画像を、あるコースから別のコースへ写す（作っておいた物を取り込むとき）
+    func copyImage(_ name: String, from source: String, to target: String) {
+        let src = imageURL(source, name), dst = imageURL(target, name)
+        guard FileManager.default.fileExists(atPath: src.path), !FileManager.default.fileExists(atPath: dst.path) else { return }
+        try? FileManager.default.createDirectory(at: dst.deletingLastPathComponent(), withIntermediateDirectories: true)
+        try? FileManager.default.copyItem(at: src, to: dst)
+    }
+
+    // MARK: 作る人の画像（物の絵など。M8。M7 の align フォルダの画像も読む）
+
+    private func imageURL(_ id: String, _ name: String) -> URL {
+        folder(id).appendingPathComponent("images", isDirectory: true).appendingPathComponent(name)
+    }
+
+    func image(_ id: String, _ name: String) -> UIImage? {
+        (try? Data(contentsOf: imageURL(id, name))).flatMap(UIImage.init(data:)) ?? alignImage(id, name)
+    }
+
+    /// 作る人の画像を保存して、その名前を返す（長い辺を 1024 に）
+    func writeImage(_ image: UIImage, prefix: String, for id: String) -> String? {
+        let scale = min(1, 1024 / max(image.size.width, image.size.height))
+        let size = CGSize(width: image.size.width * scale, height: image.size.height * scale)
+        let format = UIGraphicsImageRendererFormat()
+        format.scale = 1
+        let small = UIGraphicsImageRenderer(size: size, format: format).image { _ in image.draw(in: CGRect(origin: .zero, size: size)) }
+        guard let data = small.pngData() else { return nil }
+        let name = "\(prefix)-\(UUID().uuidString.prefix(8).lowercased()).png"
+        let url = imageURL(id, name)
+        guard (try? FileManager.default.createDirectory(at: url.deletingLastPathComponent(), withIntermediateDirectories: true)) != nil,
+              (try? data.write(to: url, options: .atomic)) != nil else { return nil }
+        return name
+    }
+
     /// 新しいコースのひな形
     static func newCourse(id: String = "course-\(UUID().uuidString.prefix(8).lowercased())") -> Course {
         let q = Question(id: "q_1", title: "小問1", prompt: Prompt(text: "問題を書いてね"), answers: ["こたえ"], hints: ["ヒント1"])

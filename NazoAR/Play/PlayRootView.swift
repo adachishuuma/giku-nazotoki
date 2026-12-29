@@ -96,7 +96,17 @@ struct PlayRootView: View {
                     .ignoresSafeArea()
                     // カメラのアップ：画面の真ん中を大きく見せる（撮る写真も同じ範囲になる）
                     .scaleEffect(vm.cameraMode ? vm.zoom : 1)
-                if vm.cameraMode {
+                if vm.cameraMode && vm.cameraSide == .front {
+                    // 内カメ：AR を止めて内カメの映像を映す（鏡のように見せる）
+                    Group {
+                        if vm.frontLive {
+                            FrontCameraPreview(session: vm.frontCamera.session)
+                        } else {
+                            Color.black
+                        }
+                    }
+                    .ignoresSafeArea()
+                } else if vm.cameraMode {
                     // 2 本指で広げる・つまむとアップ・もどす（カメラモードでは部屋の物は反応しないので、上にかぶせてよい）
                     ZoomPinchLayer(vm: vm)
                 }
@@ -153,6 +163,11 @@ struct PlayRootView: View {
                 // 画面20 そろった瞬間
                 if let id = vm.alignedPhoto {
                     AlignedOverlay(vm: vm, photoID: id)
+                }
+                // 画面21 閉じ込めた・放した
+                if let show = vm.captureShow {
+                    CaptureOverlay(vm: vm, show: show)
+                        .transition(.opacity)
                 }
             }
         }
@@ -260,7 +275,8 @@ struct HeldItemBar: View {
     @State private var drag: CGSize = .zero
 
     var body: some View {
-        let item = vm.heldItem.flatMap { vm.course.item($0) }
+        let photo = vm.isPhoto(vm.heldItem)
+        let item = photo ? ItemDef(id: vm.heldItem ?? "", name: "写真", icon: "🖼️") : vm.heldItem.flatMap { vm.course.item($0) }
         VStack(alignment: .trailing, spacing: 10) {
             if vm.penMode {
                 // 空中ペンは、画面に指で描く。ドラッグして使う絵は出さない

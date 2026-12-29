@@ -89,6 +89,18 @@ public enum FieldType: Sendable, Equatable {
     case slots
     /// 置き場所を順にタップ（記憶 sequence を簡単に作る）
     case tapSteps
+    /// 物（M8）
+    case thing
+    /// 置き場所か物（視線の対象。M8）
+    case placeOrThing
+    /// 写っている物（置き場所と物から複数。M8）
+    case shows
+    /// 写真の絞り込み（M8）
+    case photoFilter
+    /// 写真の絞り込みの列（合わせる台。M8）
+    case photoFilters
+    /// あらかじめ撮った写真（M8）
+    case preset
 
     public struct Choice: Sendable, Equatable, Hashable {
         public var value: String
@@ -157,7 +169,12 @@ public struct PartSpec: Sendable, Equatable, Identifiable {
             case .places, .items: o[f.key] = .array([])
             case .what: o[f.key] = .object(["model": .string("box")])
             case .slots: o[f.key] = .object([:])
-            case .tapSteps: o[f.key] = .array([])
+            case .tapSteps, .shows, .photoFilters: o[f.key] = .array([])
+            case .thing: o[f.key] = course.allThings.first.map { .string($0.id) } ?? .string("")
+            case .placeOrThing:
+                o[f.key] = (course.allThings.first?.id ?? course.places.first?.id).map { .string($0) } ?? .string("")
+            case .photoFilter: o[f.key] = .object([:])
+            case .preset: o[f.key] = course.presetPhotos?.first.map { .string($0.id) } ?? .string("")
             }
         }
         return o
@@ -180,6 +197,10 @@ public enum PartCatalog {
         .init("box", "箱"), .init("envelope", "封筒"), .init("key", "鍵"), .init("card", "カード"), .init("chest", "宝箱"),
         .init("dusty", "ほこりをかぶった宝"), .init("switch", "あかりのスイッチ"),
     ]
+    static let visibilities: [FieldType.Choice] = ThingVisibility.allCases.map { .init($0.rawValue, $0.label) }
+    static let motions: [FieldType.Choice] = ThingMotion.allCases.map { .init($0.rawValue, $0.label) }
+    static let facings: [FieldType.Choice] = ThingFacing.allCases.map { .init($0.rawValue, $0.label) }
+    static let moveTargets: [FieldType.Choice] = MoveTarget.allCases.map { .init($0.rawValue, $0.label) }
 
     public static let triggers: [PartSpec] = [
         PartSpec(.trigger, "start", "ゲームが始まった", "位置合わせが終わって遊び始めたとき"),
@@ -196,12 +217,20 @@ public enum PartCatalog {
                  [PartField("target", "物", .place), PartField("shape", "形", .text)]),
         PartSpec(.trigger, "shake", "スマホを振った", "スマホを振ったとき"),
         PartSpec(.trigger, "tilt", "スマホを傾けた", "スマホを決めた向きに傾けた・裏返したとき", [PartField("direction", "向き", .choice(tilt))]),
-        PartSpec(.trigger, "combine", "持ち物を合わせた", "合わせる台で持ち物を合わせたとき（写真の条件は JSON で書く ★仮）",
-                 [PartField("items", "アイテム", .items), PartField("ordered", "順番も見る", .bool)]),
-        PartSpec(.trigger, "use", "持ち物を物に使った", "持ち物を部屋の物へドラッグしたとき",
-                 [PartField("item", "アイテム", .item), PartField("target", "物", .place)]),
-        PartSpec(.trigger, "photo", "写真を撮った", "カメラで撮ったとき。物を選べば、それが全部写っていたときだけ",
-                 [PartField("targets", "写っている物", .places, optional: true)]),
+        PartSpec(.trigger, "combine", "持ち物を合わせた", "合わせる台で持ち物（写真も）を合わせたとき",
+                 [PartField("items", "アイテム", .items), PartField("ordered", "順番も見る", .bool),
+                  PartField("photos", "写真の条件", .photoFilters, optional: true)]),
+        PartSpec(.trigger, "use", "持ち物を物に使った", "持ち物（写真も）を部屋の物へドラッグしたとき。写真を選べば、合う写真を使ったとき",
+                 [PartField("item", "アイテム", .item, optional: true), PartField("target", "物", .placeOrThing),
+                  PartField("photo", "使う写真", .photoFilter, optional: true)]),
+        PartSpec(.trigger, "photo", "写真を撮った", "カメラで撮ったとき。何が写った・どこから・どのカメラ などで絞り込める",
+                 [PartField("targets", "写っている物", .shows, optional: true), PartField("filter", "絞り込み", .photoFilter, optional: true)]),
+        PartSpec(.trigger, "photoOpened", "写真を開いた", "写真の一覧で写真を開いた（拡大した）とき",
+                 [PartField("filter", "どの写真", .photoFilter, optional: true), PartField("zoomed", "拡大したとき", .bool, optional: true)]),
+        PartSpec(.trigger, "gazeStart", "見た瞬間", "物・置き場所を画面の真ん中でとらえた瞬間", [PartField("target", "物", .placeOrThing)]),
+        PartSpec(.trigger, "gazeEnd", "目をそらした瞬間", "見ていた物・置き場所から目をそらした瞬間", [PartField("target", "物", .placeOrThing)]),
+        PartSpec(.trigger, "unwatched", "〇秒見ていない", "物・置き場所を決めた秒だけ見ていないとき（続けて見ないと、その秒ごとに起きる。見ると数え直す）",
+                 [PartField("target", "物", .placeOrThing), PartField("seconds", "秒", .number(0.5...600))]),
         PartSpec(.trigger, "aligned", "そろう絵がそろった", "そろう絵を、視点から撮ってそろえたとき", [PartField("art", "そろう絵", .place)]),
         PartSpec(.trigger, "answer", "答えを入力した", "謎カードに答えを入れたとき（正解・まちがいで分けられる）",
                  [PartField("question", "小問", .questionOrTurn), PartField("correct", "正解のときだけ", .bool, optional: true)]),
@@ -226,7 +255,14 @@ public enum PartCatalog {
         PartSpec(.condition, "inTurn", "このターンの間", "決めたターンを遊んでいる間", [PartField("turn", "ターン", .turn)]),
         PartSpec(.condition, "elapsed", "始めてからの時間", "遊び始めてからの秒を比べる",
                  [PartField("op", "比べ方", .choice(compare)), PartField("seconds", "秒", .number(0.5...600))]),
-        PartSpec(.condition, "hasPhoto", "写真を持っている", "決めた物が全部写った写真を持っているとき", [PartField("targets", "写っている物", .places)]),
+        PartSpec(.condition, "hasPhoto", "こんな写真を持っている", "絞り込みに合う写真を持っているとき",
+                 [PartField("targets", "写っている物", .shows), PartField("filter", "絞り込み", .photoFilter, optional: true)]),
+        PartSpec(.condition, "looking", "見ている", "今その物・置き場所を画面の真ん中で見ているとき", [PartField("target", "物", .placeOrThing)]),
+        PartSpec(.condition, "outOfView", "視界の外", "今その物・置き場所が画面に入っていないとき（背を向けている）", [PartField("target", "物", .placeOrThing)]),
+        PartSpec(.condition, "facing", "この方向を向いている", "今その物・置き場所の方向を向いているとき",
+                 [PartField("target", "物", .placeOrThing), PartField("angle", "ずれ（°）", .number(5...90), optional: true)]),
+        PartSpec(.condition, "watchingScreen", "画面を見ている", "遊ぶ人が画面を見ているとき（顔の向きが取れる機種だけ。ほかの機種では動きません）",
+                 [PartField("value", "見ている", .bool)]),
         PartSpec(.condition, "fromViewpoint", "視点から撮った", "今撮った写真が、そろう絵の視点から撮られたとき",
                  [PartField("art", "そろう絵", .place), PartField("distance", "距離のずれ（m）", .number(0.1...1), optional: true),
                   PartField("angle", "向きのずれ（°）", .number(3...30), optional: true)]),
@@ -267,6 +303,24 @@ public enum PartCatalog {
         PartSpec(.action, "drawLines", "光る線でつなぐ", "置き場所を光る線でつなぐ",
                  [PartField("places", "場所", .places), PartField("close", "最後と最初もつなぐ", .bool)]),
         PartSpec(.action, "tagPhoto", "写真に意味を付ける", "撮った（そろった）写真に言葉を付ける。ほかのできごとなら最後の写真", [PartField("tag", "意味", .text)]),
+        PartSpec(.action, "setVisibility", "写り方を変える", "物の写り方（画面だけ・写真だけ・内カメだけ など）を変える。「部屋にいない」で消える",
+                 [PartField("thing", "物", .thing), PartField("visibility", "写り方", .choice(visibilities))]),
+        PartSpec(.action, "moveThing", "物を動かす", "物を別の場所へ・決めた道を・遊ぶ人に近づける・離す",
+                 [PartField("thing", "物", .thing), PartField("to", "どこへ", .choice(moveTargets)), PartField("places", "置き場所", .places, optional: true),
+                  PartField("distance", "進む距離（m）", .number(0.1...10), optional: true), PartField("speed", "速さ（m/秒）", .number(0...3), optional: true),
+                  PartField("loop", "繰り返す", .bool, optional: true)]),
+        PartSpec(.action, "faceThing", "物の向きを変える", "物を遊ぶ人の方・ある置き場所の方へ向ける",
+                 [PartField("thing", "物", .thing), PartField("facing", "向き", .choice(facings)), PartField("place", "向く置き場所", .place, optional: true)]),
+        PartSpec(.action, "setMotion", "物の動き方を変える", "浮く・揺れる・点滅する・回る",
+                 [PartField("thing", "物", .thing), PartField("motion", "動き方", .choice(motions))]),
+        PartSpec(.action, "speak", "物がしゃべる", "物に吹き出しを出す（空にすると消す）", [PartField("thing", "物", .thing), PartField("text", "文", .text)]),
+        PartSpec(.action, "holdThing", "物に持たせる", "物にアイテムや札を持たせる（両方空で手放す）",
+                 [PartField("thing", "物", .thing), PartField("item", "アイテム", .item, optional: true), PartField("text", "札の文字", .text, optional: true)]),
+        PartSpec(.action, "capture", "写真に閉じ込める", "今撮った写真に写っていた物が、部屋から消えて写真の中に入る",
+                 [PartField("thing", "物（空なら写った物全部）", .thing, optional: true)]),
+        PartSpec(.action, "release", "写真から放す", "使った写真に閉じ込めた物が、その場所に出てくる",
+                 [PartField("place", "出す場所（空なら使った相手）", .place, optional: true)]),
+        PartSpec(.action, "givePhoto", "写真を渡す", "あらかじめ撮った写真を遊ぶ人に渡す", [PartField("preset", "写真", .preset)]),
         PartSpec(.action, "nextTurn", "次のターンへ", "次のターンへ進む"),
         PartSpec(.action, "clear", "脱出成功", "ゲームクリア"),
     ]
@@ -297,7 +351,16 @@ public enum PartCatalog {
 
     static func describe(_ v: JSONValue, _ t: FieldType, _ course: Course) -> String {
         func label(_ id: String) -> String {
-            course.place(id)?.label ?? course.item(id)?.name ?? course.question(id)?.title ?? course.turn(id)?.title ?? id
+            course.place(id)?.label ?? course.thing(id)?.label ?? course.item(id)?.name ?? course.question(id)?.title
+                ?? course.turn(id)?.title ?? course.presetPhoto(id)?.label ?? id
+        }
+        if case .photoFilter = t, let f = try? JSONValue.build(PhotoFilter.self, from: v.object ?? [:]) {
+            return f.isEmpty ? "" : f.summary(course: course)
+        }
+        if case .photoFilters = t, let list = v.array {
+            return list.compactMap { x -> String? in
+                (try? JSONDecoder().decode(PhotoFilter.self, from: JSONEncoder().encode(x)))?.summary(course: course)
+            }.joined(separator: " ＋ ")
         }
         switch v {
         case .string(let s):

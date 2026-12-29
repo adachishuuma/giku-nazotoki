@@ -130,7 +130,7 @@ extension Course {
         case .tap:
             // 前の版の「まっくらな部屋」（スイッチをタップ）も、タップで出る宝箱として読む（真っ暗な部屋はなくした：2026-12-29）
             style = .chest
-        case .use(let item, _):
+        case .use(let item, _, _):
             if item.hasPrefix("tool:") {
                 // なくした道具（前の版の虫眼鏡など）は、ひな形として読まない
                 guard let tool = ToolKind(itemID: item), let s = RevealStyle(rawValue: tool.rawValue) else { return nil }

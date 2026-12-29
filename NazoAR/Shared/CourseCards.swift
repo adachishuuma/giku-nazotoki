@@ -4,6 +4,7 @@ import SwiftUI
 /// コース一覧の一番上：どうやって遊ぶかの 3 ステップと、新しく作るボタン
 struct HowToCard: View {
     var onMake: () -> Void
+    var onLibrary: () -> Void = {}
 
     var body: some View {
         VStack(alignment: .leading, spacing: 14) {
@@ -15,6 +16,12 @@ struct HowToCard: View {
                 arrow
                 step("door.left.hand.open", "脱出！", "最後の謎を\n解いたらクリア")
             }
+            Button(action: onLibrary) {
+                Label("仕掛けをつくる", systemImage: "gearshape.2.fill")
+                    .frame(maxWidth: .infinity, minHeight: PlayStyle.minTap)
+            }
+            .buttonStyle(.bordered)
+            .tint(PlayStyle.goldText)
             Button(action: onMake) {
                 Label("新しいコースを作る", systemImage: "plus.circle.fill")
             }

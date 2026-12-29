@@ -24,7 +24,18 @@ public enum Event: Equatable, Sendable {
     case deletePhoto(id: String)
     /// そろう絵がそろった（エンジンが撮った写真から起こす）。art はそろう絵の置き場所
     case aligned(art: String)
+    /// 持ち物を部屋の物へ使った。item は写真 ID でもよい（M8）
     case use(item: String, target: String)
+    /// AR の画面を見ている間のスマホの位置と向き（M8。1 秒に ★5 回）
+    case pose(PoseSample)
+    /// 写真の一覧で写真を開いた・拡大した（M8）
+    case openPhoto(id: String, zoomed: Bool)
+    /// 物・置き場所を見た瞬間（エンジンが pose から起こす。M8）
+    case gazeStart(target: String)
+    /// 見ていた物・置き場所から目をそらした瞬間（エンジンが pose から起こす。M8）
+    case gazeEnd(target: String)
+    /// 物・置き場所を見ていない時間が from 秒から to 秒になった（エンジンが pose から起こす。M8）
+    case unwatched(target: String, from: Double, to: Double)
     /// 答えを入力した。id は小問・ターン・大謎のどれか
     case answer(id: String, text: String)
     /// ヒントを見た（記録だけ。仕掛けは動かない）
@@ -50,6 +61,11 @@ public enum Event: Equatable, Sendable {
         case .deletePhoto: "deletePhoto"
         case .aligned: "aligned"
         case .use: "use"
+        case .pose: "pose"
+        case .openPhoto: "openPhoto"
+        case .gazeStart: "gazeStart"
+        case .gazeEnd: "gazeEnd"
+        case .unwatched: "unwatched"
         case .answer: "answer"
         case .hintUsed: "hintUsed"
         case .solved: "solved"
@@ -62,7 +78,8 @@ public enum Event: Equatable, Sendable {
     public var target: String? {
         switch self {
         case .tap(let t), .lookAt(let t, _), .approach(let t, _), .peek(let t),
-             .rub(let t, _), .pinch(let t), .trace(let t, _), .use(_, let t):
+             .rub(let t, _), .pinch(let t), .trace(let t, _), .use(_, let t),
+             .gazeStart(let t), .gazeEnd(let t), .unwatched(let t, _, _):
             t
         case .answer(let id, _):
             id
@@ -82,9 +99,12 @@ public struct Sensors: Equatable, Sendable {
     public var phoneHeight: Double?
     /// 遊び始めてからの秒（一時停止は除く）
     public var elapsed: Double?
+    /// 詰みのチェック用：視線の条件（見ている・視界の外・この方向）を満たしたとみなす
+    public var assumeGaze: Bool
 
     public init(lookingAt: String? = nil, distances: [String: Double] = [:],
-                phoneHeight: Double? = nil, elapsed: Double? = nil) {
+                phoneHeight: Double? = nil, elapsed: Double? = nil, assumeGaze: Bool = false) {
+        self.assumeGaze = assumeGaze
         self.lookingAt = lookingAt
         self.distances = distances
         self.phoneHeight = phoneHeight

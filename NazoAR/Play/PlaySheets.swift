@@ -365,7 +365,9 @@ struct InventorySheet: View {
     }
 
     var body: some View {
-        let items = vm.state.inventory
+        // 写真も持ち物に入っているが、持ち物の一覧には出さない（写真タブで見る）
+        let photoIDs = Set(vm.photos.map(\.id))
+        let items = vm.state.inventory.filter { !photoIDs.contains($0) }
         ScrollView {
             VStack(alignment: .leading, spacing: 16) {
                 HStack {

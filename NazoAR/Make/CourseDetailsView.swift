@@ -77,6 +77,28 @@ struct CourseDetailsView: View {
             } footer: {
                 Text("「3 回たたいた」のように、回数を仕掛けが覚えておくもの。")
             }
+
+            Section {
+                let cam = model.course.camera ?? CameraSettings()
+                Toggle("フィルムの枚数を決める", isOn: Binding(
+                    get: { cam.film != nil },
+                    set: { on in model.update { c in var s = c.camera ?? CameraSettings(); s.film = on ? 20 : nil; c.camera = s } }))
+                if let film = cam.film {
+                    Stepper("フィルム：\(film) 枚", value: Binding(
+                        get: { film }, set: { v in model.update { c in var s = c.camera ?? CameraSettings(); s.film = v; c.camera = s } }), in: 1...99)
+                }
+                Toggle("内カメで撮れる", isOn: Binding(
+                    get: { cam.front ?? true },
+                    set: { on in model.update { c in var s = c.camera ?? CameraSettings(); s.front = on; c.camera = s } }))
+                Stepper("写る距離：\(String(format: "%.1f", cam.photoDistance ?? PhotoMath.maxDistance))m", value: Binding(
+                    get: { cam.photoDistance ?? PhotoMath.maxDistance },
+                    set: { v in model.update { c in var s = c.camera ?? CameraSettings(); s.photoDistance = v; c.camera = s } }),
+                        in: 0.5...10, step: 0.5)
+            } header: {
+                Text("カメラ")
+            } footer: {
+                Text("フィルムを決めないと無制限（写真は 30 枚まで残せる）。写真を消してもフィルムは戻りません。")
+            }
         }
         .navigationTitle("くわしい設定")
         .navigationBarTitleDisplayMode(.inline)

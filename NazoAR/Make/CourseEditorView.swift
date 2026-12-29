@@ -32,6 +32,7 @@ struct EditDestination: View {
         case .gimmick(let id): GimmickEditView(model: model, gimmickID: id)
         case .placement(let id): PlacementView(model: model, focus: id)
         case .alignArt(let id): AlignSetupView(model: model, placeID: id)
+        case .thing(let id): ThingEditView(model: model, thingID: id)
         case .validation: ValidationView(model: model)
         case .courseInfo: CourseInfoView(model: model)
         case .details: CourseDetailsView(model: model)
@@ -56,6 +57,8 @@ struct CourseEditorView: View {
     /// 消してよいか聞いているターン（中の小問も消えるので、必ず聞く）
     @State private var deletingTurn: Turn?
     @State private var deletingGimmick: Gimmick?
+    /// 作っておいた仕掛けから選んでいる
+    @State private var pickingGimmick = false
 
     var body: some View {
         List {
@@ -73,6 +76,7 @@ struct CourseEditorView: View {
             }
         }
         .environment(\.editMode, $editMode)
+        .sheet(isPresented: $pickingGimmick) { GimmickPickerSheet(model: model) }
         .navigationTitle("コースを直す")
         .navigationBarTitleDisplayMode(.inline)
         .toolbar {
@@ -223,6 +227,16 @@ struct CourseEditorView: View {
                 EditorRow(icon: "camera.viewfinder", color: PlayStyle.gold, title: "そろう絵を置く（カメラ）",
                           detail: "決めた場所から撮ったときだけ、散らばった破片が 1 枚の絵になる")
             }
+            ForEach(model.course.allThings) { t in
+                NavigationLink(value: EditRoute.thing(t.id)) {
+                    EditorRow(icon: "figure.wave", color: .purple, title: "物：\(t.label)",
+                              detail: "\(model.course.place(t.place)?.label ?? "置き場所なし")・\(t.behavior.effectiveVisibility.label)")
+                }
+            }
+            NavigationLink(value: EditRoute.thing(nil)) {
+                EditorRow(icon: "figure.wave", color: .purple, title: "物を置く",
+                          detail: "幽霊・猫・矢印など。写り方・動き・しゃべるを決められる")
+            }
         }
     }
 
@@ -277,6 +291,7 @@ struct CourseEditorView: View {
             }
             .onDelete { idx in deletingGimmick = idx.first.map { handMade[$0] } }
             Button { model.addGimmick() } label: { Label("仕掛けを自分で組み立てる", systemImage: "plus.circle.fill") }
+            Button { pickingGimmick = true } label: { Label("作っておいた仕掛けから選ぶ", systemImage: "tray.and.arrow.down.fill") }
         } header: {
             Text("仕掛け")
         } footer: {

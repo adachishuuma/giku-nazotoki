@@ -250,45 +250,96 @@ struct CameraEngineTests {
 
 @Suite("見本 2「写真に残された手がかり」")
 struct CameraSampleTests {
-    @Test("通しで遊んでクリアできる")
+    @Test("通しで遊んでクリアできる（M8：猫・地図・そろう絵・人見知りの文字・蝶・人形）")
     func playThrough() throws {
         let c = try CourseIO.loadCameraSample()
         var p = Player(c)
         p.send(.start, Sensors(elapsed: 0))
         #expect(p.state.has(cameraItemID))
 
-        // 2. スイッチ → 壁に「7」（3 秒で消える）→ 壁を撮る
-        p.send(.tap(target: "p_switch"), Sensors(elapsed: 5))
-        #expect(p.lastActions.contains(.showText(text: "7", place: "p_wall", style: .glow, seconds: 3)))
-        p.send(.photo(shot(from: [-1.8, 1.3, -1.5], to: [-1.8, 1.3, -2.5])), Sensors(elapsed: 6))
-        #expect(p.state.allPhotos.last?.places == ["p_wall"])
+        // 1. 猫は動いている：5 秒後は真ん中（x=0）にいる。はじめの所を撮っても写らない
+        p.send(.photo(shot(from: [-1.5, 1.0, 0], to: [-1.5, 0.15, -1.5])), Sensors(elapsed: 5))
+        #expect(p.state.allPhotos.last?.things?.contains("t_cat") != true)
+        p.send(.photo(shot(from: [0, 1.0, 0], to: [0, 0.15, -1.5])), Sensors(elapsed: 5))
+        let cat = try #require(p.state.allPhotos.last)
+        #expect(cat.things?.contains("t_cat") == true)
+        #expect(p.state.has(cat.id))
+        p.send(.openPhoto(id: cat.id, zoomed: true), Sensors(elapsed: 6))
+        #expect(p.lastActions.contains { if case .message = $0 { true } else { false } })
         p.send(.answer(id: "q_1", text: "なな"))
         #expect(p.state.isSolved("q_1"))
 
-        // 3. 地図の左 → 右を撮って、逆の順で合わせても何も起きない。左 → 右なら地図
-        p.send(.photo(shot(from: [-0.3, 1.2, -0.3], to: [-0.3, 0.75, -1])))
+        // 2. 地図の左 → 右
+        p.send(.photo(shot(from: [-0.3, 1.2, -0.3], to: [-0.3, 0.75, -1])), Sensors(elapsed: 7))
         let left = try #require(p.state.allPhotos.last)
-        #expect(left.places.contains("p_map_l"))
-        p.send(.photo(shot(from: [2.6, 1.6, -1.8], to: [2.6, 1.9, -2.8])))
+        p.send(.photo(shot(from: [2.6, 1.6, -1.8], to: [2.6, 1.9, -2.8])), Sensors(elapsed: 8))
         let right = try #require(p.state.allPhotos.last)
-        #expect(right.places.contains("p_map_r"))
         p.send(.combine(items: [], photos: [right.id, left.id]))
         #expect(!p.state.has("i_map"))
         p.send(.combine(items: [], photos: [left.id, right.id]))
         #expect(p.state.has("i_map") && p.state.isSolved("q_2"))
 
-        // 4. 視点から 0.31m ずれる・11° 傾くとそろわない。視点ちょうどならそろう
-        p.send(.photo(shot(at: [1.81, 1.3, -1], yaw: 0)))
-        p.send(.photo(shot(at: [1.5, 1.3, -1], yaw: -11)))
+        // 3. そろう絵
+        p.send(.photo(shot(at: [1.81, 1.3, -1], yaw: 0)), Sensors(elapsed: 9))
+        p.send(.photo(shot(at: [1.5, 1.3, -1], yaw: -11)), Sensors(elapsed: 9))
         #expect(!p.state.isSolved("q_3"))
-        p.send(.photo(shot(at: [1.5, 1.3, -1], yaw: 0)))
+        p.send(.photo(shot(at: [1.5, 1.3, -1], yaw: 0)), Sensors(elapsed: 9))
         #expect(p.state.isSolved("q_3"))
-        #expect(p.state.allPhotos.last?.tags.contains("答えの印") == true)
-
-        // 5. ひなた → まど
         p.send(.answer(id: "t1", text: "ひなた"))
+        #expect(p.state.currentTurn == "t2")
+
+        // 4. 人見知りの文字：外カメでは写らない。窓に背を向けて内カメで撮ると写る
+        p.send(.photo(shot(from: [-1.8, 1.3, -1.5], to: [-1.8, 1.3, -2.8])), Sensors(elapsed: 10))
+        #expect(p.state.allPhotos.last?.things?.contains("t_shy") != true)
+        #expect(!p.state.isSolved("q_4"))
+        var selfie = shot(at: [-1.8, 1.3, -1.5], yaw: 180)
+        selfie.camera = .front
+        p.send(.photo(selfie), Sensors(elapsed: 10))
+        #expect(p.state.allPhotos.last?.things?.contains("t_shy") == true)
+        #expect(p.state.isSolved("q_4"))
+
+        // 5. 蝶を撮ると写真に閉じ込められ、同じ所を撮っても写らない。花びんに使うと出てくる
+        let fly = try #require(p.state.thingPosition("t_butterfly", in: c, at: 30))
+        p.send(.photo(shot(from: [fly[0], fly[1], fly[2] + 1.2], to: fly)), Sensors(elapsed: 30))
+        let trap = try #require(p.state.allPhotos.last)
+        #expect(trap.things?.contains("t_butterfly") == true)
+        #expect(p.state.thing("t_butterfly", in: c)?.capturedIn == trap.id)
+        #expect(p.state.captured?[trap.id] == ["t_butterfly"])
+        p.send(.photo(shot(from: [fly[0], fly[1], fly[2] + 1.2], to: fly)), Sensors(elapsed: 30))
+        #expect(p.state.allPhotos.last?.things?.contains("t_butterfly") != true)
+        p.send(.use(item: trap.id, target: "p_flower"), Sensors(elapsed: 31))
+        let butterfly = try #require(p.state.thing("t_butterfly", in: c))
+        #expect(butterfly.capturedIn == nil && butterfly.place == "p_flower" && butterfly.behavior.speech == "みつを ありがとう")
+        #expect(p.state.isSolved("q_5"))
+
+        // 6. 人形：見ていない 3 秒ごとに近づく。見ると数え直す。4 回目でドアに着いて「かべ」
+        func away(_ t: Double) { p.send(.pose(PoseSample(position: [0, 1.3, 0], orientation: Quat.yaw(0).array)), Sensors(elapsed: t)) }
+        func lookDoll(_ t: Double) {
+            let d = p.state.thingPosition("t_doll", in: c, at: t)!
+            let from = [d[0], d[1] + 0.5, d[2] - 1.5]
+            p.send(.pose(PoseSample(position: from, orientation: Quat.looking(Vec3(d)! - Vec3(from)!).array)), Sensors(elapsed: t))
+        }
+        away(40)
+        away(43)
+        #expect(p.state.counters["c_doll"] == 1)
+        lookDoll(43.5)
+        lookDoll(43.9)
+        #expect(p.state.gaze?["t_doll"]?.looking == true)
+        away(44)
+        away(46)
+        #expect(p.state.counters["c_doll"] == 1)
+        away(47)
+        #expect(p.state.counters["c_doll"] == 2)
+        away(50)
+        #expect(p.state.counters["c_doll"] == 3)
+        #expect(p.state.thing("t_doll", in: c)?.behavior.speech == nil)
+        away(53)
+        #expect(p.state.thing("t_doll", in: c)?.behavior.speech == "かべ")
+        #expect(p.state.thing("t_doll", in: c)?.place == "p_door")
+        p.send(.answer(id: "q_6", text: "かべ"))
+        p.send(.answer(id: "t2", text: "うみべ"))
         #expect(p.state.currentTurn == nil)
-        p.send(.answer(id: "q_final", text: "窓"))
+        p.send(.answer(id: "q_final", text: "すな"))
         #expect(p.state.cleared)
     }
 

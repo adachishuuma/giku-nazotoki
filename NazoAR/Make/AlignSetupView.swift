@@ -61,7 +61,7 @@ struct AlignSetupView: View {
             ar.mode = .make
             ar.eventsEnabled = false
             let id = model.course.id
-            ar.alignImageLoader = { [weak store] name in store?.alignImage(id, name) }
+            ar.alignImageLoader = { [weak store] name in store?.image(id, name) }
             ar.start(course: model.course, worldMap: ar.isRunning ? nil : store.worldMap(model.course.id))
             current = placeID
             if let p = place {
@@ -144,6 +144,10 @@ struct AlignSetupView: View {
     private var piecesPage: some View {
         VStack(alignment: .leading, spacing: 10) {
             Stepper("破片の数　\(art.pieces)", value: binding(\.pieces), in: Validator.alignPiecesRange)
+            Picker("破片の写り方", selection: Binding(get: { art.visibility ?? .normal },
+                                                  set: { v in updateArt { $0.visibility = v == .normal ? nil : v } })) {
+                ForEach(ThingVisibility.allCases.filter { $0 != .hidden }, id: \.self) { Text($0.label).tag($0) }
+            }
             HStack {
                 Text("近い方 \(String(format: "%.1f", art.depthMin))m")
                 Slider(value: binding(\.depthMin), in: 0.2...4.5, step: 0.1)

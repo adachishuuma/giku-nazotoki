@@ -40,7 +40,7 @@ struct CourseListView: View {
         NavigationStack(path: $path) {
             ScrollView {
                 VStack(alignment: .leading, spacing: 18) {
-                    HowToCard(onMake: makeNew)
+                    HowToCard(onMake: makeNew, onLibrary: openLibrary)
                     let ready = store.courses.filter { playable[$0.id] ?? false }
                     let making = store.courses.filter { !(playable[$0.id] ?? false) }
                     if !ready.isEmpty {
@@ -62,7 +62,11 @@ struct CourseListView: View {
             .navigationTitle("NazoAR")
             .navigationDestination(for: String.self) { id in
                 if let editor, editor.course.id == id {
-                    CourseMakeView(model: editor)
+                    if id == CourseStore.libraryID {
+                        GimmickLibraryView(model: editor)
+                    } else {
+                        CourseMakeView(model: editor)
+                    }
                 }
             }
             .navigationDestination(for: EditRoute.self) { route in
@@ -136,6 +140,12 @@ struct CourseListView: View {
         let c = CourseStore.newCourse()
         try? store.save(c)
         openEditor(c)
+    }
+
+    /// 仕掛けをつくる（コースとは別に作っておく）
+    private func openLibrary() {
+        editor = EditorModel(course: store.library())
+        path.append(CourseStore.libraryID)
     }
 
     private func openEditor(_ c: Course) {

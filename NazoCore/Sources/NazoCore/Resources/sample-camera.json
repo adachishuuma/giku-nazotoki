@@ -2,15 +2,16 @@
   "version": 1,
   "id": "sample-camera",
   "title": "写真に残された手がかり",
-  "story": "おばあちゃんの古いカメラが見つかった。部屋に残された手がかりを撮って、合わせて、ひみつの言葉を見つけよう。",
-  "timeLimitSec": 900,
+  "story": "おばあちゃんの古いカメラが見つかった。このカメラで撮ると、ふしぎなものまで写るらしい。部屋の手がかりを撮って、ひみつの言葉を見つけよう。",
+  "timeLimitSec": 1200,
   "flags": [],
-  "counters": [],
+  "counters": ["c_doll"],
+  "camera": { "film": 20, "front": true, "photoDistance": 3 },
   "places": [
-    { "id": "p_switch", "label": "電気のスイッチ", "mode": "surface",
-      "transform": [1,0,0,0, 0,1,0,0, 0,0,1,0, -1,1.2,0.5,1] },
-    { "id": "p_wall", "label": "窓の横の壁", "mode": "surface",
-      "transform": [1,0,0,0, 0,1,0,0, 0,0,1,0, -1.8,1.3,-2.5,1] },
+    { "id": "p_cat_a", "label": "猫の通り道（はじめ）", "mode": "surface",
+      "transform": [1,0,0,0, 0,1,0,0, 0,0,1,0, -1.5,0.15,-1.5,1] },
+    { "id": "p_cat_b", "label": "猫の通り道（おわり）", "mode": "surface",
+      "transform": [1,0,0,0, 0,1,0,0, 0,0,1,0, 1.5,0.15,-1.5,1] },
     { "id": "p_map_l", "label": "地図の左半分", "mode": "surface",
       "transform": [1,0,0,0, 0,1,0,0, 0,0,1,0, -0.3,0.75,-1,1] },
     { "id": "p_map_r", "label": "地図の右半分", "mode": "surface",
@@ -19,8 +20,30 @@
       "transform": [1,0,0,0, 0,1,0,0, 0,0,1,0, 1.5,1.3,-1,1],
       "align": { "text": "ひだり", "pieces": 6, "depthMin": 0.5, "depthMax": 2.5, "spanDeg": 30, "seed": 7,
                  "distance": 0.3, "angleDeg": 10 } },
+    { "id": "p_window_side", "label": "窓の横", "mode": "surface",
+      "transform": [1,0,0,0, 0,1,0,0, 0,0,1,0, -1.8,1.3,-2.8,1] },
+    { "id": "p_air", "label": "部屋の真ん中の空中", "mode": "hand",
+      "transform": [1,0,0,0, 0,1,0,0, 0,0,1,0, 0,1.6,-0.5,1] },
+    { "id": "p_air2", "label": "本棚の上の空中", "mode": "hand",
+      "transform": [1,0,0,0, 0,1,0,0, 0,0,1,0, 1.0,1.8,-2.0,1] },
+    { "id": "p_flower", "label": "花びん", "mode": "surface",
+      "transform": [1,0,0,0, 0,1,0,0, 0,0,1,0, 0.8,0.8,-1.2,1] },
+    { "id": "p_doll", "label": "人形の席", "mode": "surface",
+      "transform": [1,0,0,0, 0,1,0,0, 0,0,1,0, 2.0,0.5,0.8,1] },
+    { "id": "p_door", "label": "ドア", "mode": "surface",
+      "transform": [1,0,0,0, 0,1,0,0, 0,0,1,0, -1.8,0.2,1.0,1] },
     { "id": "p_window", "label": "窓の下", "mode": "surface",
       "transform": [1,0,0,0, 0,1,0,0, 0,0,1,0, 0,0.3,-3.2,1] }
+  ],
+  "things": [
+    { "id": "t_cat", "label": "部屋を横切る猫", "look": { "asset": "cat" }, "place": "p_cat_a", "size": 0.35,
+      "behavior": { "holdText": "なな", "route": { "places": ["p_cat_a", "p_cat_b"], "speed": 0.3, "loop": true } } },
+    { "id": "t_shy", "label": "人見知りの文字", "look": { "text": "うしろ" }, "place": "p_window_side", "size": 0.25,
+      "behavior": { "visibility": "frontOnly", "mirror": "readable", "facing": "fixed" } },
+    { "id": "t_butterfly", "label": "飛んでいる蝶", "look": { "asset": "butterfly" }, "place": "p_air", "size": 0.2,
+      "behavior": { "motion": "float", "route": { "places": ["p_air", "p_air2"], "speed": 0.2, "loop": true } } },
+    { "id": "t_doll", "label": "目をはなすと動く人形", "look": { "asset": "doll" }, "place": "p_doll", "size": 0.4,
+      "behavior": { "facing": "player" } }
   ],
   "items": [
     { "id": "camera", "name": "カメラ", "icon": "📷" },
@@ -30,10 +53,10 @@
     {
       "id": "t1", "title": "ターン1",
       "questions": [
-        { "id": "q_1", "kind": "gimmick", "title": "3 秒だけの数字",
-          "prompt": { "text": "スイッチを押すと、壁に 何かが 一瞬だけ…。その数字を 読みがなで" },
-          "answers": ["なな", "7"], "hints": ["一瞬で消えるなら、カメラで 撮っておこう", "撮った写真は 持ち物の「写真」で 見返せる"],
-          "place": "p_switch", "gimmick": "g_number" },
+        { "id": "q_1", "kind": "solve", "title": "猫の首輪",
+          "prompt": { "text": "部屋を 横切る猫が 首輪に 何か 付けている。なんて 書いてある？" },
+          "answers": ["なな", "7"], "hints": ["動いていて 読めないなら、撮って 止めよう", "写真を 開いて 拡大しよう"],
+          "place": "p_cat_a" },
         { "id": "q_2", "kind": "gimmick", "title": "やぶれた地図",
           "prompt": { "text": "地図が 2 か所に わかれている。合わせると…？" },
           "answers": ["たな"], "hints": ["両方を 撮ってみよう", "写真を 左 → 右の順に 合わせる台に置こう"],
@@ -46,13 +69,33 @@
       "join": [{ "question": "q_3", "index": 1 }, { "question": "q_1", "index": 1 }, { "question": "q_2", "index": 1 }],
       "answers": ["ひなた"],
       "onSolved": [{ "kind": "message", "text": "合言葉は「ひなた」" }, { "kind": "nextTurn" }]
+    },
+    {
+      "id": "t2", "title": "ターン2",
+      "questions": [
+        { "id": "q_4", "kind": "gimmick", "title": "人見知りの文字",
+          "prompt": { "text": "この文字は人見知りである。対面だと怖がって出てこないであろう" },
+          "answers": ["うしろ"], "hints": ["窓の横に 何か いるのかも", "背を向けて、内カメで 撮ってみよう"],
+          "place": "p_window_side", "gimmick": "g_shy" },
+        { "id": "q_5", "kind": "gimmick", "title": "迷子の蝶",
+          "prompt": { "text": "飛んでいる蝶を 花の所へ つれていこう" },
+          "answers": ["みつ"], "hints": ["写真に 閉じ込められるかも", "蝶の写真を 花びんに 使おう"],
+          "place": "p_flower", "gimmick": "g_release" },
+        { "id": "q_6", "kind": "solve", "title": "動く人形",
+          "prompt": { "text": "人形は 見られるのが きらい。ドアに着いたら 何か 言うらしい" },
+          "answers": ["かべ", "壁"], "hints": ["目を はなしてみよう", "しばらく 人形を 見ないでいると…"],
+          "place": "p_doll" }
+      ],
+      "join": [{ "question": "q_4", "index": 1 }, { "question": "q_5", "index": 1 }, { "question": "q_6", "index": 2 }],
+      "answers": ["うみべ"],
+      "onSolved": [{ "kind": "message", "text": "合言葉は「うみべ」" }, { "kind": "nextTurn" }]
     }
   ],
   "finale": {
     "id": "q_final", "kind": "solve", "title": "大謎",
-    "prompt": { "text": "合言葉は「ひなた」。日の当たる 窓の下に あるものは？" },
-    "answers": ["まど", "窓"], "hints": ["窓の下を 見てみよう"], "place": "p_window",
-    "uses": ["q_1", "q_2", "q_3", "p_window"],
+    "prompt": { "text": "「ひなた」の「うみべ」に あるものは？ 窓の下で 答えよう" },
+    "answers": ["すな", "砂"], "hints": ["日の当たる 海の近くに あるものは？"], "place": "p_window",
+    "uses": ["q_1", "q_2", "q_3", "q_4", "q_5", "q_6", "p_window"],
     "onSolved": [{ "kind": "clear" }]
   },
   "gimmicks": [
@@ -60,17 +103,17 @@
       "actions": [{ "kind": "give", "item": "camera" }, { "kind": "message", "text": "古いカメラを 手に入れた" }], "repeat": "once" },
     { "id": "g_maps", "title": "地図を置く", "trigger": { "kind": "start" },
       "actions": [
-        { "kind": "show", "place": "p_switch", "what": { "model": "switch" } },
         { "kind": "show", "place": "p_map_l", "what": { "model": "card" } },
         { "kind": "showText", "text": "地図（左）", "place": "p_map_l", "style": "plain" },
         { "kind": "show", "place": "p_map_r", "what": { "model": "card" } },
         { "kind": "showText", "text": "地図（右）", "place": "p_map_r", "style": "plain" }
       ], "repeat": "once" },
-    { "id": "g_number", "title": "3 秒だけの数字", "trigger": { "kind": "tap", "target": "p_switch" },
-      "actions": [
-        { "kind": "showText", "text": "7", "place": "p_wall", "style": "glow", "seconds": 3 },
-        { "kind": "message", "text": "一瞬だけ 何か 見えた！" }
-      ], "repeat": "always", "guide": "あかりを つけると…？" },
+    { "id": "g_cat_photo", "title": "猫を撮った", "trigger": { "kind": "photo", "targets": ["t_cat"] },
+      "actions": [{ "kind": "message", "text": "首輪の 字が 写った！ 写真を 開いて 拡大してみよう" }],
+      "repeat": "once", "guide": "動いていると 読めない…" },
+    { "id": "g_cat_zoom", "title": "猫の写真を拡大した",
+      "trigger": { "kind": "photoOpened", "filter": ["t_cat"], "zoomed": true },
+      "actions": [{ "kind": "message", "text": "首輪に 何か 書いてある…" }], "repeat": "once" },
     { "id": "g_map_join", "title": "地図を合わせる",
       "trigger": { "kind": "combine", "items": [], "ordered": true, "photos": [["p_map_l"], ["p_map_r"]] },
       "actions": [
@@ -83,6 +126,41 @@
         { "kind": "tagPhoto", "tag": "答えの印" },
         { "kind": "solve", "question": "q_3" },
         { "kind": "message", "text": "かけらが そろって 文字になった！" }
-      ], "repeat": "once", "guide": "正しい場所に 立てば…" }
+      ], "repeat": "once", "guide": "正しい場所に 立てば…" },
+    { "id": "g_shy", "title": "人見知りの文字を撮る",
+      "trigger": { "kind": "photo", "targets": ["t_shy"], "filter": { "camera": "front" } },
+      "actions": [
+        { "kind": "tagPhoto", "tag": "答えの印" },
+        { "kind": "solve", "question": "q_4" },
+        { "kind": "message", "text": "うしろに 何か 写っている…！" }
+      ], "repeat": "once", "guide": "目を合わせると 隠れてしまう" },
+    { "id": "g_catch", "title": "蝶を閉じ込める", "trigger": { "kind": "photo", "targets": ["t_butterfly"] },
+      "actions": [
+        { "kind": "capture", "thing": "t_butterfly" },
+        { "kind": "message", "text": "蝶が 写真に とじこめられた！" }
+      ], "repeat": "once", "guide": "ひらひら 飛んでいる" },
+    { "id": "g_release", "title": "蝶を放す",
+      "trigger": { "kind": "use", "target": "p_flower", "photo": ["t_butterfly"] },
+      "actions": [
+        { "kind": "release", "place": "p_flower" },
+        { "kind": "speak", "thing": "t_butterfly", "text": "みつを ありがとう" },
+        { "kind": "solve", "question": "q_5" },
+        { "kind": "message", "text": "写真から 蝶が 出てきた！" }
+      ], "repeat": "once", "guide": "花が さびしそう" },
+    { "id": "g_doll_step", "title": "人形が近づく",
+      "trigger": { "kind": "unwatched", "target": "t_doll", "seconds": 3 },
+      "conditions": [{ "kind": "counter", "counter": "c_doll", "op": "lt", "value": 3 }],
+      "actions": [
+        { "kind": "moveThing", "thing": "t_doll", "to": "place", "places": ["p_door"], "distance": 0.5, "speed": 0.5 },
+        { "kind": "addCounter", "counter": "c_doll", "value": 1 }
+      ], "repeat": "always" },
+    { "id": "g_doll_say", "title": "人形がドアに着く",
+      "trigger": { "kind": "unwatched", "target": "t_doll", "seconds": 3 },
+      "conditions": [{ "kind": "counter", "counter": "c_doll", "op": "ge", "value": 3 }],
+      "actions": [
+        { "kind": "moveThing", "thing": "t_doll", "to": "place", "places": ["p_door"], "speed": 0.5 },
+        { "kind": "speak", "thing": "t_doll", "text": "かべ" },
+        { "kind": "message", "text": "人形が 何か 言った…" }
+      ], "repeat": "once", "guide": "じっと こちらを 見ている" }
   ]
 }

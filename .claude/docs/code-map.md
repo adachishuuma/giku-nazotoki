@@ -71,6 +71,8 @@
 | `CourseEditorView.swift` | **完成後の編集画面**（ターン・小問・大謎の一覧、試しに遊ぶ）。コースの情報（題名・時間）の画面もここ |
 | `TurnEditView.swift` | ターン・小問・大謎それぞれの編集画面 |
 | `GimmickEditView.swift` | 仕掛け（もし・いつ・どうなる）の編集画面と、部品を選んで中身を決める画面。「▶︎ 試す」で仕掛けを試せる |
+| `GimmickLibraryView.swift` | 仕掛けをつくる（コースとは別に作っておく画面）と、作っておいた仕掛けをコースに取り込むシート。取り込みの中身は EditorModel.importGimmick、保存は CourseStore.library / saveLibrary |
+| `ThingEditView.swift` / `PhotoFilterEditor.swift` | 物をつくる画面（M8）／写真の絞り込みを決める画面（M8） |
 | `PlacementView.swift` | **AR で部屋に置く画面**。黄色の輪で置く場所を見せ、「ここに置く」で置く。部屋の地図の保存もここ |
 | `ValidationView.swift` | 検証の結果（詰み・矛盾のチェック）を一覧で見せる |
 | `AlignSetupView.swift` | **そろう絵の設置**（カメラ）。視点を決める → 文字か絵を選ぶ → 破片の数・奥行き・広さ → 確かめる。編集画面の「部屋」から開く |

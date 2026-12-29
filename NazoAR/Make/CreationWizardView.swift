@@ -518,6 +518,7 @@ private struct WizardQuestionStep: View {
     @Binding var answers: [String]
     @Binding var hints: [String]
     @Binding var gimmick: String?
+    @State private var pickingGimmick = false
 
     var body: some View {
         Form {
@@ -575,6 +576,10 @@ private struct WizardQuestionStep: View {
                     NavigationLink(value: EditRoute.gimmick(gimmick)) { Label("仕掛けの中身を決める", systemImage: "gearshape") }
                 } else {
                     Button { gimmick = model.addGimmick() } label: { Label("仕掛けを作る", systemImage: "plus.circle.fill").font(.headline) }
+                    Button { pickingGimmick = true } label: { Label("作っておいた仕掛けから選ぶ", systemImage: "tray.and.arrow.down.fill") }
+                        .sheet(isPresented: $pickingGimmick) {
+                            GimmickPickerSheet(model: model, question: questionID) { gimmick = $0 }
+                        }
                 }
             case .extras:
                 if questionID == model.course.finale.id { TrailSection(model: model, simple: true) }

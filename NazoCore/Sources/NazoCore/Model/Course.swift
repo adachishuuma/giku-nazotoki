@@ -14,13 +14,23 @@ public struct Course: Codable, Equatable, Sendable {
     public var gimmicks: [Gimmick]
     public var flags: [String]
     public var counters: [String]
+    /// 部屋に置く物（M8。なしも可）
+    public var things: [Thing]?
+    /// カメラの設定（M8。なしも可）
+    public var camera: CameraSettings?
+    /// あらかじめ撮った写真（M8。なしも可）
+    public var presetPhotos: [PresetPhoto]?
 
     public init(
         version: Int = 1, id: String, title: String, story: String = "",
         timeLimitSec: Int? = nil, places: [Place] = [], items: [ItemDef] = [],
         turns: [Turn], finale: Finale, gimmicks: [Gimmick] = [],
-        flags: [String] = [], counters: [String] = []
+        flags: [String] = [], counters: [String] = [],
+        things: [Thing]? = nil, camera: CameraSettings? = nil, presetPhotos: [PresetPhoto]? = nil
     ) {
+        self.things = things
+        self.camera = camera
+        self.presetPhotos = presetPhotos
         self.version = version
         self.id = id
         self.title = title
@@ -275,6 +285,13 @@ public struct Finale: Codable, Equatable, Sendable {
 extension Course {
     public func place(_ id: String) -> Place? { places.first { $0.id == id } }
     public func item(_ id: String) -> ItemDef? { items.first { $0.id == id } }
+    public func thing(_ id: String) -> Thing? { things?.first { $0.id == id } }
+    public var allThings: [Thing] { things ?? [] }
+    public func presetPhoto(_ id: String) -> PresetPhoto? { presetPhotos?.first { $0.id == id } }
+    /// 写る距離の上限（m）
+    public var photoDistance: Double { camera?.photoDistance ?? PhotoMath.maxDistance }
+    /// 内カメで撮れるか
+    public var frontCameraEnabled: Bool { camera?.front ?? true }
     public func turn(_ id: String) -> Turn? { turns.first { $0.id == id } }
     public func gimmick(_ id: String) -> Gimmick? { gimmicks.first { $0.id == id } }
 
