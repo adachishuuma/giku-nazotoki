@@ -42,6 +42,7 @@ struct QuestionSheet: View {
                         }
                     }
                 }
+                if !solved, vm.course.timedClues(of: questionID) != nil { TimedCluePanel(vm: vm, questionID: questionID) }
                 if !solved {
                     Button { vm.openNote(for: questionID) } label: {
                         Label("問題やノートに書く", systemImage: "pencil.tip.crop.circle").font(.subheadline.bold())
@@ -145,7 +146,7 @@ struct HintSheet: View {
             } else {
                 let list = openQuestions
                 if list.isEmpty {
-                    Text("出ている謎は全部解けたよ。問題用紙を見てみよう").foregroundStyle(.secondary)
+                    Text("出ている謎は全部解けたよ。下の「こたえ」を見てみよう").foregroundStyle(.secondary)
                 }
                 ForEach(list, id: \.id) { q in
                     Button {
@@ -413,7 +414,9 @@ struct InventorySheet: View {
                         Button("台に置く") { if table.count < 4 && !table.contains(s) { table.append(s) } }
                             .buttonStyle(.bordered)
                             .disabled(table.count >= 4 || table.contains(s))
-                        Button(s == ToolKind.megaphone.itemID ? "持って話す" : "部屋で使う") {
+                        Button(s == ToolKind.megaphone.itemID ? "持って話す" : ToolKind(itemID: s) == nil ? "部屋で使う" : "道具を使う") {
+                            // 部屋の時刻を使うコースの時計は、部屋全体に使う（どこかへ持っていかなくてよい）
+                            if s == ToolKind.clock.itemID, vm.roomHour != nil { vm.open(.roomClock); return }
                             vm.heldItem = s
                             vm.sheet = nil
                         }
@@ -490,6 +493,7 @@ struct PauseSheet: View {
             if !vm.isTrial {
                 Button("位置を合わせ直す") { vm.realign() }.buttonStyle(PrimaryButtonStyle(color: .gray))
             }
+            RulesButton()
             Button("最初からやり直す") { confirmRestart = true }
                 .buttonStyle(TextButtonStyle(color: PlayStyle.redText))
             Button("やめる") {

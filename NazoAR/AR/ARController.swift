@@ -124,7 +124,7 @@ final class ARController {
     @ObservationIgnored private var phoneHeight: Double?
 
     // 描く物の覚え
-    @ObservationIgnored private var renderInput: (questions: [Question], guides: [GimmickGuide], state: GameState)?
+    @ObservationIgnored private var renderInput: (questions: [Question], guides: [GimmickGuide], props: [PropView], state: GameState)?
     /// 今さわると何か起きる置き場所（エンジンが決める）
     @ObservationIgnored private var targets = PlaceTargets()
     /// 最後のタップで謎カードを開いた置き場所。重なった別の謎へ順番に回すため
@@ -871,9 +871,9 @@ final class ARController {
     // MARK: 遊ぶときに出す物
 
     /// 遊びの状態から、AR の中の物をそろえる（何度呼んでもよい）
-    func render(questions: [Question], guides: [GimmickGuide], targets: PlaceTargets, state: GameState) {
+    func render(questions: [Question], guides: [GimmickGuide], props: [PropView], targets: PlaceTargets, state: GameState) {
         self.targets = targets
-        renderInput = (questions, guides, state)
+        renderInput = (questions, guides, props, state)
         redraw()
     }
 
@@ -917,19 +917,31 @@ final class ARController {
                 let uv = course.reveal(of: q.id)?.style == .blacklight
                 desired[key] = (place, { EntityFactory.light(solved: solved, uv: uv) }, true)
                 if let m = shaped[place] { heights[key] = m == "chest" ? 0.34 : 0.18 }
+                // 時刻で変わる物と同じ場所なら、その上に出す
+                if input.props.contains(where: { $0.place == place }) { heights[key] = 0.24 }
+            }
+            // 時刻で姿が変わる物。姿が変わったら作り直す
+            for p in input.props {
+                let icon = p.item.map { course.item($0)?.icon ?? "📦" }
+                let key = "p:\(p.id):\(p.emoji):\(icon ?? "")"
+                desired[key] = (p.place, { EntityFactory.prop(p.emoji, item: icon) }, true)
+                heights[key] = 0.08
             }
             for entry in input.state.visible {
                 let key = "v:\(Self.key(entry))"
                 switch entry.action {
                 case .show(let place, let what):
+                    // 時計で時間を進めた物（氷・日時計・日めくり）は、変わったあとの姿に作り直す
+                    let changed = if case .model(let m) = what { ClockScene.allCases.contains { $0.model == m } && opened.contains(place) } else { false }
+                    let key = changed ? key + ":changed" : key
                     desired[key] = (place, {
                         switch what {
                         case .item(let i): EntityFactory.item(course.item(i))
                         case .question(let q): EntityFactory.light(solved: input.state.isSolved(q))
                         case .model(let m): EntityFactory.model(m, open: opened.contains(place))
                         }
-                    }, { if case .model(let m) = what { m == "switch" } else { true } }())
-                    if case .model("switch") = what { heights[key] = 0.05 }
+                    }, { if case .model(let m) = what { m == "switch" || m == "calendar" } else { true } }())
+                    if case .model(let m) = what, m == "switch" || m == "calendar" { heights[key] = m == "calendar" ? 0.07 : 0.05 }
                 case .showText(let text, let place, let style, _):
                     desired[key] = (place, { EntityFactory.spaceText(text, style: style) }, true)
                 case .reveal(let text, let place):

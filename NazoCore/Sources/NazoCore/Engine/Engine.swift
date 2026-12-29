@@ -102,7 +102,9 @@ struct Run {
 
     /// 持っているアイテムを使ったのに、何も変わらなければ「合わない使い方」。決めた回数でゲームオーバー
     private mutating func countWrongUse(_ event: Event, before: GameState) {
-        guard case .use(let item, _) = event, before.has(item), state == before else { return }
+        guard case .use(let item, let target) = event, before.has(item), state == before else { return }
+        // 時刻がちがうだけで、道具も場所も合っているなら、まちがいに数えない
+        if course.roomStart != nil, Engine(course: course).useTargets(of: item, in: before, anyTime: true).contains(target) { return }
         // いつでも使える道具（空中ペン）と、場所に使わない道具（拡声器）は、何も起きなくても、まちがいに数えない
         if let tool = ToolKind(itemID: item), tool.anytime || !tool.usedOnPlace { return }
         // 写真を物に使って何も起きなくても、まちがいに数えない（★仮）
@@ -130,9 +132,18 @@ struct Run {
         case .hintUsed:
             state.hintsUsed += 1
             return
+        case .opened(let q):
+            if isAvailable(q), state.times?[q] == nil, let now = sensors.elapsed { state.times = (state.times ?? [:]).merging([q: now]) { $1 } }
+            return
         case .answer(let id, let text):
             guard let correct = judge(id: id, text: text) else { return }
             answerCorrect = correct
+        case .roomTimeSet(let hour):
+            guard course.roomStart != nil, state.has(ToolKind.clock.itemID) else {
+                log.append("部屋の時刻は変えられない")
+                return
+            }
+            state.roomHour = course.normalizeTime(hour)
         case .use(let item, _):
             guard state.has(item) else {
                 log.append("持っていないアイテム \(item) は使えない")
@@ -229,8 +240,12 @@ struct Run {
             log.append("★未決：記憶 random はまだ動かない（\(g.id)）")
             return nil
         default:
-            relevant = Self.matches(g.trigger, event, correct: correct, ignoringTarget: false,
-                                    photo: currentPhoto, photos: state.allPhotos, course: course)
+            if case .timer = g.trigger {
+                relevant = event == .tick && sensors.elapsed.map { timerIsDue(g, now: $0) } ?? false
+            } else {
+                relevant = Self.matches(g.trigger, event, correct: correct, ignoringTarget: false,
+                                        photo: currentPhoto, photos: state.allPhotos, course: course)
+            }
         }
         guard relevant else { return nil }
 
@@ -239,6 +254,9 @@ struct Run {
             if case .hold = g.memory { state.memoryState[g.id]?.since = nil }
             return nil
         }
+
+        // 何度でも動く timer は、ここからまた測る
+        if case .timer = g.trigger, let now = sensors.elapsed { state.times = (state.times ?? [:]).merging(["timer:\(g.id)": now]) { $1 } }
 
         // 3. 記憶
         guard let memory = g.memory else { return (true, nil) }
@@ -318,6 +336,20 @@ struct Run {
         }
     }
 
+    /// timer のきっかけの時間がたったか。始まりがまだ（カードを開いていない・ターンが先）なら false
+    func timerIsDue(_ g: Gimmick, now: Double) -> Bool {
+        guard case .timer(let seconds, let from) = g.trigger else { return false }
+        let base: Double?
+        if let last = state.times?["timer:\(g.id)"] {
+            base = last
+        } else if let from {
+            base = state.times?[from] ?? (from == course.turns.first?.id ? 0 : nil)
+        } else {
+            base = 0
+        }
+        return base.map { now - $0 >= seconds } ?? false
+    }
+
     /// きっかけとできごとが合うか。photo は撮った写真、photos は持っている写真（合わせる台の写真を探す）
     static func matches(_ t: Trigger, _ e: Event, correct: Bool?, ignoringTarget ig: Bool,
                         photo: PhotoRecord? = nil, photos: [PhotoRecord] = [], course: Course? = nil) -> Bool {
@@ -371,6 +403,13 @@ struct Run {
             return a == b
         case (.flagSet(let a), .flagSet(let b)):
             return a == b
+        case (.setClock(let a, _, let h, _), .clockSet(let b, let eh)):
+            return (ig || a == b) && h == eh
+        case (.setClock(_, let s, let h, _), .roomTimeSet(let hour)):
+            // 部屋の時刻を使うコースでは、氷なども部屋の時刻で変わる
+            return RoomHours.wrap(s + h) == RoomHours.wrap(hour)
+        case (.roomTime(let r), .roomTimeSet(let hour)):
+            return r.contains(RoomHours.wrap(hour))
         default:
             return false
         }
@@ -424,6 +463,7 @@ struct Run {
             } else {
                 false
             }
+        case .roomTime(let r): course.roomStart.map { r.contains(state.roomHour ?? $0) } ?? false
         case .anyOf(let list): list.contains { check($0, sensors: sensors) }
         case .not(let inner): !check(inner, sensors: sensors)
         }
@@ -706,6 +746,11 @@ struct Run {
         case .nextTurn:
             guard let cur = state.currentTurn, let i = course.turns.firstIndex(where: { $0.id == cur }) else { return }
             state.currentTurn = i + 1 < course.turns.count ? course.turns[i + 1].id : nil
+            // 前のターンのうちに合わせておいた時刻でも、新しいターンの仕掛けが動くように
+            if let start = course.roomStart { enqueue(.roomTimeSet(hour: state.roomHour ?? start)) }
+            if let next = state.currentTurn { state.times = (state.times ?? [:]).merging([next: sensors.elapsed ?? 0]) { $1 } }
+        case .clue(let q, let text):
+            state.clues = (state.clues ?? [:]).merging([q: [text]]) { $0 + $1 }
         case .clear:
             state.cleared = true
         case .setVisibility(let id, let v):

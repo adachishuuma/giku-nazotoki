@@ -9,6 +9,7 @@ extension RevealStyle {
         case .approach: "figure.walk"
         case .chest: "shippingbox.fill"
         case .keyChest: "key.fill"
+        case .clock: "clock.fill"
         case .blacklight: "flashlight.on.fill"
         case .mirror: "rectangle.portrait.on.rectangle.portrait.angled"
         case .megaphone: "megaphone.fill"
@@ -23,6 +24,7 @@ extension RevealStyle {
         case .chest: "宝箱をタップすると出る"
         case .keyChest: "カギで宝箱を開けると出る"
         case .megaphone: "拡声器を持って、決めた言葉を唱えると出る"
+        case .clock: "氷・影・日付に 時計を使うと出る"
         default: "\(tool?.name ?? "道具")を使うと出る（\(tool?.use ?? "")）"
         }
     }
@@ -37,6 +39,7 @@ extension RevealStyle {
         case .approach: "近づく"
         case .chest: "宝箱"
         case .keyChest: "カギの宝箱"
+        case .clock: "ふしぎな時計"
         default: tool?.name ?? ""
         }
     }
@@ -69,7 +72,8 @@ struct RevealSection: View {
             .padding(.vertical, 4)
             Text("道具を使うと出る").font(.caption.bold()).foregroundStyle(.secondary)
             LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: 8), count: 3), spacing: 8) {
-                ForEach(RevealStyle.allCases.filter { $0.tool != nil }, id: \.self) { s in
+                // 氷・日めくりは「何時間」で決まるので、時代を使うコースでは出さない
+                ForEach(RevealStyle.allCases.filter { $0.tool != nil && ($0 != .clock || course.roomStart == nil || course.eras == nil) }, id: \.self) { s in
                     tile(icon: s.icon, title: s.shortLabel, detail: s.label, selected: reveal?.style == s) {
                         guard reveal?.style != s else { return }
                         set(Reveal(s))
@@ -79,7 +83,11 @@ struct RevealSection: View {
             .padding(.vertical, 4)
             if handMade == nil { Text(reveal?.style.label ?? plain).font(.subheadline).frame(maxWidth: .infinity) }
             if let handMade {
-                row(icon: "flag.fill", title: "自分で作った仕掛けで出る（旗 \(handMade)）", selected: true) {}
+                if let prop = course.timeProps.first(where: { $0.flag == handMade }) {
+                    row(icon: "sun.and.horizon.fill", title: "「\(prop.name)」が 変わると出る", selected: true) {}
+                } else {
+                    row(icon: "flag.fill", title: "自分で作った仕掛けで出る（旗 \(handMade)）", selected: true) {}
+                }
             }
         } header: {
             if !simple { Text("謎の出し方") }
@@ -105,6 +113,7 @@ struct RevealSection: View {
                 }
             }
         }
+        if let reveal { RevealTimeSettings(reveal: reveal, course: course, set: set) }
         if let reveal, simple {
             DisclosureGroup("ことばとヒントを変える") {
                 TextField("なぞめいたことば", text: Binding(
@@ -117,7 +126,7 @@ struct RevealSection: View {
         }
         if let reveal, !simple {
             Section {
-                TextField("例：\(reveal.style.defaultGuide)", text: Binding(
+                TextField("例：\(reveal.defaultGuide)", text: Binding(
                     get: { reveal.guide },
                     set: { set(reveal.with(guide: $0)) }
                 ), axis: .vertical)
@@ -130,7 +139,7 @@ struct RevealSection: View {
                      : "やり方は書かずに、「ためしてみたい！」と思わせよう。部屋の「\(course.question(questionID)?.place.flatMap { course.place($0)?.label } ?? "その場所")」には、小さな吹き出しだけ出ます。")
             }
             Section {
-                TextField("例：\(reveal.style.defaultHint)", text: Binding(
+                TextField("例：\(reveal.defaultHint)", text: Binding(
                     get: { reveal.hint },
                     set: { set(reveal.with(hint: $0)) }
                 ), axis: .vertical)
@@ -174,6 +183,7 @@ struct RevealSection: View {
                 Text("カギは どこで手に入る？")
             } footer: {
                 switch reveal.keySourceCount {
+                case 0 where course.propGives("key:\(questionID)"): Text("時刻で変わる物から、カギを拾えます。")
                 case 0: Text("1つ以上えらんでね。このままだと宝箱が開きません。").foregroundStyle(PlayStyle.redText)
                 case 1: Text(reveal.keyPlace != nil ? "部屋に置いたカギを見つけてタップすると拾えます。拾ったカギは「部屋で使う」で宝箱へ。"
                              : "この謎を解くと、カギがもらえます。")

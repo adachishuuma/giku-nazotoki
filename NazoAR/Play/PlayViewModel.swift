@@ -31,6 +31,10 @@ final class PlayViewModel {
         case note(String)
         /// 写真の一覧（カメラモードの小さな絵から）
         case photos
+        /// ふしぎな時計を合わせる（仕掛けの ID）
+        case clock(String)
+        /// 部屋の時刻を変える
+        case roomClock
 
         var id: String {
             switch self {
@@ -41,6 +45,8 @@ final class PlayViewModel {
             case .pause: "pause"
             case .note(let id): "note:\(id)"
             case .photos: "photos"
+            case .clock(let id): "clock:\(id)"
+            case .roomClock: "roomClock"
             }
         }
     }
@@ -310,6 +316,7 @@ final class PlayViewModel {
                     self.phase = .timeUp
                     self.persist()
                 }
+                if self.engine.hasDueTimer(in: self.state, elapsed: self.save.elapsed) { self.send(.tick) }
                 if tick % 10 == 0 { self.persist() }
             }
         }
@@ -408,6 +415,9 @@ final class PlayViewModel {
                 case .effect(let e, let place):
                     ar.playEffect(e, place: place)
                     if e == .blacklight { uvFlash += 1 }
+                case .clue(let q, _):
+                    // カードを開いていれば、その中で増えるのが見える
+                    if sheet != .question(q) { enqueueBanner("「\(course.question(q)?.title ?? "")」の 手がかりが 1つ ふえた") }
                 case .sound:
                     AudioServicesPlaySystemSound(1057)
                 case .haptic(let style):
@@ -538,7 +548,7 @@ final class PlayViewModel {
     @ObservationIgnored private var lastTick = Date()
 
     private func renderAR() {
-        ar.render(questions: engine.availableQuestions(in: state), guides: engine.guides(in: state), targets: engine.targets(in: state), state: state)
+        ar.render(questions: engine.availableQuestions(in: state), guides: engine.guides(in: state), props: engine.props(in: state), targets: engine.targets(in: state), state: state)
     }
 
     private func persist() {
@@ -575,6 +585,8 @@ final class PlayViewModel {
 
     /// シートは同時に 1 枚だけ。開いていれば閉じてから開く
     func open(_ s: Sheet) {
+        // 謎カードをはじめて開いた時刻を、エンジンが覚える（じわじわ手がかりは、ここから時間を測る）
+        if case .question(let id) = s, state.times?[id] == nil { send(.opened(question: id)) }
         if sheet == nil {
             sheet = s
             refreshAR()
@@ -614,8 +626,13 @@ final class PlayViewModel {
             // 仕掛けの場所：なぞめいたことばだけ伝える（やり方はヒントで）
             if let g = engine.guides(in: state).first(where: { $0.place == place }) {
                 enqueueBanner(g.text)
+                if engine.waitsForTime(at: place, in: state) { enqueueBanner("いまの 時間では、何も 起きないみたい…") }
+            } else if let prop = engine.props(in: state).first(where: { $0.place == place }) {
+                enqueueBanner(prop.text.isEmpty ? "\(prop.emoji) \(prop.name)" : prop.text)
             } else if state.visible.contains(where: { $0.action == .show(place: place, what: .model("chest")) }) {
                 enqueueBanner("まだ 開かないみたい")
+            } else if engine.isClockPlace(place) {
+                enqueueBanner("まだ 何も 起きないみたい")
             }
         }
     }
@@ -649,7 +666,12 @@ final class PlayViewModel {
     /// 謎カードから、問題を見ながら書けるノートを開く
     func openNote(for question: String) {
         noteQuestion = question
-        memoTab = .note
+        openMemo(.note)
+    }
+
+    /// 地図・こたえ・ノートのどれかを、そのページから開く
+    func openMemo(_ tab: MemoTab) {
+        memoTab = tab
         open(.memo)
     }
 
@@ -940,6 +962,11 @@ final class PlayViewModel {
     @discardableResult
     func use(on place: String) -> Bool {
         guard let item = heldItem else { return false }
+        // 時計は、使うと針を合わせる画面が開く。氷などに使ったのなら、まだ動かせなくても、まちがいに数えない
+        if item == ToolKind.clock.itemID, engine.isClockPlace(place) {
+            if let g = engine.clock(at: place, in: state) { open(.clock(g.id)) } else { enqueueBanner("ここの 時間は、いまは 変わらないみたい") }
+            return true
+        }
         let before = state
         send(.use(item: item, target: place))
         // 合わない使い方は、エンジンが数えて知らせる（3 回でゲームオーバー）
@@ -954,6 +981,8 @@ final class PlayViewModel {
             // 空中ペンは、まちがいに数えない
             UIImpactFeedbackGenerator(style: .light).impactOccurred()
             enqueueBanner("空中に線を描いた…でも、何も起きない")
+        } else if engine.useTargets(of: item, in: state, anyTime: true).contains(place) {
+            enqueueBanner("いまの 時間では、何も 起きないみたい…")
         } else {
             enqueueBanner("合わないみたい")
         }
@@ -980,8 +1009,34 @@ final class PlayViewModel {
             UINotificationFeedbackGenerator().notificationOccurred(.success)
         } else {
             // 言葉は合ったが、見ている場所などの条件が合わない
-            enqueueBanner("ことばに 何かが こたえた… でも、ここでは ないみたい")
+            enqueueBanner(roomHour == nil ? "ことばに 何かが こたえた… でも、ここでは ないみたい" : "ことばに 何かが こたえた… でも、場所か 時間が ちがうみたい")
         }
+    }
+
+    // MARK: 時間の仕掛け
+
+    /// 部屋の今の時刻（部屋の時刻を使わないコースなら nil）
+    var roomHour: Int? { engine.roomHour(in: state) }
+
+    /// 部屋の時刻を変えた
+    func setRoomHour(_ hour: Int) {
+        let changed = course.eras == nil ? RoomHours.wrap(hour) != roomHour : hour != roomHour
+        sheet = nil
+        if changed { enqueueBanner("🕰️ 部屋が「\(course.timeLabel(hour))」に なった") }
+        send(.roomTimeSet(hour: hour))
+        UINotificationFeedbackGenerator().notificationOccurred(.success)
+    }
+
+    /// 時計を合わせた。何か起きたら、画面を閉じて true
+    func setClock(_ place: String, hours: Int) -> Bool {
+        let before = state
+        send(.clockSet(target: place, hours: hours))
+        guard state != before else {
+            UINotificationFeedbackGenerator().notificationOccurred(.error)
+            return false
+        }
+        sheet = nil
+        return true
     }
 
     // MARK: 空中ペン（指で画面に描く）

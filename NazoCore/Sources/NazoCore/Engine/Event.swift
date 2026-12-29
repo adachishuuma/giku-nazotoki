@@ -45,6 +45,14 @@ public enum Event: Equatable, Sendable {
     case solved(id: String)
     case itemGot(item: String)
     case flagSet(flag: String)
+    /// ふしぎな時計を、はじめの時刻から hours 時間進めて合わせた
+    case clockSet(target: String, hours: Int)
+    /// 道具の時計で、部屋の時刻を hour 時にした
+    case roomTimeSet(hour: Int)
+    /// 謎カードを開いた（はじめて開いた時刻を覚える）
+    case opened(question: String)
+    /// 時間がたった。timer のきっかけを確かめる（Engine.hasDueTimer のときだけ送る）
+    case tick
 
     public var kind: String {
         switch self {
@@ -74,6 +82,10 @@ public enum Event: Equatable, Sendable {
         case .solved: "solved"
         case .itemGot: "itemGot"
         case .flagSet: "flagSet"
+        case .clockSet: "setClock"
+        case .roomTimeSet: "roomTime"
+        case .opened: "opened"
+        case .tick: "timer"
         }
     }
 
@@ -81,7 +93,7 @@ public enum Event: Equatable, Sendable {
     public var target: String? {
         switch self {
         case .tap(let t), .lookAt(let t, _), .approach(let t, _), .peek(let t),
-             .rub(let t, _), .pinch(let t), .trace(let t, _), .use(_, let t),
+             .rub(let t, _), .pinch(let t), .trace(let t, _), .use(_, let t), .clockSet(let t, _),
              .gazeStart(let t), .gazeEnd(let t), .unwatched(let t, _, _):
             t
         case .answer(let id, _):

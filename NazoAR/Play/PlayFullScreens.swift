@@ -48,6 +48,7 @@ struct StartView: View {
             VStack(spacing: 10) {
                 Label("部屋の電気をつけてから始めてね", systemImage: "lightbulb")
                     .font(PlayStyle.body)
+                RulesButton()
                 Button("スタート") { tapStart() }
                     .buttonStyle(PrimaryButtonStyle())
             }
@@ -198,6 +199,10 @@ struct ResultCard: View {
                 stat(formatTime(vm.save.elapsed) + (vm.save.timeUp ? "（時間切れ）" : ""), "タイム")
                 stat("\(vm.state.hintsUsed)", "ヒント")
                 stat("\(vm.state.mistakes)", "ミス")
+            }
+            if let s = vm.engine.starTotal(in: vm.state) {
+                Label("早わざの星 \(s.got)/\(s.max)", systemImage: "star.fill").font(.subheadline.bold())
+                    .foregroundStyle(forShare ? Color(hex: 0x8A5A00) : PlayStyle.goldText)
             }
             if !vm.gems.isEmpty {
                 Text("宝石 \(vm.gems.count)こ").font(.subheadline.bold()).foregroundStyle(forShare ? .black : .primary)

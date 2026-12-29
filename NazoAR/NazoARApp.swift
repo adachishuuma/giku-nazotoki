@@ -38,22 +38,27 @@ struct CourseListView: View {
         // ここで一度読んでおかないと、editor が変わっても行き先の画面が作り直されず、作る画面が真っ白になる
         let editor = editor
         NavigationStack(path: $path) {
-            ScrollView {
-                VStack(alignment: .leading, spacing: 18) {
+            // 左スワイプで消せるように List にする（見た目はカードのまま）
+            List {
+                Group {
                     HowToCard(onMake: makeNew, onLibrary: openLibrary)
                     let ready = store.courses.filter { playable[$0.id] ?? false }
                     let making = store.courses.filter { !(playable[$0.id] ?? false) }
                     if !ready.isEmpty {
                         sectionTitle("遊べるコース", icon: "play.circle.fill", color: PlayStyle.blue)
-                        ForEach(ready, id: \.id) { card($0, ready: true) }
+                        ForEach(ready, id: \.id) { c in card(c, ready: true).swipeToDelete { deleting = c } }
                     }
                     if !making.isEmpty {
                         sectionTitle("作りかけのコース", icon: "hammer.fill", color: PlayStyle.goldText)
-                        ForEach(making, id: \.id) { card($0, ready: false) }
+                        ForEach(making, id: \.id) { c in card(c, ready: false).swipeToDelete { deleting = c } }
                     }
                 }
-                .padding(16)
+                .listRowInsets(EdgeInsets(top: 9, leading: 16, bottom: 9, trailing: 16))
+                .listRowSeparator(.hidden)
+                .listRowBackground(Color.clear)
             }
+            .listStyle(.plain)
+            .scrollContentBackground(.hidden)
             .background(Color(.systemGroupedBackground))
             .onChange(of: store.courses, initial: true) {
                 // 遊べるかどうかは重いので、コースが変わったときだけ調べる

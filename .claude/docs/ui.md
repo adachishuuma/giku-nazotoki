@@ -21,6 +21,7 @@ NazoAR/
 ├── Play/                    遊ぶ画面
 │   ├── PlayRootView.swift      遊んでいる間のメイン画面
 │   ├── PlaySheets.swift        下から出る画面
+│   ├── TimeViews.swift         時計・じわじわ手がかり・部屋の時間を変える画面
 │   ├── PlayFullScreens.swift   全画面
 │   └── PlayViewModel.swift     （UI ではない：遊ぶ画面の係）
 ├── Make/                    作る画面
@@ -30,11 +31,14 @@ NazoAR/
 │   ├── CourseEditorView.swift    完成後の編集画面
 │   ├── TurnEditView.swift        ターン・小問・大謎の編集
 │   ├── GimmickEditView.swift     仕掛けの編集
+│   ├── TimeSection.swift         時計・じわじわ手がかりの設定
+│   ├── RoomTimeSection.swift     「時間で変わる部屋」（時刻・時代・物の姿の表・持ち物の変化）
 │   ├── PlacementView.swift       AR で部屋に置く
 │   ├── ValidationView.swift      検証の結果
 │   └── EditorModel.swift         （UI ではない：作る画面の係）
 └── Shared/
     ├── PlayStyle.swift        見た目の共通の決まり
+    ├── RulesView.swift        遊び方・ルールの画面とボタン、左スワイプの「削除」（朝陽）
     └── KeyboardDismisser.swift  外をタップしてキーボードを閉じる
 ```
 
@@ -63,6 +67,8 @@ NazoAR/
 
 | EditRoute | 開く画面 |
 |---|---|
+| `.prop(id)` | 時間で姿が変わる物 `PropEditView` |
+| `.itemChange(id)` | 時間で変わる持ち物 `ItemChangeEditView` |
 | `.courseInfo` | コースの情報（題名・時間）`CourseInfoView` |
 | `.turn(id)` | ターンの編集 `TurnEditView` |
 | `.question(id)` | 小問の編集 `QuestionEditView` |
@@ -110,8 +116,8 @@ NazoAR/
 │     BannerView（お知らせ）      │
 │                          │
 │ HeldItemBar（手に持っている物）  │
-│ PlayActionBar（メモ・持ち物・    │ ← 下のボタン
-│   ヒント・メニュー）            │
+│ PlayActionBar（持ち物・地図・    │ ← 下のボタン
+│   こたえ・ノート・ヒント・メニュー）│
 └──────────────────────────┘
 ```
 
@@ -237,6 +243,8 @@ AR の処理そのものは `ARController` にある。PlacementView は ARContr
 | やりたいこと | 触るファイル |
 |---|---|
 | 色・文字の大きさを変える | Shared/PlayStyle.swift |
+| 遊び方・ルールの文を変える | Shared/RulesView.swift |
+| 一覧の行を左スワイプで消せるようにする | Shared/RulesView.swift の `swipeToDelete`（`List` の行に付ける。消す前に必ず確かめる） |
 | 遊ぶ画面のボタンを足す・並べ替える | Play/PlayRootView.swift（`PlayActionBar`） |
 | 謎のカードの見た目を変える | Play/PlaySheets.swift（`QuestionSheet`） |
 | クリア・時間切れの画面を変える | Play/PlayFullScreens.swift |

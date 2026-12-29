@@ -23,6 +23,8 @@ enum WizardPage: Hashable {
     case turnAnswer(String)
     /// 部屋に置くメモを置く（メモのアイテム ID）
     case memoPlace(String)
+    /// 時刻で姿が変わる物を置く（物の ID）
+    case propPlace(String)
     case join(String)
     case finale(QuestionStep)
     case finalePlace
@@ -32,7 +34,7 @@ enum WizardPage: Hashable {
     /// カメラの映像を出すページか
     var usesCamera: Bool {
         switch self {
-        case .place, .keyPlace, .finalePlace, .map, .memoPlace: true
+        case .place, .keyPlace, .finalePlace, .map, .memoPlace, .propPlace: true
         default: false
         }
     }
@@ -129,7 +131,7 @@ struct CreationWizardView: View {
             // ヒントの言葉のターンは、つなぎ方は自動。代わりに、言葉で解いた答えを決める
             list.append(t.clue != nil ? .turnAnswer(t.id) : .join(t.id))
         }
-        list += steps(c.finale.asQuestion.kind).map { .finale($0) } + [.finalePlace] + keyPage(c.finale.id) + memoPages(c.finale.id) + [.map, .check]
+        list += steps(c.finale.asQuestion.kind).map { .finale($0) } + [.finalePlace] + keyPage(c.finale.id) + memoPages(c.finale.id) + (c.roomStart == nil ? [] : c.timeProps.map { .propPlace($0.id) }) + [.map, .check]
         return list
 
         /// カギを部屋に隠す宝箱なら、カギを置くページ
@@ -156,7 +158,7 @@ struct CreationWizardView: View {
             case .story: pages[index] == .intro && isDone(.story)
             case .question(let id, let step): !isSame(pages[index], question: id) && (step == .prompt ? isThought(id) : true)
             case .finale(let step): !isFinale(pages[index]) && (step == .prompt ? CreationGuide.isThought(model.course.finale.asQuestion) : true)
-            case .place, .keyPlace, .finalePlace, .join, .map, .turnWord, .turnAnswer, .memoPlace: isDone(pages[i])
+            case .place, .keyPlace, .finalePlace, .join, .map, .turnWord, .turnAnswer, .memoPlace, .propPlace: isDone(pages[i])
             default: false
             }
             if !skip { break }
@@ -212,6 +214,9 @@ struct CreationWizardView: View {
         }
         nodes.append(MapNode(id: "finale", label: "大謎", icon: "flag.checkered", group: nil, pages: pages.filter(isFinale) + [.finalePlace]
                                 + following(.finalePlace, in: pages)))
+        for case .propPlace(let id) in pages {
+            nodes.append(MapNode(id: "prop:" + id, label: c.timeProps.first { $0.id == id }?.name ?? "", icon: "sun.and.horizon.fill", group: nil, pages: [.propPlace(id)]))
+        }
         nodes.append(MapNode(id: "map", label: "部屋の地図", icon: "map.fill", group: nil, pages: [.map]))
         nodes.append(MapNode(id: "check", label: "完成", icon: "checkmark.seal.fill", group: nil, pages: [.check]))
         return nodes.map { n in
@@ -261,6 +266,8 @@ struct CreationWizardView: View {
             return Answers.normalize(a) != Answers.normalize(t.clue ?? "")
         case .memoPlace(let id):
             return placed(c.item(id)?.place)
+        case .propPlace(let id):
+            return placed(propPlace(id))
         case .join(let id):
             guard let t = c.turn(id) else { return true }
             return Answers.joinMatchesOfficial(t) && !(t.answers.first.map { ["こ", ""].contains($0) } ?? true)
@@ -274,6 +281,8 @@ struct CreationWizardView: View {
             return report.isPlayable
         }
     }
+
+    private func propPlace(_ id: String) -> String? { model.course.timeProps.first { $0.id == id }?.place }
 
     private func hasNamedPlace(_ id: String?) -> Bool {
         guard let id, let p = model.course.place(id) else { return false }
@@ -310,6 +319,7 @@ struct CreationWizardView: View {
         case .turnWord: return ("key.horizontal.fill", done ? "ヒントの言葉が決まった！" : "先に、このターンのヒントの言葉を決めよう")
         case .turnAnswer: return ("doc.text.fill", done ? "問題用紙ができた！" : "このターンの問題用紙を作ろう")
         case .memoPlace: return ("note.text", done ? "メモを置けた！" : "メモを部屋に置こう")
+        case .propPlace: return ("sun.and.horizon.fill", done ? "置けた！" : "時刻で変わる物を 部屋に置こう")
         case .map: return ("map.fill", done ? "地図を保存できた！" : CameraTodo.map(ar: ar))
         case .check: return ("checkmark.seal.fill", done ? "完成！" : "赤い所をタップして直そう")
         }
@@ -322,6 +332,7 @@ struct CreationWizardView: View {
         case .keyPlace(let id): id == model.course.finale.id ? "大謎のカギ" : "\(model.course.question(id)?.title ?? "")のカギ"
         case .join(let id), .turnWord(let id), .turnAnswer(let id): model.course.turn(id)?.title
         case .memoPlace(let id): model.course.question(ofMemo: id).map { "\($0.title)のメモ" }
+        case .propPlace(let id): model.course.timeProps.first { $0.id == id }?.name
         case .finale, .finalePlace: "大謎"
         default: nil
         }
@@ -432,6 +443,8 @@ struct CreationWizardView: View {
             WizardTurnAnswerForm(model: model, turnID: id).id(page)
         case .memoPlace(let id):
             placeContent(model.course.item(id)?.place, key: id)
+        case .propPlace(let id):
+            placeContent(propPlace(id), key: "prop:" + id)
         case .join(let id):
             if let t = model.turn(id) {
                 WizardJoinForm(model: model, turn: t, isLastTurn: model.course.turns.last?.id == id) { current = .question($0, .prompt) }
@@ -585,6 +598,7 @@ private struct WizardQuestionStep: View {
             case .extras:
                 if questionID == model.course.finale.id { TrailSection(model: model, simple: true) }
                 RevealSection(model: model, questionID: questionID, simple: true)
+                TimedClueSection(model: model, questionID: questionID)
                 MemoSection(model: model, questionID: questionID, simple: true)
                 DisclosureGroup("名前を変える") {
                     if let place = model.course.question(questionID)?.place, let i = model.course.places.firstIndex(where: { $0.id == place }) {

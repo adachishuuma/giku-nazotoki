@@ -26,7 +26,8 @@ struct ToolTests {
         p.send(.start)
         #expect(p.state.inventory.contains(tool.itemID))
         #expect(!p.engine.isAvailable("q2", in: p.state))
-        p.send(.use(item: tool.itemID, target: "p2"))
+        #expect(p.engine.useTargets(of: tool.itemID, in: p.state) == ["p2"])
+        p.send(tool == .clock ? .clockSet(target: "p2", hours: ClockSetting().hours) : .use(item: tool.itemID, target: "p2"))
         #expect(p.engine.isAvailable("q2", in: p.state))
         #expect(p.state.inventory.contains(tool.itemID))
     }

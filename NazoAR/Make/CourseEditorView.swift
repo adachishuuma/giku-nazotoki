@@ -30,6 +30,8 @@ struct EditDestination: View {
         case .question(let id): QuestionEditView(model: model, questionID: id)
         case .finale: FinaleEditView(model: model)
         case .gimmick(let id): GimmickEditView(model: model, gimmickID: id)
+        case .prop(let id): PropEditView(model: model, propID: id)
+        case .itemChange(let id): ItemChangeEditView(model: model, changeID: id)
         case .placement(let id): PlacementView(model: model, focus: id)
         case .alignArt(let id): AlignSetupView(model: model, placeID: id)
         case .thing(let id): ThingEditView(model: model, thingID: id)
@@ -59,6 +61,7 @@ struct CourseEditorView: View {
     @State private var deletingGimmick: Gimmick?
     /// 作っておいた仕掛けから選んでいる
     @State private var pickingGimmick = false
+    @State private var deletingProp: TimeProp?
 
     var body: some View {
         List {
@@ -67,6 +70,7 @@ struct CourseEditorView: View {
             flowSection
             roomSection
             memoSection
+            RoomTimeSection(model: model) { deletingProp = $0 }
             gimmickSection
             Section {
                 NavigationLink(value: EditRoute.details) {
@@ -116,6 +120,14 @@ struct CourseEditorView: View {
             Button("やめる", role: .cancel) {}
         } message: { _ in
             Text("元に戻せません。")
+        }
+        .alert("「\(deletingProp?.name ?? "")」を消しますか？",
+               isPresented: Binding(get: { deletingProp != nil }, set: { if !$0 { deletingProp = nil } }),
+               presenting: deletingProp) { p in
+            Button("消す", role: .destructive) { model.update { $0.removeProp(p.id) } }
+            Button("やめる", role: .cancel) {}
+        } message: { _ in
+            Text("時刻ごとの姿も消えます。元に戻せません。")
         }
         .fullScreenCover(item: $playing) { vm in
             PlayRootView(vm: vm, onExit: { playing = nil })
@@ -179,6 +191,7 @@ struct CourseEditorView: View {
                 NavigationLink(value: EditRoute.turn(t.id)) {
                     TurnBox(index: i, turn: t, course: model.course)
                 }
+                .swipeToDelete { deletingTurn = t }
             }
             .onMove { from, to in model.update { $0.turns.move(fromOffsets: from, toOffset: to) } }
             .onDelete { idx in deletingTurn = idx.first.map { model.course.turns[$0] } }
@@ -204,6 +217,8 @@ struct CourseEditorView: View {
                 }
             }
             .textCase(nil)
+        } footer: {
+            Text("ターンは 左にスワイプで消せます。小問は、ターンを開いてから 左にスワイプ。")
         }
     }
 
@@ -274,7 +289,7 @@ struct CourseEditorView: View {
     }
 
     private var gimmickSection: some View {
-        let handMade = model.course.gimmicks.filter { !Reveal.isTemplateGimmick($0.id) && !Course.isMemoGimmick($0.id) }
+        let handMade = model.course.gimmicks.filter { !Reveal.isTemplateGimmick($0.id) && !Course.isMemoGimmick($0.id) && !Course.isClueGimmick($0.id) && !Course.isPropGimmick($0.id) }
         return Section {
             ForEach(model.course.allQuestions.filter { model.course.reveal(of: $0.id) != nil }, id: \.id) { q in
                 if let r = model.course.reveal(of: q.id) {
@@ -288,6 +303,7 @@ struct CourseEditorView: View {
                     EditorRow(icon: "gearshape.fill", color: PlayStyle.gold, title: g.title,
                               detail: PartCatalog.summary(JSONValue.from(g.trigger), family: .trigger, course: model.course))
                 }
+                .swipeToDelete { deletingGimmick = g }
             }
             .onDelete { idx in deletingGimmick = idx.first.map { handMade[$0] } }
             Button { model.addGimmick() } label: { Label("仕掛けを自分で組み立てる", systemImage: "plus.circle.fill") }

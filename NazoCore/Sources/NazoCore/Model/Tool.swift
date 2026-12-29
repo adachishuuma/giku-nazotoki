@@ -6,6 +6,8 @@ import Foundation
 public enum ToolKind: String, CaseIterable, Sendable {
     case blacklight
     case mirror
+    /// 部屋の氷・影・日めくりに使い、針を進めて時間を変える（TimeGimmick）
+    case clock
     /// 光を結ぶ（場所を結ぶ）ときに使う
     case airPen
     /// 持っている間、遊ぶ人の声を聞く（きっかけ speak）
@@ -17,6 +19,7 @@ public enum ToolKind: String, CaseIterable, Sendable {
         switch self {
         case .blacklight: "ブラックライト"
         case .mirror: "手鏡"
+        case .clock: "ふしぎな時計"
         case .airPen: "空中ペン"
         case .megaphone: "拡声器"
         }
@@ -26,6 +29,7 @@ public enum ToolKind: String, CaseIterable, Sendable {
         switch self {
         case .blacklight: "🟣"
         case .mirror: "🪞"
+        case .clock: "🕰️"
         case .airPen: "🖊️"
         case .megaphone: "📢"
         }
@@ -36,6 +40,7 @@ public enum ToolKind: String, CaseIterable, Sendable {
         switch self {
         case .blacklight: "見えないインクで書かれた文字を照らす"
         case .mirror: "鏡文字（反対向きの文字）を映して読む"
+        case .clock: "氷・影・日めくりの 時間を進める"
         case .airPen: "解いた謎の光を、空中に線を引いて結ぶ"
         case .megaphone: "謎の答えや合言葉を、声に出して叫ぶ"
         }
@@ -46,6 +51,7 @@ public enum ToolKind: String, CaseIterable, Sendable {
         switch self {
         case .blacklight: "なにも 書かれていない 紙。でも かすかに インクの においが…"
         case .mirror: "読めない 字が ならんでいる。反対の 世界の ことば…？"
+        case .clock: ClockSetting().guide
         case .airPen: ""
         case .megaphone: "ひみつの ことばを 待っている。大きな 声が とどけば…"
         }
@@ -64,6 +70,7 @@ public enum ToolKind: String, CaseIterable, Sendable {
         switch self {
         case .blacklight: "ライトを当てると、文字が 光って 浮かんだ！ 謎があらわれた！"
         case .mirror: "鏡に映すと、文字が 読めた！ 謎があらわれた！"
+        case .clock: "時が 動いた！ 謎があらわれた！"
         case .airPen: "空中ペンで 線を 引いた！"
         case .megaphone: "ことばが ひびきわたった！ 謎があらわれた！"
         }
@@ -92,12 +99,14 @@ extension Course {
             if case .sequence(let steps, _)? = g.memory { triggers += steps }
             for t in triggers {
                 if case .use(let item, _, _) = t { ids.append(item) }
+                if case .setClock = t { ids.append(ToolKind.clock.itemID) }
                 if case .speak = t { ids.append(ToolKind.megaphone.itemID) }
             }
             return ids
         })
         let spoken = answerIDs.contains(where: isSpoken)
-        return ToolKind.allCases.filter { used.contains($0.itemID) || $0 == .megaphone && spoken }
+        // 部屋の時刻を変えるのは、時計
+        return ToolKind.allCases.filter { used.contains($0.itemID) || ($0 == .megaphone && spoken) || ($0 == .clock && roomStart != nil) }
     }
 
     /// 答えを入れるもの（小問・ターン・大謎）の ID

@@ -20,6 +20,14 @@ public struct Course: Codable, Equatable, Sendable {
     public var camera: CameraSettings?
     /// あらかじめ撮った写真（M8。なしも可）
     public var presetPhotos: [PresetPhoto]?
+    /// 部屋の時刻（0〜23 時）の始まり。nil なら、部屋の時刻は使わない（RoomTime.swift。前の版のコースにはない）
+    public var roomStart: Int?
+    /// 時刻で姿が変わる物（なしも可）
+    public var props: [TimeProp]?
+    /// 部屋の時間を、時刻ではなく時代で変えるときの年（例：-100・0・100）。nil なら時刻
+    public var eras: [Int]?
+    /// 時間を変えると別の物になる持ち物（なしも可）
+    public var itemChanges: [ItemChange]?
 
     public init(
         version: Int = 1, id: String, title: String, story: String = "",

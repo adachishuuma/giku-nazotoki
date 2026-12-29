@@ -44,8 +44,9 @@
 | ファイル | 何をしているか |
 |---|---|
 | `PlayViewModel.swift` | **遊ぶ画面の係（中心）**。<br>・AR から届いたできごとを NazoCore のエンジンに渡し、返ってきた結果（カードを出す、アイテムを渡す、など）を画面と AR に反映する<br>・答えを送る、ヒントを開く、持ち物を使う<br>・タイマー、進み具合の保存と再開<br>・閉じたあとに動き続けないよう止める（`stopped`） |
-| `PlayRootView.swift` | **遊んでいる間のメイン画面**。カメラの映像の上に、上の帯（時間・進み具合）、下のボタン（メモ・持ち物・ヒント・メニュー）、照準、正解の演出、お知らせを重ねる。「閉じる」の処理（`close()`）もここ |
+| `PlayRootView.swift` | **遊んでいる間のメイン画面**。カメラの映像の上に、上の帯（時間・進み具合）、下のボタン（持ち物・地図・こたえ・ノート・ヒント・メニュー）、照準、正解の演出、お知らせを重ねる。「閉じる」の処理（`close()`）もここ |
 | `PlaySheets.swift` | 下から出てくる画面。謎のカード（答えを入れる）、ヒント、メモ、持ち物、一時停止メニュー |
+| `TimeViews.swift` | 時間の仕掛けの画面。部屋の時間に合わせた色、ふしぎな時計（針を回す）、部屋の時間を変える画面と札、じわじわ手がかりと早わざの星 |
 | `PlayFullScreens.swift` | 全画面で出る画面。はじめる前、カメラが使えないとき、クリア、時間切れ |
 | `TurnSheetView.swift` | ターンの問題用紙（マスに書く）と、答えを入れる所（叫んで答える謎では出さない） |
 | `VoiceListener.swift` | 拡声器を持っている間だけ、マイクの声を文字にする。許可の確認、聞き取りのやり直し、マイクの開け閉め。言葉が合うかは NazoCore の `SpokenWords` が決める |
@@ -73,6 +74,8 @@
 | `CreationGuide.swift` | 「考えた／置いた」などの進み具合を調べる計算と、それを表示する小さな部品（チップ、進み具合の見出し） |
 | `CourseEditorView.swift` | **完成後の編集画面**（ターン・小問・大謎の一覧、試しに遊ぶ）。コースの情報（題名・時間）の画面もここ |
 | `TurnEditView.swift` | ターン・小問・大謎それぞれの編集画面 |
+| `TimeSection.swift` | 時間の仕掛けの設定（時計の時刻と変わるもの・じわじわ手がかり） |
+| `RoomTimeSection.swift` | 「時間で変わる部屋」の設定（時刻か時代か・時間で姿が変わる物の表・昔にしたことが残る変化・時間で変わる持ち物） |
 | `GimmickEditView.swift` | 仕掛け（もし・いつ・どうなる）の編集画面と、部品を選んで中身を決める画面。「▶︎ 試す」で仕掛けを試せる |
 | `GimmickLibraryView.swift` | 仕掛けをつくる（コースとは別に作っておく画面）と、作っておいた仕掛けをコースに取り込むシート。取り込みの中身は EditorModel.importGimmick、保存は CourseStore.library / saveLibrary |
 | `ThingEditView.swift` / `PhotoFilterEditor.swift` | 物をつくる画面（M8）／写真の絞り込みを決める画面（M8） |
@@ -103,6 +106,7 @@
 |---|---|
 | `AnswerGrid.swift` | 問題用紙のマス（`AnswerGrid`）と、上下の文が付いた紙（`TurnSheetPaper`）。遊ぶ画面と作る画面の見本で使う |
 | `PlayStyle.swift` | 色・ボタンの形など、見た目の共通の決まり |
+| `RulesView.swift` | 遊び方・ルールの画面（`RulesView`）と、それを開くボタン（`RulesButton`）。一覧の行を左スワイプして出す「削除」（`swipeToDelete`）もここ |
 | `KeyboardDismisser.swift` | 入力欄の外をタップしたらキーボードを閉じる |
 
 ---
@@ -115,6 +119,8 @@
 |---|---|
 | `Model/Course.swift` | コースのデータの形（コース・ターン・小問・大謎・置き場所・持ち物） |
 | `Model/Gimmick.swift` | 仕掛けのデータの形と、部品（きっかけ・条件・記憶・結果）の種類 |
+| `Model/TimeGimmick.swift` | 時間の仕掛けの決まり（ふしぎな時計・じわじわ手がかり・早わざの星） |
+| `Model/RoomTime.swift` | 部屋の時間の決まり（時刻と時代・時間で姿が変わる物・過去にしたことが残る変化・時間で変わる持ち物） |
 | `Model/GameState.swift` | 遊んでいる途中の状態（解いた謎、持ち物、記憶など） |
 | `Model/PartCatalog.swift` | 部品の一覧と説明。作る画面の部品選びはこれを見て作られる |
 | `Model/CourseIO.swift` | コースを JSON に書く・読む |
