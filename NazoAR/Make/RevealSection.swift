@@ -9,7 +9,6 @@ extension RevealStyle {
         case .approach: "figure.walk"
         case .chest: "shippingbox.fill"
         case .keyChest: "key.fill"
-        case .dark: "lightbulb.fill"
         case .blacklight: "flashlight.on.fill"
         case .mirror: "rectangle.portrait.on.rectangle.portrait.angled"
         }
@@ -22,7 +21,6 @@ extension RevealStyle {
         case .approach: "近づくと出る"
         case .chest: "宝箱をタップすると出る"
         case .keyChest: "カギで宝箱を開けると出る"
-        case .dark: "まっくらな部屋で あかりをつけると出る"
         default: "\(tool?.name ?? "道具")を使うと出る（\(tool?.use ?? "")）"
         }
     }
@@ -37,7 +35,6 @@ extension RevealStyle {
         case .approach: "近づく"
         case .chest: "宝箱"
         case .keyChest: "カギの宝箱"
-        case .dark: "まっくら部屋"
         default: tool?.name ?? ""
         }
     }

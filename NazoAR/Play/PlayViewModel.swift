@@ -524,22 +524,13 @@ final class PlayViewModel {
         }
     }
 
-    // MARK: 仕掛けのヒントと、まっくらな部屋
+    // MARK: 仕掛けのヒント
 
     /// 仕掛けでかくれている謎のヒント（場所 → やり方の順）。かくれていなければ nil
     func gimmickHints(_ question: String) -> [String]? {
         guard let s = engine.mapSpots(in: state).first(where: { $0.id == question }), s.status == .gimmick else { return nil }
         let hint = s.hint.flatMap { $0.trimmingCharacters(in: .whitespaces).isEmpty ? nil : $0 }
         return [s.placeLabel.map { "場所は「\($0)」。小さな吹き出しを さがそう" }, hint].compactMap { $0 }
-    }
-
-    /// 画面を暗くするか（スイッチを押すまで、その近くだけ）
-    var inDark: Bool {
-        guard phase == .playing else { return false }
-        guard isTrial else { return ar.inDark }
-        return engine.guides(in: state).contains { g in
-            g.place == trialLookingAt && state.visible.contains { $0.action == .show(place: g.place, what: .model("switch")) }
-        }
     }
 
     // MARK: 宝石とノート
@@ -627,7 +618,7 @@ final class PlayViewModel {
             trialPhoto()
             return
         }
-        guard let shot = ar.currentShot(dark: inDark) else {
+        guard let shot = ar.currentShot() else {
             enqueueBanner("ゆっくり動かしてから 撮ってね")
             return
         }

@@ -192,7 +192,7 @@ struct AlignSetupView: View {
     /// 視点からのずれ（確かめるとき）
     private var offsetBadge: some View {
         TimelineView(.periodic(from: .now, by: 0.3)) { _ in
-            if let p = place, let shot = ar.currentShot(dark: false), let o = PhotoMath.offset(from: p, shot: shot) {
+            if let p = place, let shot = ar.currentShot(), let o = PhotoMath.offset(from: p, shot: shot) {
                 let ok = PhotoMath.isFromViewpoint(p, shot: shot)
                 Badge(text: ok ? "✓ そろう位置（\(String(format: "%.2f", o.distance))m・\(Int(o.angle))°）"
                           : "視点まで \(String(format: "%.2f", o.distance))m・向きのずれ \(Int(o.angle))°",

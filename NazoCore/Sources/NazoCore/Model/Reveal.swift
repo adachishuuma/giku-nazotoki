@@ -13,8 +13,6 @@ public enum RevealStyle: String, CaseIterable, Sendable {
     case chest
     /// カギで宝箱を開ける（カギは前の謎を解くともらえる）
     case keyChest
-    /// まっくらな部屋のスイッチを押す
-    case dark
     // 道具を使うと出る（ToolKind と同じ名前）
     case blacklight, mirror
 
@@ -29,7 +27,6 @@ public enum RevealStyle: String, CaseIterable, Sendable {
         case .approach: "小さな 小さな 声が する。ここからでは 聞きとれない…"
         case .chest: "古い宝箱が ねむっている。カギは かかっていないようだ…"
         case .keyChest: "かたく 閉ざされた 宝箱。ぴったり合う カギは どこに…"
-        case .dark: "まっくらな 部屋が ある。あかりさえ つけば、何か 見えそうだ…"
         default: tool?.guide ?? ""
         }
     }
@@ -42,7 +39,6 @@ public enum RevealStyle: String, CaseIterable, Sendable {
         case .approach: "もっと 近づいてみよう"
         case .chest: "宝箱を タップしてみよう"
         case .keyChest: "カギは 謎を解いたり、部屋を さがしたりすると 見つかるよ（かけらは 持ち物の台で 合わせる）。カギは「部屋で使う」で 宝箱へ"
-        case .dark: "近づいて、スイッチを タップしてみよう"
         default: tool?.hint ?? ""
         }
     }
@@ -56,7 +52,6 @@ public enum RevealStyle: String, CaseIterable, Sendable {
         switch self {
         case .chest, .keyChest: "chest"
         case .rub: "dusty"
-        case .dark: "switch"
         default: nil
         }
     }
@@ -65,7 +60,6 @@ public enum RevealStyle: String, CaseIterable, Sendable {
     var effect: EffectKind {
         switch self {
         case .chest, .keyChest: .open
-        case .dark: .glow
         case .blacklight: .blacklight
         default: .sparkle
         }
@@ -75,7 +69,6 @@ public enum RevealStyle: String, CaseIterable, Sendable {
         switch self {
         case .chest, .keyChest: "宝箱が開いて、謎があらわれた！"
         case .rub: "ピカピカになった！ 謎があらわれた！"
-        case .dark: "パッと 明るくなった！ 謎があらわれた！"
         case .look, .approach: "謎があらわれた！"
         default: tool?.message ?? "謎があらわれた！"
         }
@@ -135,9 +128,8 @@ extension Course {
         case .rub: style = .rub
         case .approach: style = .approach
         case .tap:
-            // 宝箱とスイッチは、どちらもタップ。置いてある形で見分ける
-            let isSwitch = gimmick("box:\(questionID)")?.actions.contains { if case .show(_, .model("switch")) = $0 { true } else { false } } ?? false
-            style = isSwitch ? .dark : .chest
+            // 前の版の「まっくらな部屋」（スイッチをタップ）も、タップで出る宝箱として読む（真っ暗な部屋はなくした：2026-12-29）
+            style = .chest
         case .use(let item, _):
             if item.hasPrefix("tool:") {
                 // なくした道具（前の版の虫眼鏡など）は、ひな形として読まない
@@ -250,7 +242,7 @@ extension Course {
         case .look: trigger = .lookAt(target: p, seconds: 2)
         case .rub: trigger = .rub(target: p, count: 3)
         case .approach: trigger = .approach(target: p, distance: 0.5)
-        case .chest, .dark: trigger = .tap(target: p)
+        case .chest: trigger = .tap(target: p)
         case .keyChest:
             trigger = .use(item: key, target: p)
             conditions.append(.has(item: key))

@@ -70,8 +70,6 @@ final class ARController {
     private(set) var lookingAt: String?
     private(set) var peeking: Set<String> = []
     private(set) var isPinching = false
-    /// まっくらな部屋（まだあかりをつけていないスイッチの近く）にいる
-    private(set) var inDark = false
     /// 置き場所 ID → アンカーがある
     private(set) var placedIDs: Set<String> = []
 
@@ -126,13 +124,10 @@ final class ARController {
 
     // 描く物の覚え
     @ObservationIgnored private var renderInput: (questions: [Question], guides: [GimmickGuide], state: GameState)?
-    @ObservationIgnored private var darkPlaces: Set<String> = []
     /// 今さわると何か起きる置き場所（エンジンが決める）
     @ObservationIgnored private var targets = PlaceTargets()
     /// 最後のタップで謎カードを開いた置き場所。重なった別の謎へ順番に回すため
     @ObservationIgnored var openedCard: String?
-    /// この距離まで近づくと暗くなる（★仮、m）
-    static let darkDistance = 1.3
     @ObservationIgnored private var markerSelection: String?
     /// そろう絵の破片（置き場所 ID → 破片をまとめた物と、作ったときの値）
     @ObservationIgnored private var alignEntities: [String: (entity: Entity, art: AlignArt)] = [:]
@@ -303,10 +298,6 @@ final class ARController {
                 lookAngles[id] = Double(angle)
             }
         }
-
-        // 境目でちらつかないように、出るときは少し遠くまで暗いままにする
-        let dark = mode == .play && darkPlaces.contains { (distances[$0] ?? .infinity) < Self.darkDistance + (inDark ? 0.3 : 0) }
-        if inDark != dark { inDark = dark }
 
         updatePreview(frame)
         guard mode == .play else {
@@ -892,7 +883,6 @@ final class ARController {
             let shaped = Dictionary(input.state.visible.compactMap { e -> (String, String)? in
                 if case .show(let p, .model(let m)) = e.action { (p, m) } else { nil }
             }, uniquingKeysWith: { a, _ in a })
-            darkPlaces = Set(input.guides.map(\.place).filter { shaped[$0] == "switch" })
             let opened = Set(course.gimmicks.filter { input.state.fired.contains($0.id) }.flatMap(\.actions)
                 .compactMap { if case .effect(_, let p) = $0 { p } else { nil } })
             for g in input.guides {
@@ -1078,7 +1068,7 @@ extension ARController {
     var canTakePhoto: Bool { tracking == .normal }
 
     /// 今の画面の、撮った位置と向き。画面の右・上の向きも含める（縦持ち・横持ちに関わらず、見えている通りにする）
-    func currentShot(dark: Bool) -> PhotoShot? {
+    func currentShot() -> PhotoShot? {
         let b = arView.bounds
         guard b.width > 0, b.height > 0,
               let center = arView.ray(through: CGPoint(x: b.midX, y: b.midY)),
@@ -1095,7 +1085,7 @@ extension ARController {
         return PhotoShot(position: [Double(pos.x), Double(pos.y), Double(pos.z)],
                          orientation: [Double(q.imag.x), Double(q.imag.y), Double(q.imag.z), Double(q.real)],
                          fovDeg: Double(2 * atan(tanHalf) * 180 / .pi), aspect: Double(b.width / b.height),
-                         phoneHeight: phoneHeight, dark: dark)
+                         phoneHeight: phoneHeight)
     }
 
     /// AR 画面を画像にする（カメラ映像と仮想の物の両方が入る）

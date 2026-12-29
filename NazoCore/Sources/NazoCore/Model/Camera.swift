@@ -21,23 +21,20 @@ public struct PhotoShot: Codable, Equatable, Sendable {
     public var aspect: Double
     /// スマホの床からの高さ（m）
     public var phoneHeight: Double?
-    /// まっくらな部屋の中で撮ったか
-    public var dark: Bool
 
     public init(position: [Double], orientation: [Double], fovDeg: Double = 60, aspect: Double = 0.75,
-                phoneHeight: Double? = nil, dark: Bool = false) {
+                phoneHeight: Double? = nil) {
         self.position = position
         self.orientation = orientation
         self.fovDeg = fovDeg
         self.aspect = aspect
         self.phoneHeight = phoneHeight
-        self.dark = dark
     }
 
     /// 4×4 の行列（列優先）の位置と向きで撮った写真（置き場所の transform など）
-    public init(transform m: [Double], fovDeg: Double = 60, aspect: Double = 0.75, phoneHeight: Double? = nil, dark: Bool = false) {
+    public init(transform m: [Double], fovDeg: Double = 60, aspect: Double = 0.75, phoneHeight: Double? = nil) {
         self.init(position: Vec3.position(of: m).array, orientation: Quat(matrix: m).array,
-                  fovDeg: fovDeg, aspect: aspect, phoneHeight: phoneHeight, dark: dark)
+                  fovDeg: fovDeg, aspect: aspect, phoneHeight: phoneHeight)
     }
 }
 
@@ -51,7 +48,6 @@ public struct PhotoRecord: Codable, Equatable, Sendable {
     public var fovDeg: Double
     public var aspect: Double
     public var phoneHeight: Double?
-    public var dark: Bool
     /// 写っていた置き場所
     public var places: [String]
     /// 写っていた置き場所に、そのとき出ていたアイテム
@@ -69,14 +65,13 @@ public struct PhotoRecord: Codable, Equatable, Sendable {
         fovDeg = shot.fovDeg
         aspect = shot.aspect
         phoneHeight = shot.phoneHeight
-        dark = shot.dark
         self.places = places
         self.items = items
         self.tags = tags
     }
 
     public var shot: PhotoShot {
-        PhotoShot(position: position, orientation: orientation, fovDeg: fovDeg, aspect: aspect, phoneHeight: phoneHeight, dark: dark)
+        PhotoShot(position: position, orientation: orientation, fovDeg: fovDeg, aspect: aspect, phoneHeight: phoneHeight)
     }
 
     /// 書いた置き場所・アイテムが全部写っているか（空なら何でも合う）

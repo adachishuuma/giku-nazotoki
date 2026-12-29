@@ -188,9 +188,6 @@ struct PhotoThumb: View {
                         .padding(4)
                 }
             }
-            .overlay(alignment: .bottomLeading) {
-                if photo.dark { Text("🌙").font(.system(size: 14)).padding(4) }
-            }
             .accessibilityLabel("写真 \(photo.id)")
     }
 }
@@ -236,7 +233,6 @@ struct PhotoZoomView: View {
                     HStack(spacing: 6) {
                         Text(formatTime(photo.takenAt)).font(PlayStyle.small)
                         if let t = photo.turn.flatMap({ vm.course.turn($0)?.title }) { Text(t).font(PlayStyle.small) }
-                        if photo.dark { Text("🌙 暗いときに撮った").font(PlayStyle.small) }
                         ForEach(vm.photoTags(photo), id: \.self) { tag in
                             Text(tag).font(.system(size: 12, weight: .bold))
                                 .padding(.horizontal, 6).padding(.vertical, 2)

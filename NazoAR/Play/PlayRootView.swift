@@ -98,8 +98,6 @@ struct PlayRootView: View {
             if vm.phase == .aligning || vm.phase == .alignFailed {
                 AlignOverlay(vm: vm, onClose: close)
             } else {
-                // まっくらな部屋：真ん中だけ、懐中電灯のように見える
-                if vm.inDark { DarkRoom().transition(.opacity) }
                 // ブラックライト：画面のふちが紫に光る
                 UVFlash(trigger: vm.uvFlash)
                 // 空中ペン：指で画面に線を描く（2D）
@@ -136,7 +134,6 @@ struct PlayRootView: View {
                 .padding(.horizontal, 12)
                 .padding(.vertical, 8)
                 .animation(.easeInOut(duration: 0.25), value: vm.banner)
-                .animation(.easeOut(duration: 0.5), value: vm.inDark)
 
                 if vm.showMagnifier, let text = vm.magnifyText {
                     Magnifier(text: text)
@@ -319,20 +316,6 @@ struct BannerView: View {
             .padding(.horizontal, 14)
             .padding(.vertical, 8)
             .background(PlayStyle.barBackground, in: RoundedRectangle(cornerRadius: 12))
-    }
-}
-
-// MARK: - まっくらな部屋
-
-struct DarkRoom: View {
-    var body: some View {
-        GeometryReader { geo in
-            RadialGradient(colors: [.black.opacity(0.25), .black.opacity(0.75), .black.opacity(0.97)], center: .center,
-                           startRadius: 30, endRadius: geo.size.width * 0.42)
-        }
-        .ignoresSafeArea()
-        .allowsHitTesting(false)
-        .accessibilityLabel("まっくらで よく見えない")
     }
 }
 
