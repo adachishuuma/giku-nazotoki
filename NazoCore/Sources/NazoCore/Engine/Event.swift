@@ -16,7 +16,7 @@ public enum Event: Equatable, Sendable {
     case trace(target: String, shape: String)
     case shake
     case tilt(direction: TiltDirection)
-    /// 合わせる台に置いたアイテムと写真 ID（どちらも置いた順）
+    /// 合成台に置いたアイテムと写真 ID（どちらも置いた順）
     case combine(items: [String], photos: [String] = [])
     /// カメラで撮った（撮った位置と向き）。写っていた物はエンジンが決める
     case photo(PhotoShot)

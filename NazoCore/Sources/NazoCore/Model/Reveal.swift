@@ -44,7 +44,7 @@ public enum RevealStyle: String, CaseIterable, Sendable {
         case .rub: "指で ゴシゴシ こすって、みがいてみよう"
         case .approach: "もっと 近づいてみよう"
         case .chest: "宝箱を タップしてみよう"
-        case .keyChest: "カギは 謎を解いたり、部屋を さがしたりすると 見つかるよ（かけらは 持ち物の台で 合わせる）。カギは「部屋で使う」で 宝箱へ"
+        case .keyChest: "カギは 謎を解いたり、部屋を さがしたりすると 見つかるよ（かけらは 持ち物の 合成台で 合わせる）。カギは「部屋で使う」で 宝箱へ"
         case .clock: ClockSetting().hint
         default: tool?.hint ?? ""
         }
@@ -149,7 +149,7 @@ public struct Reveal: Equatable, Sendable {
                words: words ?? self.words, facing: facing ?? self.facing)
     }
 
-    /// 合わせる台に置ける数
+    /// 合成台に置ける数
     public static let maxKeySources = 4
 
     /// ひな形が作った仕掛け・旗・アイテムの ID の頭。手で作る ID（g_1 など）とは「:」で見分ける
@@ -253,6 +253,23 @@ extension Course {
         turns.removeAll { $0.id == id }
         finale.uses.removeAll { gone.contains($0) }
         refreshReveals()
+    }
+
+    /// 「合わせる台」を「合成台」に改名した（2026-12-31）。アプリが用意したヒントだけ直し、作る人が書いたことばは変えない
+    static let renamedHints = [
+        "写真を 左 → 右の順に 合わせる台に置こう": "写真を 左 → 右の順に 合成台に置こう",
+        "持ち物の台で かけらを 合わせて、できたカギを 宝箱に 使おう": "持ち物の 合成台で かけらを 合わせて、できたカギを 宝箱に 使おう",
+        "カギは 謎を解いたり、部屋を さがしたりすると 見つかるよ（かけらは 持ち物の台で 合わせる）。カギは「部屋で使う」で 宝箱へ": RevealStyle.keyChest.defaultHint,
+    ]
+
+    /// 前の版で保存したコースの、アプリが用意したヒントを新しい名前にそろえる
+    public mutating func refreshRenamedHints() {
+        func new(_ s: String) -> String { Self.renamedHints[s] ?? s }
+        for t in turns.indices {
+            for i in turns[t].questions.indices { turns[t].questions[i].hints = turns[t].questions[i].hints.map(new) }
+        }
+        finale.hints = finale.hints.map(new)
+        for i in gimmicks.indices { gimmicks[i].hint = gimmicks[i].hint.map(new) }
     }
 
     // MARK: 中身

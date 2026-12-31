@@ -119,6 +119,7 @@ final class CourseStore {
             guard let data = try? Data(contentsOf: dir.appendingPathComponent("course.json")) else { return nil }
             // 前の版で作った「謎の出し方」も、今の形（ことば・置いてある形）にそろえる
             var course = try? CourseIO.decodeCourse(data)
+            course?.refreshRenamedHints()
             course?.refreshReveals()
             return course
         }.sorted { $0.title < $1.title }

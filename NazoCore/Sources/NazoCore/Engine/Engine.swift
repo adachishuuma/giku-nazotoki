@@ -346,7 +346,7 @@ struct Run {
         return base.map { now - $0 >= seconds } ?? false
     }
 
-    /// きっかけとできごとが合うか。photo は撮った写真、photos は持っている写真（合わせる台の写真を探す）
+    /// きっかけとできごとが合うか。photo は撮った写真、photos は持っている写真（合成台の写真を探す）
     static func matches(_ t: Trigger, _ e: Event, correct: Bool?, ignoringTarget ig: Bool,
                         photo: PhotoRecord? = nil, photos: [PhotoRecord] = [], course: Course? = nil) -> Bool {
         switch (t, e) {

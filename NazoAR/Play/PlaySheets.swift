@@ -341,7 +341,7 @@ struct InventorySheet: View {
                 }
                 if tab == .photos {
                     PhotoGrid(vm: vm) { id in placeOnTable(id) }
-                    Text("写真も 合わせる台に 置けるよ").font(PlayStyle.small).foregroundStyle(.secondary)
+                    Text("写真も 合成台に 置けるよ").font(PlayStyle.small).foregroundStyle(.secondary)
                 } else {
                 itemsPage(items)
                 }

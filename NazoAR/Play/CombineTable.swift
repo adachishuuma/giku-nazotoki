@@ -1,7 +1,7 @@
 import NazoCore
 import SwiftUI
 
-/// 合わせる台（画面19）。置いた写真・アイテムを指でドラッグして並べる。
+/// 合成台（画面19）。置いた写真・アイテムを指でドラッグして並べる。
 /// 写真どうしは、横に近づけるとぴたっとくっつく（1 枚の長い絵のように）。合わせるときは、左から順に並べた順番で送る。
 struct CombineTable: View {
     var vm: PlayViewModel
@@ -25,7 +25,7 @@ struct CombineTable: View {
         GeometryReader { geo in
             ZStack(alignment: .topLeading) {
                 if table.isEmpty {
-                    Text("合わせる台（ドラッグか「台に置く」）")
+                    Text("合成台（ドラッグか「台に置く」）")
                         .foregroundStyle(.secondary)
                         .frame(width: geo.size.width, height: Self.height)
                 }

@@ -137,7 +137,7 @@
         { "kind": "openQuestion", "question": "q_final" }
       ],
       "guide": "かたく 閉ざされた 宝箱。ぴったり合う カギは どこに…",
-      "hint": "持ち物の台で かけらを 合わせて、できたカギを 宝箱に 使おう",
+      "hint": "持ち物の 合成台で かけらを 合わせて、できたカギを 宝箱に 使おう",
       "repeat": "once" },
     { "id": "g_show_chest", "title": "宝箱を置いておく",
       "trigger": { "kind": "start" },

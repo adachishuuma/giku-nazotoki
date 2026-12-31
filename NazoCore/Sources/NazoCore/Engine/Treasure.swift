@@ -93,9 +93,7 @@ extension Engine {
             }
             if isAvailable(q.id, in: state) { return MapSpot(id: q.id, kind: kind, status: .open, title: q.title) }
             guard reached else { return MapSpot(id: q.id, kind: kind, status: .fog, title: "？？？") }
-            let g = course.gimmicks.first { g in
-                g.actions.contains(.openQuestion(question: q.id)) || q.appearsWhen.map { g.actions.contains(.setFlag(flag: $0, value: true)) } ?? false
-            }
+            let g = revealer(of: q)
             return MapSpot(id: q.id, kind: kind, status: .gimmick, title: q.title, placeLabel: label(g.flatMap(guidePlace) ?? q.place),
                            guide: g?.guide, hint: hint(g))
         }
@@ -108,6 +106,45 @@ extension Engine {
         }
         list.append(spot(course.finale.asQuestion, kind: .finale, reached: state.currentTurn == nil))
         return list
+    }
+
+    /// 謎を部屋に出す仕掛け
+    private func revealer(of q: Question) -> Gimmick? {
+        course.gimmicks.first { g in
+            g.actions.contains(.openQuestion(question: q.id)) || q.appearsWhen.map { g.actions.contains(.setFlag(flag: $0, value: true)) } ?? false
+        }
+    }
+
+    /// 次にやること：今のターンで、いま進められるいちばん前の印（小問 → ターンの答え → 大謎）。脱出したら nil。
+    /// 前の謎が解けないと動かせない仕掛け（カギがまだない宝箱など）は後に回し、行き止まりを案内しない
+    public func nextStep(in state: GameState) -> MapSpot? {
+        guard !state.cleared else { return nil }
+        let left = mapSpots(in: state).filter { $0.status == .open || $0.status == .gimmick }
+        return left.first { $0.status == .open && $0.kind == .question || $0.status == .gimmick && canReveal($0.id, in: state) }
+            ?? left.first
+    }
+
+    /// 謎を出す仕掛けを、いま動かせるか（話の進みと持ち物が足りているか）
+    private func canReveal(_ id: String, in state: GameState) -> Bool {
+        guard let q = course.allQuestions.first(where: { $0.id == id }), let g = revealer(of: q), isPending(g, in: state) else { return false }
+        if case .use(let item, _, _) = g.trigger, !state.has(item) { return false }
+        return g.conditions.allSatisfy { if case .has(let item) = $0 { state.has(item) } else { true } }
+    }
+
+    /// 謎を出すのに、集めた物を合成台で合わせて作る物（カギなど）が要るときのヒント。要らなければ nil。
+    /// 答えは言い切らず、台に置いてみたくなるように書く
+    public func combineHint(for question: String) -> String? {
+        guard let q = course.allQuestions.first(where: { $0.id == question }), let g = revealer(of: q) else { return nil }
+        var needed = g.conditions.compactMap { if case .has(let item) = $0 { item } else { nil } }
+        if case .use(let item, _, _) = g.trigger { needed.append(item) }
+        let made = needed.first { item in
+            course.gimmicks.contains {
+                if case .combine(let items, _, _) = $0.trigger { items.count > 1 && $0.actions.contains(.give(item: item)) } else { false }
+            }
+        }
+        guard let made else { return nil }
+        let name = course.item(made)?.name ?? ""
+        return name.contains("カギ") || name.contains("鍵") ? "カギのかけらを 合成台に 置くと…？" : "集めた物を 合成台に 置くと…？"
     }
 
     private func label(_ place: String?) -> String? { place.flatMap { course.place($0)?.label } }

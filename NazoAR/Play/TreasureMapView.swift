@@ -14,7 +14,25 @@ struct TreasureMapView: View {
     var body: some View {
         let spots = vm.engine.mapSpots(in: vm.state)
         let gems = Dictionary(uniqueKeysWithValues: vm.gems.map { ($0.id, $0.gem) })
-        let next = spots.first { $0.status != .solved }?.id
+        let next = vm.engine.nextStep(in: vm.state)?.id
+        VStack(spacing: 8) {
+            if let text = vm.nextStepText {
+                Text("👉 \(text)")
+                    .font(.headline)
+                    .foregroundStyle(Self.ink)
+                    .multilineTextAlignment(.center)
+                    .frame(maxWidth: .infinity)
+                    .padding(10)
+                    .background(Self.paper, in: RoundedRectangle(cornerRadius: 12))
+                    .overlay(RoundedRectangle(cornerRadius: 12).strokeBorder(PlayStyle.gold, lineWidth: 3))
+                    .padding(.horizontal, 16)
+            }
+            map(spots, gems: gems, next: next)
+        }
+        .dynamicTypeSize(...DynamicTypeSize.accessibility1)
+    }
+
+    private func map(_ spots: [MapSpot], gems: [String: Gem], next: String?) -> some View {
         ScrollViewReader { proxy in
             ScrollView {
                 VStack(spacing: 0) {
@@ -33,7 +51,6 @@ struct TreasureMapView: View {
             }
             .onAppear { if let next { proxy.scrollTo(next, anchor: .center) } }
         }
-        .dynamicTypeSize(...DynamicTypeSize.accessibility1)
     }
 
     /// 印と印をつなぐ道。通った所は実線、この先は点線

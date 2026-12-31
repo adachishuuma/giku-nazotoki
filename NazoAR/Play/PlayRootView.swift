@@ -144,6 +144,16 @@ struct PlayRootView: View {
                             .transition(.move(edge: .top).combined(with: .opacity))
                             .id(b.id)
                     }
+                    // 次にやること
+                    if let p = vm.nextPopup, !vm.cameraMode {
+                        NextStepPopup(text: p.text) { vm.closeNextPopup() }
+                            .transition(.scale(scale: 0.85).combined(with: .opacity))
+                            .id(p.id)
+                    } else if let p = vm.clockPopup, !vm.cameraMode {
+                        NextStepPopup(title: "🕰️ 時間で 変わる部屋", text: p.text, hint: "時計を開く") { vm.openRoomClock() }
+                            .transition(.scale(scale: 0.85).combined(with: .opacity))
+                            .id(p.id)
+                    }
                     Spacer()
                     if let msg = vm.trackingMessage {
                         Badge(text: msg)
@@ -155,13 +165,22 @@ struct PlayRootView: View {
                     } else if vm.heldItem != nil {
                         HeldItemBar(vm: vm)
                     } else {
-                        PaperButton(vm: vm)
+                        ZStack(alignment: .bottomTrailing) {
+                            PaperButton(vm: vm)
+                                .frame(maxWidth: .infinity)
+                                // 時計のボタンと重ならないように、両側を空ける
+                                .padding(.horizontal, vm.showsClockButton ? RoomClockButton.size + 6 : 0)
+                            if vm.showsClockButton { RoomClockButton(vm: vm) }
+                        }
                         PlayActionBar(vm: vm)
                     }
                 }
                 .padding(.horizontal, 12)
                 .padding(.vertical, 8)
                 .animation(.easeInOut(duration: 0.25), value: vm.banner)
+                .animation(.spring(duration: 0.35), value: vm.nextPopup)
+                .animation(.spring(duration: 0.35), value: vm.clockPopup)
+                .animation(.easeInOut(duration: 0.25), value: vm.showMapTip)
 
                 if vm.showMagnifier, let text = vm.magnifyText {
                     Magnifier(text: text)
@@ -239,7 +258,8 @@ struct PaperButton: View {
 
     var body: some View {
         if let turn = vm.currentPaper {
-            let tip = vm.paperTip
+            // 吹き出しは一度に 1 つだけ（地図の吹き出しが消えてから出す）
+            let tip = vm.showMapTip ? nil : vm.paperTip
             VStack(spacing: 0) {
                 if let tip {
                     VStack(spacing: 0) {
@@ -283,6 +303,45 @@ struct PlayActionBar: View {
     var vm: PlayViewModel
 
     var body: some View {
+        VStack(alignment: .leading, spacing: 0) {
+            if vm.showMapTip { mapTip }
+            bar
+        }
+    }
+
+    /// 地図のボタンを指す吹き出し。押しても地図が開く
+    private var mapTip: some View {
+        // バーと同じ数の幅に分けて、矢印を地図のボタンの真上にそろえる
+        let peeking = !(vm.isTrial ? vm.trialPeeking == nil : vm.ar.peeking.isEmpty)
+        let mapIndex = peeking ? 2 : 1
+        let count = 6 + (peeking ? 1 : 0) + (vm.hasCamera ? 1 : 0)
+        return Button { vm.openMemo(.map) } label: {
+            VStack(alignment: .leading, spacing: 0) {
+                Text("次やることは地図で確認できるよ")
+                    .font(.subheadline.bold())
+                    .foregroundStyle(.black)
+                    .padding(.horizontal, 14)
+                    .padding(.vertical, 9)
+                    .background(.white, in: RoundedRectangle(cornerRadius: 12))
+                HStack(spacing: 0) {
+                    ForEach(0..<count, id: \.self) { i in
+                        Image(systemName: "arrowtriangle.down.fill")
+                            .font(.system(size: 13))
+                            .foregroundStyle(.white)
+                            .opacity(i == mapIndex ? 1 : 0)
+                            .frame(maxWidth: .infinity)
+                    }
+                }
+                .offset(y: -3)
+            }
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .accessibilityHint("地図を開く")
+        .transition(.opacity)
+    }
+
+    private var bar: some View {
         HStack(spacing: 0) {
             if let p = vm.isTrial ? vm.trialPeeking : vm.ar.peeking.first {
                 barButton("✋", "拾う") { vm.isTrial ? vm.trialTap(p) : vm.tapped(p) }
@@ -478,6 +537,36 @@ struct BannerView: View {
             .padding(.horizontal, 14)
             .padding(.vertical, 8)
             .background(PlayStyle.barBackground, in: RoundedRectangle(cornerRadius: 12))
+    }
+}
+
+/// 「次は「小問B」を探そう！」のポップアップ。少したつと消える。押しても消える
+struct NextStepPopup: View {
+    var title = "つぎに やること"
+    var text: String
+    var hint = "閉じる"
+    var onClose: () -> Void
+
+    var body: some View {
+        Button(action: onClose) {
+            VStack(spacing: 4) {
+                Text(title).font(.caption.bold()).foregroundStyle(MapPaper.red)
+                Text(text)
+                    .font(.title3.bold())
+                    .foregroundStyle(MapPaper.ink)
+                    .multilineTextAlignment(.center)
+                    .lineLimit(3)
+                    .minimumScaleFactor(0.7)
+            }
+            .dynamicTypeSize(...DynamicTypeSize.accessibility1)
+            .padding(.horizontal, 22)
+            .padding(.vertical, 14)
+            .background(MapPaper.base, in: RoundedRectangle(cornerRadius: PlayStyle.cardRadius))
+            .overlay(RoundedRectangle(cornerRadius: PlayStyle.cardRadius).strokeBorder(PlayStyle.gold, lineWidth: 3))
+            .shadow(color: .black.opacity(0.35), radius: 8, y: 3)
+        }
+        .buttonStyle(.plain)
+        .accessibilityHint(hint)
     }
 }
 

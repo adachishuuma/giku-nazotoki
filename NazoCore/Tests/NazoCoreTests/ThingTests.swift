@@ -135,7 +135,7 @@ struct PhotoFilterTests {
         #expect(p.state.has("a"))
     }
 
-    @Test("写真を部屋の物に使う・合わせる台で写真の中身で合わせる")
+    @Test("写真を部屋の物に使う・合成台で写真の中身で合わせる")
     func useAndCombine() {
         let use = Gimmick(id: "u", title: "使う", trigger: .use(item: "", target: "p3", photo: PhotoFilter(shows: ["p2"])), actions: [.give(item: "a")])
         let comb = Gimmick(id: "c", title: "合わせる",

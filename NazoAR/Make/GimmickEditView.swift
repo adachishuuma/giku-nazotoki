@@ -480,7 +480,7 @@ struct PartEditorView: View {
         }
     }
 
-    /// 合わせる台の写真の条件（1 つ＝写真 1 枚）
+    /// 合成台の写真の条件（1 つ＝写真 1 枚）
     @ViewBuilder
     private func photoFiltersField(_ f: PartField) -> some View {
         let list = object[f.key]?.array ?? []

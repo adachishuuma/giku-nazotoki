@@ -99,7 +99,7 @@ public enum FieldType: Sendable, Equatable {
     case shows
     /// 写真の絞り込み（M8）
     case photoFilter
-    /// 写真の絞り込みの列（合わせる台。M8）
+    /// 写真の絞り込みの列（合成台。M8）
     case photoFilters
     /// あらかじめ撮った写真（M8）
     case preset
@@ -222,7 +222,7 @@ public enum PartCatalog {
                  [PartField("target", "物", .place), PartField("shape", "形", .text)]),
         PartSpec(.trigger, "shake", "スマホを振った", "スマホを振ったとき"),
         PartSpec(.trigger, "tilt", "スマホを傾けた", "スマホを決めた向きに傾けた・裏返したとき", [PartField("direction", "向き", .choice(tilt))]),
-        PartSpec(.trigger, "combine", "持ち物を合わせた", "合わせる台で持ち物（写真も）を合わせたとき",
+        PartSpec(.trigger, "combine", "持ち物を合わせた", "合成台で持ち物（写真も）を合わせたとき",
                  [PartField("items", "アイテム", .items), PartField("ordered", "順番も見る", .bool),
                   PartField("photos", "写真の条件", .photoFilters, optional: true)]),
         PartSpec(.trigger, "use", "持ち物を物に使った", "持ち物（写真も）を部屋の物へドラッグしたとき。写真を選べば、合う写真を使ったとき",

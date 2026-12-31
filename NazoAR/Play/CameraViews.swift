@@ -195,7 +195,7 @@ struct AlignedOverlay: View {
 
 struct PhotoGrid: View {
     var vm: PlayViewModel
-    /// 合わせる台に置く
+    /// 合成台に置く
     var onPlace: (String) -> Void
     @State private var zoomed: String?
 
@@ -328,7 +328,7 @@ struct PhotoZoomView: View {
                             vm.holdPhoto(photoID)
                         }
                         .buttonStyle(.bordered)
-                        Button("合わせる台に置く") { onPlace(photoID) }
+                        Button("合成台に置く") { onPlace(photoID) }
                             .buttonStyle(.borderedProminent)
                             .tint(PlayStyle.blue)
                     }

@@ -272,7 +272,35 @@ struct RoomTimeBadge: View {
     }
 }
 
-/// 持ち物の時計で、部屋全体の時刻を変える画面。何度でも、前にも後ろにも動かせる
+/// 時計をすぐ開くボタン。時間で変わる部屋のときだけ、操作バーの右上に出す。知らせている間は金色に光って動く
+struct RoomClockButton: View {
+    static let size: CGFloat = 60
+    var vm: PlayViewModel
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+
+    var body: some View {
+        let guiding = vm.clockPopup != nil
+        Button { vm.openRoomClock() } label: {
+            VStack(spacing: 0) {
+                Text("🕰️").font(.system(size: 26))
+                Text("時計").font(.system(size: 11, weight: .bold)).foregroundStyle(MapPaper.ink)
+            }
+            .frame(width: Self.size, height: Self.size)
+            .background(MapPaper.base, in: Circle())
+            .overlay(Circle().strokeBorder(guiding ? PlayStyle.gold : MapPaper.ink.opacity(0.6), lineWidth: guiding ? 4 : 1.5))
+            .shadow(color: guiding ? PlayStyle.gold : .clear, radius: 10)
+            .contentShape(Circle())
+        }
+        .buttonStyle(.plain)
+        .phaseAnimator([false, true]) { view, up in
+            view.scaleEffect(guiding && up && !reduceMotion ? 1.12 : 1)
+        } animation: { _ in .easeInOut(duration: 0.5) }
+        .accessibilityLabel("時計")
+        .accessibilityHint("部屋の時間を変える")
+    }
+}
+
+/// 時計で、部屋全体の時刻を変える画面。何度でも、前にも後ろにも動かせる
 struct RoomClockSheet: View {
     var vm: PlayViewModel
     /// 今の時刻から何時間 動かしたか

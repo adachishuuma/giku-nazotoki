@@ -84,6 +84,19 @@ final class PlayViewModel {
     private(set) var banner: Banner?
     @ObservationIgnored private var bannerQueue: [String] = []
     @ObservationIgnored private var bannerTask: Task<Void, Never>?
+    /// 「次にやること」のポップアップ（出していなければ nil）
+    private(set) var nextPopup: Banner?
+    /// 地図のボタンに「次やることは地図で確認できるよ」の吹き出しを付けているか
+    private(set) var showMapTip = false
+    /// もう知らせた「次にやること」（同じことを何度も出さないため）
+    @ObservationIgnored private var announcedStep: String?
+    @ObservationIgnored private var nextStepTask: Task<Void, Never>?
+    @ObservationIgnored private var nextHideTask: Task<Void, Never>?
+    /// 「時計を操作して…」のポップアップ（時間で変わる部屋で、まだ時計を使っていないときだけ）
+    private(set) var clockPopup: Banner?
+    @ObservationIgnored private var clockGuideTask: Task<Void, Never>?
+    /// 仕掛けをその場で試しているだけか（次にやることは案内しない）
+    @ObservationIgnored private let isGimmickTry: Bool
     /// ブラックライトで謎が浮かんだ回数。変わるたびに、画面を紫に光らせる
     var uvFlash = 0
     /// 空中ペンで描いた線。部屋の中の位置で覚え、画面には毎回 2D で描き直す（スマホを動かしても、描いた所に残る）
@@ -143,7 +156,7 @@ final class PlayViewModel {
     var alignedPhoto: String?
     /// 30 枚になったので、古い写真を消すか聞いている
     var askPhotoLimit = false
-    /// 写真の一覧から「合わせる台に置く」を押した写真（持ち物のシートを開いたら台に置く）
+    /// 写真の一覧から「合成台に置く」を押した写真（持ち物のシートを開いたら台に置く）
     var pendingTablePhoto: String?
     /// 撮っている途中（画像にしている間は、続けて押せない）
     private(set) var takingPhoto = false
@@ -171,6 +184,7 @@ final class PlayViewModel {
 
     init(course: Course, store: CourseStore, ar: ARController, imageCourseID: String? = nil) {
         self.imageCourseID = imageCourseID ?? course.id
+        isGimmickTry = imageCourseID != nil
         // 前に作ったコースでも、空中ペン（いつでも使える道具）を持って始められるように
         var course = course
         course.refreshTools()
@@ -220,6 +234,7 @@ final class PlayViewModel {
         correct = nil
         heldItem = nil
         progressBadges = [:]
+        resetNextStep()
         ar.mode = .play
         ar.onEvent = { [weak self] event, sensors in self?.send(event, sensors: sensors) }
         ar.onTapPlace = { [weak self] place in self?.tapped(place) }
@@ -342,6 +357,7 @@ final class PlayViewModel {
         poseTask?.cancel()
         alignTask?.cancel()
         bannerTask?.cancel()
+        resetNextStep()
         voice.stop()
         ar.eventsEnabled = false
         ar.onEvent = nil
@@ -512,6 +528,7 @@ final class PlayViewModel {
         ar.eventsEnabled = phase == .playing && sheet == nil && correct == nil && !cameraMode
         // 決めた秒で消える文字は、秒が来たら表示から外す（エンジンも次のできごとで外す）
         scheduleTextExpiry()
+        announceNextStep()
     }
 
     @ObservationIgnored private var expiryTask: Task<Void, Never>?
@@ -574,6 +591,100 @@ final class PlayViewModel {
         }
     }
 
+    // MARK: 次にやること（ポップアップと、地図のボタンの吹き出し）
+
+    /// 次にやることの文。ポップアップと地図の上に、同じ文を出す
+    var nextStepText: String? {
+        guard let step = engine.nextStep(in: state) else { return nil }
+        let first = state.solved.isEmpty
+        switch step.kind {
+        case .question:
+            // もう見つけてカードを開いた謎は、探すのではなく解く
+            let found = step.status == .open && state.times?[step.id] != nil
+            return "\(first ? "まずは" : "次は")「\(step.title)」を\(found ? "解こう" : "探そう")！"
+        case .gate:
+            let turn = course.turn(step.id)?.title ?? ""
+            return answerSheet(step.id) == nil ? "次は「\(turn)」の答えを入れよう！" : "次は「\(turn)」の問題用紙をうめよう！"
+        case .finale:
+            return "いよいよ最後！「\(step.title)」に挑戦しよう！"
+        }
+    }
+
+    /// 部屋の画面に何もかぶさっていないか（かぶさっている間は出さず、閉じてから出す）
+    private var canAnnounce: Bool {
+        !stopped && phase == .playing && sheet == nil && correct == nil && !cameraMode && alignedPhoto == nil && captureShow == nil
+    }
+
+    /// 次にやることが変わっていたら、1 回だけ知らせる
+    private func announceNextStep() {
+        guard !isGimmickTry, canAnnounce, let step = engine.nextStep(in: state), step.id != announcedStep else { return }
+        nextStepTask?.cancel()
+        nextStepTask = Task { @MainActor [weak self] in
+            // すぐ次のシートが開くことがあるので、少し待ってから確かめ直す
+            try? await Task.sleep(for: .seconds(0.7))
+            guard !Task.isCancelled, let self, self.canAnnounce,
+                  let step = self.engine.nextStep(in: self.state), step.id != self.announcedStep,
+                  let text = self.nextStepText else { return }
+            self.announcedStep = step.id
+            self.nextPopup = Banner(text: text)
+            // 問題用紙のボタンにも吹き出しが出るときは、そちらに任せる
+            self.showMapTip = step.kind != .gate || self.paperTip == nil
+            UIAccessibility.post(notification: .announcement, argument: text)
+            self.nextHideTask?.cancel()
+            self.nextHideTask = Task { @MainActor [weak self] in
+                try? await Task.sleep(for: .seconds(5))
+                guard !Task.isCancelled else { return }
+                self?.nextPopup = nil
+                try? await Task.sleep(for: .seconds(5))
+                guard !Task.isCancelled else { return }
+                self?.showMapTip = false
+            }
+            self.guideClock()
+        }
+    }
+
+    func closeNextPopup() { nextPopup = nil }
+
+    // MARK: 時計のボタン（時間で変わる部屋）
+
+    /// 遊ぶ画面に時計のボタンを出すか
+    var showsClockButton: Bool { roomHour != nil && state.has(ToolKind.clock.itemID) }
+
+    func openRoomClock() {
+        clockPopup = nil
+        open(.roomClock)
+    }
+
+    /// 時計をまだ 1 回も使っていなければ、「次にやること」が消えたあとに、時計を使うよう知らせる
+    private func guideClock() {
+        clockGuideTask?.cancel()
+        clockPopup = nil
+        clockGuideTask = Task { @MainActor [weak self] in
+            // ほかの表示やシートが閉じるのを待つ
+            while true {
+                try? await Task.sleep(for: .milliseconds(300))
+                guard !Task.isCancelled, let self, self.showsClockButton, self.state.roomHour == nil else { return }
+                if self.canAnnounce, self.nextPopup == nil, self.heldItem == nil { break }
+            }
+            let text = "時計を操作して、時間を変えてみよう！"
+            self?.clockPopup = Banner(text: text)
+            UIAccessibility.post(notification: .announcement, argument: text)
+            try? await Task.sleep(for: .seconds(6))
+            guard !Task.isCancelled else { return }
+            self?.clockPopup = nil
+        }
+    }
+
+    private func resetNextStep() {
+        nextStepTask?.cancel()
+        nextHideTask?.cancel()
+        clockGuideTask?.cancel()
+        clockPopup = nil
+        announcedStep = nil
+        nextPopup = nil
+        showMapTip = false
+    }
+
     // MARK: シート
 
     /// シートは同時に 1 枚だけ。開いていれば閉じてから開く
@@ -632,11 +743,11 @@ final class PlayViewModel {
 
     // MARK: 仕掛けのヒント
 
-    /// 仕掛けでかくれている謎のヒント（場所 → やり方の順）。かくれていなければ nil
+    /// 仕掛けでかくれている謎のヒント（場所 → かけらを合成台に置くこと → やり方の順）。かくれていなければ nil
     func gimmickHints(_ question: String) -> [String]? {
         guard let s = engine.mapSpots(in: state).first(where: { $0.id == question }), s.status == .gimmick else { return nil }
         let hint = s.hint.flatMap { $0.trimmingCharacters(in: .whitespaces).isEmpty ? nil : $0 }
-        return [s.placeLabel.map { "場所は「\($0)」。小さな吹き出しを さがそう" }, hint].compactMap { $0 }
+        return [s.placeLabel.map { "場所は「\($0)」。小さな吹き出しを さがそう" }, engine.combineHint(for: question), hint].compactMap { $0 }
     }
 
     // MARK: 宝石とノート
@@ -665,6 +776,10 @@ final class PlayViewModel {
     /// 地図・こたえ・ノートのどれかを、そのページから開く
     func openMemo(_ tab: MemoTab) {
         memoTab = tab
+        if tab == .map {
+            nextPopup = nil
+            showMapTip = false
+        }
         open(.memo)
     }
 
@@ -1042,6 +1157,7 @@ final class PlayViewModel {
         correct = nil
         heldItem = nil
         progressBadges = [:]
+        resetNextStep()
         ar.eventsEnabled = false
         phase = .start
         refreshAR()

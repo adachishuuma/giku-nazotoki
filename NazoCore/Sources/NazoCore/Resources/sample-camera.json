@@ -59,7 +59,7 @@
           "place": "p_cat_a" },
         { "id": "q_2", "kind": "gimmick", "title": "やぶれた地図",
           "prompt": { "text": "地図が 2 か所に わかれている。合わせると…？" },
-          "answers": ["たな"], "hints": ["両方を 撮ってみよう", "写真を 左 → 右の順に 合わせる台に置こう"],
+          "answers": ["たな"], "hints": ["両方を 撮ってみよう", "写真を 左 → 右の順に 合成台に置こう"],
           "place": "p_map_l", "gimmick": "g_map_join" },
         { "id": "q_3", "kind": "gimmick", "title": "本棚の前の文字",
           "prompt": { "text": "本棚の前に、ばらばらの かけらが 浮かんでいる" },
