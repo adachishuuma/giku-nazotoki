@@ -149,16 +149,14 @@ NazoAR/
 
 ```
 ┌──────────────────────────┐
-│ CourseMapBar（コース全体の地図）  │ ← WizardParts.swift
+│ 保存して閉じる        全体  ？     │
 ├──────────────────────────┤
-│ 見出し（ページの名前）            │
-│ ExplainCard（このページでやること）│ ← WizardParts.swift
+│ 絵と見出し（今やること）          │ ← headline
 ├──────────────────────────┤
-│                          │
-│ ページの中身（入力欄・AR）        │
-│                          │
+│ この画面でやること（説明と例）     │ ← StepGuide.swift／文は PageHelp（WizardParts.swift）
+│ ページの中身（入力欄・AR）        │   カメラのページでは、説明は見出しの下に出す
 ├──────────────────────────┤
-│ ← 戻る          次へ →        │ ← 終わらないと「次へ」は押せない
+│ ＜ 戻る          次へ          │ ← まだなら、何をすれば「次へ」が出るかを書く
 └──────────────────────────┘
 ```
 
@@ -176,14 +174,14 @@ NazoAR/
 | `map` | 部屋の地図を保存する `PlacementView`（地図だけ） | 保存した |
 | `check` | 検証の結果 `ValidationView` | 遊べる状態になった → 「完成！」 |
 
-「次へ」が押せるかどうかは `isDone` で決めている。押せないときに赤字で出す理由は `reason`、見出しは `title` と `subtitle` で、どれも同じファイルにある。条件を変えるときはそこを触る。
+「次へ」が押せるかどうかは `isDone` で決めている。押せないときに出す言葉は `todo` と `field`、見出しは `headline` で、どれも同じファイルにある。条件を変えるときはそこを触る。
 
 ### ウィザードの部品（WizardParts.swift）
 
 | 部品 | 役割 |
 |---|---|
-| `CourseMapBar` | 上の地図。今いるページは金色、終わったページは緑。終わっていない最初のページまでタップで飛べる |
-| `ExplainCard` | 「このページでやること」と、見本のコースでの例 |
+| `CourseMapSheet` | 右上の一覧で開く、コース全体。終わった所と今の所へタップで行ける |
+| `PageHelp` | ページごとの「この画面でやること」の文と例（枠は `StepGuide.swift`） |
 | `IntroPage` | 最初のページ。コースの形と大きさを選ぶ |
 | `CourseShapeDiagram` | コースの形の図（ターン → 小問 → 大謎） |
 | `GlossarySheet` | 右上の「？」で開く用語の説明 |
@@ -249,7 +247,7 @@ AR の処理そのものは `ARController` にある。PlacementView は ARContr
 | 謎のカードの見た目を変える | Play/PlaySheets.swift（`QuestionSheet`） |
 | クリア・時間切れの画面を変える | Play/PlayFullScreens.swift |
 | ウィザードのページを足す・順番を変える | Make/CreationWizardView.swift（`WizardPage` と `isDone`） |
-| 「このページでやること」の文を変える | Make/WizardParts.swift（`ExplainCard`） |
+| 「このページでやること」の文を変える | Make/WizardParts.swift（`PageHelp`）。枠の見た目は Make/StepGuide.swift |
 | 用語の説明を変える | Make/WizardParts.swift（`GlossarySheet`） |
 | 作る画面に新しい画面を足す | Make/EditorModel.swift（`EditRoute`）＋ CourseEditorView.swift（`EditDestination`） |
 | カメラの画面（シャッター・写真の一覧・そろった瞬間）を変える | Play/CameraViews.swift。写真タブと合わせる台は Play/PlaySheets.swift（`InventorySheet`） |

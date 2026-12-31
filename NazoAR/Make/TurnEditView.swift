@@ -265,20 +265,18 @@ private struct QuestionFields: View {
     @Binding var gimmick: String?
 
     var body: some View {
-        Section("カード") {
+        Section {
             TextField("名前（例 小問A）", text: $title)
             Picker("種類", selection: $kind) {
                 Text("解く謎").tag(QuestionKind.solve)
                 Text("仕掛け").tag(QuestionKind.gimmick)
             }
             .pickerStyle(.segmented)
+        } header: {
+            Text("謎カードの名前と種類")
+        } footer: {
+            Text("解く謎：読んで考える謎。仕掛け：部屋で何かをすると、答えが出る謎。")
         }
-        Section("問題") {
-            TextField("問題の文", text: $prompt.text, axis: .vertical)
-                .lineLimit(2...6)
-            TextField("絵文字（任意）", text: Binding(get: { prompt.emoji ?? "" }, set: { prompt.emoji = $0.isEmpty ? nil : $0 }))
-        }
-        PuzzleSection(turn: model.course.turn(containing: questionID), questionID: questionID, prompt: $prompt, answers: $answers, hints: $hints)
         Section {
             TextField("正解（、で区切ると別の書き方も）", text: Binding(
                 get: { answers.joined(separator: "、") }, set: { answers = EditorModel.split($0) }
@@ -287,10 +285,22 @@ private struct QuestionFields: View {
                 LabeledContent("文字の数", value: "\(Answers.letters(of: first).count) 文字（\(Answers.isHiragana(first) ? "ひらがな" : "取り出しに使えない")）")
             }
         } header: {
-            Text("正解")
+            Text("答え（正解）")
         } footer: {
-            Text("最初の書き方が正式な答え。カタカナ・全角・空白の違いは自動で同じとみなします。")
+            if let ch = model.course.requiredLetter(for: questionID), let t = model.course.turn(containing: questionID), let word = t.clue {
+                let ok = answers.first.map { Answers.letters(of: $0).contains(ch) } ?? false
+                Text("この答えには「\(String(ch))」が必要です。\(t.title)（小問のまとまり）の答えから 1文字ずつ集めて「\(word)」にするためです。")
+                    .foregroundStyle(ok ? Color.secondary : PlayStyle.redText)
+            } else {
+                Text("「、」で区切ると、別の書き方も正解にできます。カタカナと ひらがなの ちがいは、気にしなくて大丈夫。")
+            }
         }
+        Section("問題（遊ぶ人が読む文）") {
+            TextField("例：絶望の反対は？", text: $prompt.text, axis: .vertical)
+                .lineLimit(2...6)
+            TextField("いっしょに出す絵文字（なくてもよい）", text: Binding(get: { prompt.emoji ?? "" }, set: { prompt.emoji = $0.isEmpty ? nil : $0 }))
+        }
+        PuzzleSection(turn: model.course.turn(containing: questionID), questionID: questionID, required: model.course.requiredLetter(for: questionID), prompt: $prompt, answers: $answers, hints: $hints)
         SpokenAnswerSection(model: model, answerID: questionID)
         Section {
             TextField("ヒント（1 行に 1 つ）", text: Binding(
@@ -299,9 +309,9 @@ private struct QuestionFields: View {
             ), axis: .vertical)
             .lineLimit(2...5)
         } header: {
-            Text("ヒント")
+            Text("困ったときのヒント")
         } footer: {
-            Text("1 つ目は方向だけ、2 つ目はほぼ答え。")
+            Text("遊ぶ人が「ヒント」をおすと、上から 1つずつ出ます。1つ目は考え方だけ、2つ目は ほとんど答えにするのがおすすめ。")
         }
         Section {
             Picker("置き場所", selection: $place) {

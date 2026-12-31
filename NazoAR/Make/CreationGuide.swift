@@ -104,7 +104,7 @@ enum CreationGuide {
         guard let t = course.turn(containing: questionID), let q = course.question(questionID) else { return "" }
         let ti = (course.turns.firstIndex { $0.id == t.id } ?? 0) + 1
         let n = course.turns.count
-        return "ターン\(ti)/\(n)「\(t.title)」› \(q.title)"
+        return "\(t.title)（小問のまとまり \(ti)/\(n)）› \(q.title)"
     }
 
     /// その置き場所に出るもの（小問・大謎・仕掛け）

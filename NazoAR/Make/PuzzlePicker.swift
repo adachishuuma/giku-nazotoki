@@ -134,8 +134,8 @@ final class PuzzleSheetHost {
     struct Request: Identifiable {
         enum Content {
             /// 今の正解を、作るときの はじめの答えにする
-            case pick(answer: String)
-            case edit(PuzzleRecipe, note: String)
+            case pick(answer: String, required: Character?)
+            case edit(PuzzleRecipe, note: String, required: Character?)
         }
         let id = UUID()
         var content: Content
@@ -155,11 +155,11 @@ private struct PuzzleSheets: ViewModifier {
             .environment(host)
             .sheet(item: $host.request) { r in
                 switch r.content {
-                case .pick(let answer):
-                    PuzzlePicker(answer: answer, onUse: r.onUse)
-                case .edit(let recipe, let note):
+                case .pick(let answer, let required):
+                    PuzzlePicker(answer: answer, required: required, onUse: r.onUse)
+                case .edit(let recipe, let note, let required):
                     NavigationStack {
-                        PuzzleBuilder(recipe: recipe, note: note, onUse: r.onUse)
+                        PuzzleBuilder(recipe: recipe, note: note, required: required, onUse: r.onUse)
                             .toolbar { ToolbarItem(placement: .cancellationAction) { Button("やめる") { host.request = nil } } }
                     }
                 }
@@ -177,6 +177,8 @@ struct PuzzleSection: View {
     /// この謎が入っているターン（大謎なら nil）。答えが変わって合言葉がずれたら知らせる
     var turn: Turn?
     var questionID: String
+    /// 答えに入れないといけない文字（ヒントの言葉を先に決めたターンだけ）。入っていない紙はすすめない
+    var required: Character?
     /// 手順の画面では、見出しと説明を出さない
     var compact = false
     @Binding var prompt: Prompt
@@ -190,32 +192,41 @@ struct PuzzleSection: View {
                 PaperPreview(puzzle: p)
                 if !p.matches(answers) {
                     VStack(alignment: .leading, spacing: 6) {
-                        Label("紙を解くと「\(p.recipe.answer)」。今の正解とちがいます", systemImage: "exclamationmark.triangle.fill")
-                            .font(.footnote.bold()).foregroundStyle(PlayStyle.redText)
-                        Button("正解を「\(p.recipe.answer)」にもどす") { answers = [p.recipe.answer] }
-                            .buttonStyle(.borderless)
+                        Label("この紙の答えは「\(p.recipe.answer)」。この謎の答え「\(current)」に合う紙に かえよう", systemImage: "arrow.triangle.2.circlepath")
+                            .font(.footnote.bold()).foregroundStyle(PlayStyle.goldText)
+                        // 答えのほうを紙に合わせるのは、ヒントの言葉がくずれないときだけ
+                        if required.map({ Answers.letters(of: p.recipe.answer).contains($0) }) ?? true {
+                            Button("答えのほうを「\(p.recipe.answer)」にする") { answers = [p.recipe.answer] }
+                                .buttonStyle(.borderless)
+                        }
                     }
                 }
-                if let turn, turn.join.picks.contains(where: { $0.question == questionID }), !Answers.joinMatchesOfficial(turn) {
-                    Label("答えが変わったので、「\(turn.title)」の合言葉（つなぐ文字）も 直してね", systemImage: "link")
+                if let turn, turn.clue == nil, turn.join.picks.contains(where: { $0.question == questionID }), !Answers.joinMatchesOfficial(turn) {
+                    Label("答えが変わったので、\(turn.title)（小問のまとまり）の合言葉も 作り直してね", systemImage: "link")
                         .font(.footnote.bold()).foregroundStyle(PlayStyle.redText)
                 }
                 if p.recipe.kind != .rule || p.recipe.examples != nil {
                     Button {
-                        sheets.request = .init(content: .edit(p.recipe, note: p.recipe.kind == .rule ? hints.last ?? "" : ""), onUse: use)
+                        sheets.request = .init(content: .edit(p.recipe, note: p.recipe.kind == .rule ? hints.last ?? "" : "", required: required), onUse: use)
                     } label: { Label("この紙を直す", systemImage: "slider.horizontal.3") }
                 }
             }
-            Button { sheets.request = .init(content: .pick(answer: current), onUse: use) } label: {
-                Label(prompt.puzzle == nil ? (compact ? "暗号の紙を使う" : "暗号の紙を えらぶ・作る") : "ほかの紙に かえる", systemImage: "scroll.fill")
+            // 答えが決まっていれば、その答えで作れる紙をすすめる
+            if prompt.puzzle.map({ !$0.matches(answers) }) ?? true {
+                ForEach(PuzzleMaker.ideas(for: current).prefix(3), id: \.kind) { r in
+                    Button { sheets.request = .init(content: .edit(r, note: "", required: required), onUse: use) } label: { PaperRow(kind: r.kind) }
+                }
+            }
+            Button { sheets.request = .init(content: .pick(answer: current, required: required), onUse: use) } label: {
+                Label(prompt.puzzle == nil ? "ほかの紙も見る" : "ほかの紙に かえる", systemImage: "scroll.fill")
             }
             if prompt.puzzle != nil {
                 Button("紙をはずす", role: .destructive) { prompt.puzzle = nil }
             }
         } header: {
-            if !compact { Text("暗号の紙（なくてもよい）") }
+            Text(current.isEmpty || prompt.puzzle?.matches(answers) == true ? "暗号の紙（なくてもよい）" : "答え「\(current)」で作れる 暗号の紙")
         } footer: {
-            if prompt.puzzle == nil, !compact { Text("紙を使うと、問題の文・正解・ヒントも その紙のものに入れかわります。あとで直せます。") }
+            if prompt.puzzle == nil { Text("暗号の紙＝絵や記号を解くと、答えが出てくる紙。タップすると見本が見られます。使うと、問題の文とヒントも自動で入ります。") }
             if prompt.puzzle != nil, !compact { Text("正解を変えると、紙もその答えに合わせて作り直します。") }
         }
         .modifier(FollowAnswer(prompt: $prompt, answers: $answers, hints: $hints))
@@ -257,50 +268,30 @@ struct PaperPreview: View {
 private struct PuzzlePicker: View {
     /// 今の正解（作るときの、はじめの答え）
     var answer: String
+    var required: Character?
     var onUse: (PuzzleDraft) -> Void
     @Environment(\.dismiss) private var dismiss
-    @State private var making = false
+    /// 答えが決まっていれば、その答えで作れる紙から見せる
+    @State private var making: Bool?
 
     var body: some View {
         NavigationStack {
             List {
-                Picker("えらび方", selection: $making) {
-                    Text("できた謎から えらぶ").tag(false)
-                    Text("自分で作る").tag(true)
+                let making = making ?? !answer.isEmpty
+                Section {
+                    Text("暗号の紙＝絵や記号を解くと、答えが出てくる紙。")
+                        + Text(answer.isEmpty ? "" : "この謎の答えは「\(answer)」です。").bold()
+                        + Text(required.map { "答えには「\(String($0))」が必要です。" } ?? "")
+                }
+                .font(.footnote)
+                Picker("えらび方", selection: Binding(get: { making }, set: { self.making = $0 })) {
+                    Text("答えから作る").tag(true)
+                    Text("できた謎を使う").tag(false)
                 }
                 .pickerStyle(.segmented)
                 .listRowBackground(Color.clear)
                 .listRowInsets(EdgeInsets())
-                if making {
-                    ForEach(PuzzleCard.Genre.allCases, id: \.self) { g in
-                        Section {
-                            ForEach(PuzzleKind.makers(g), id: \.self, content: makerRow)
-                        } header: {
-                            Text(g.label)
-                        } footer: {
-                            if g == PuzzleCard.Genre.allCases.last { Text("答えを入れると、同じしくみの紙が できます。「数字」の紙は、答えが数字のときに 使えます。") }
-                        }
-                    }
-                } else {
-                    ForEach(PuzzleCard.Genre.allCases, id: \.self) { g in
-                        Section(g.label) {
-                            ForEach(PuzzleLibrary.cards.filter { $0.genre == g }) { card in
-                                NavigationLink { PuzzleCardPage(card: card, answer: answer, onUse: onUse) } label: {
-                                    HStack {
-                                        Text(card.title)
-                                        Spacer()
-                                        Text(String(repeating: "★", count: card.level)).foregroundStyle(PlayStyle.goldText)
-                                            .accessibilityLabel("むずかしさ \(card.level)")
-                                    }
-                                    .frame(minHeight: 32)
-                                }
-                            }
-                        }
-                    }
-                    if !answer.isEmpty {
-                        Section {} footer: { Text("今の答え「\(answer)」のまま紙にしたいときは、謎をひらいて「答えを変える」を おしてね。") }
-                    }
-                }
+                if making { makers } else { ready }
             }
             .navigationTitle("暗号の紙")
             .navigationBarTitleDisplayMode(.inline)
@@ -308,23 +299,84 @@ private struct PuzzlePicker: View {
         }
     }
 
-    private func makerRow(_ kind: PuzzleKind) -> some View {
-        NavigationLink {
-            PuzzleBuilder(recipe: PuzzleRecipe(kind, answer: answer, seed: Int.random(in: 1...9999),
-                                               size: kind == .sudoku ? 4 : kind == .maze ? 6 : nil), onUse: onUse)
-        } label: {
-            HStack(spacing: 12) {
-                Image(systemName: kind.icon).foregroundStyle(PlayStyle.goldText).frame(width: 28)
+    /// 作り方の一覧。答えが文字の紙と、数字の紙を分ける
+    @ViewBuilder
+    private var makers: some View {
+        let ideas = PuzzleMaker.ideas(for: answer)
+        let used = Set(ideas.map(\.kind))
+        let rest = PuzzleCard.Genre.allCases.flatMap { PuzzleKind.makers($0) }.filter { !used.contains($0) && $0 != .rule }
+        if !ideas.isEmpty {
+            Section {
+                ForEach(ideas, id: \.kind) { makerRow($0) }
+            } header: { Text("答え「\(answer)」で作れる紙") } footer: { Text("タップすると、できあがりの見本が見られます。") }
+        }
+        let letters = rest.filter { !$0.isNumeric }
+        if !letters.isEmpty {
+            Section(answer.isEmpty ? "答えが 文字の紙" : "答えが 文字の紙（答えを変えるか、書き足すと作れる）") {
+                ForEach(letters, id: \.self) { makerRow(blank($0)) }
+            }
+        }
+        let numbers = rest.filter(\.isNumeric)
+        // 答えに入れる文字が決まっている小問では、数字の答えは使えない
+        if required == nil, !numbers.isEmpty {
+            Section(answer.isEmpty ? "答えが 数字の紙" : "答えが 数字の紙（答えを数字に変えると作れる）") {
+                ForEach(numbers, id: \.self) { makerRow(blank($0)) }
+            }
+        }
+        Section("自分でルールを考える") { makerRow(blank(.rule)) }
+    }
+
+    /// 答えも決まっている謎の一覧。答えが文字の謎と、数字の謎を分ける
+    @ViewBuilder
+    private var ready: some View {
+        let cards = PuzzleLibrary.cards.filter { c in required.map { Answers.letters(of: c.draft.answer).contains($0) } ?? true }
+        let numbers = cards.filter { $0.draft.answer.allSatisfy(\.isNumber) }
+        let letters = cards.filter { !$0.draft.answer.allSatisfy(\.isNumber) }
+        if cards.isEmpty {
+            Section { Text("「\(required.map(String.init) ?? "")」が入った答えの謎は、ありません。「答えから作る」を使ってね。").foregroundStyle(.secondary) }
+        }
+        if !letters.isEmpty { Section("答えが 文字の謎") { ForEach(letters, content: cardRow) } }
+        if !numbers.isEmpty { Section("答えが 数字の謎") { ForEach(numbers, content: cardRow) } }
+        if !cards.isEmpty {
+            Section {} footer: { Text("答えも決まっている謎です。えらぶと、この謎の答えは その謎の答えに 変わります。★が多いほど むずかしい謎です。") }
+        }
+    }
+
+    private func cardRow(_ card: PuzzleCard) -> some View {
+        NavigationLink { PuzzleCardPage(card: card, answer: answer, required: required, onUse: onUse) } label: {
+            HStack {
                 VStack(alignment: .leading, spacing: 2) {
-                    Text(kind.label)
-                    Text(kind.about).font(.caption).foregroundStyle(.secondary)
+                    Text(card.title)
+                    Text(card.genre.label).font(.caption).foregroundStyle(.secondary)
                 }
-                if kind.isNumeric {
-                    Spacer()
-                    Text("数字").font(.caption2.bold()).foregroundStyle(PlayStyle.blueText)
-                        .padding(.horizontal, 8).padding(.vertical, 3)
-                        .background(PlayStyle.blueText.opacity(0.12), in: Capsule())
-                }
+                Spacer()
+                Text(String(repeating: "★", count: card.level)).foregroundStyle(PlayStyle.goldText)
+                    .accessibilityLabel("むずかしさ \(card.level)")
+            }
+        }
+    }
+
+    /// まだ作れない紙の、作り始めの形
+    private func blank(_ kind: PuzzleKind) -> PuzzleRecipe {
+        let fits = kind.isNumeric == (!answer.isEmpty && answer.allSatisfy(\.isNumber))
+        return PuzzleRecipe(kind, answer: fits ? answer : "", seed: Int.random(in: 1...9999), size: kind == .sudoku ? 4 : kind == .maze ? 6 : nil)
+    }
+
+    private func makerRow(_ recipe: PuzzleRecipe) -> some View {
+        NavigationLink { PuzzleBuilder(recipe: recipe, required: required, onUse: onUse) } label: { PaperRow(kind: recipe.kind) }
+    }
+}
+
+/// 紙の作り方 1 つの行
+private struct PaperRow: View {
+    var kind: PuzzleKind
+
+    var body: some View {
+        HStack(spacing: 12) {
+            Image(systemName: kind.icon).foregroundStyle(PlayStyle.goldText).frame(width: 28)
+            VStack(alignment: .leading, spacing: 2) {
+                Text(kind.label).foregroundStyle(Color.primary)
+                Text(kind.about).font(.caption).foregroundStyle(Color.secondary)
             }
         }
     }
@@ -335,6 +387,7 @@ private struct PuzzleCardPage: View {
     var card: PuzzleCard
     /// 今の正解（「答えを変える」の、はじめの答え）
     var answer: String
+    var required: Character?
     var onUse: (PuzzleDraft) -> Void
     @State private var open = false
 
@@ -343,7 +396,7 @@ private struct PuzzleCardPage: View {
             PaperPreview(puzzle: card.draft.puzzle, text: card.draft.text)
             Section {
                 if let recipe = card.remake(current: answer) {
-                    NavigationLink { PuzzleBuilder(recipe: recipe, sample: true, onUse: onUse) } label: {
+                    NavigationLink { PuzzleBuilder(recipe: recipe, sample: true, required: required, onUse: onUse) } label: {
                         Label("答えを変える", systemImage: "pencil.and.scribble")
                     }
                 }
@@ -388,6 +441,7 @@ private struct PuzzleBuilder: View {
     @State var note = ""
     /// はじめに入っている なぞなぞの文などが見本のとき true。答えを変えたら、合わなくなるので消す
     @State var sample = false
+    var required: Character?
     var onUse: (PuzzleDraft) -> Void
     @State private var draft: PuzzleDraft?
     @State private var problem = ""
@@ -413,7 +467,9 @@ private struct PuzzleBuilder: View {
             } header: {
                 Text("答え")
             } footer: {
-                if let note = recipe.kind.answerNote { Text(note) }
+                if lacksLetter, let required {
+                    Text("この謎の答えには「\(String(required))」が必要です（ヒントの言葉を作るため）。").foregroundStyle(PlayStyle.redText)
+                } else if let note = recipe.kind.answerNote { Text(note) }
             }
             if recipe.kind == .spiral {
                 Section {
@@ -434,7 +490,7 @@ private struct PuzzleBuilder: View {
         .navigationBarTitleDisplayMode(.inline)
         .scrollDismissesKeyboard(.interactively)
         .safeAreaInset(edge: .bottom) {
-            UseButton(enabled: draft != nil) {
+            UseButton(enabled: draft != nil && !lacksLetter) {
                 guard var d = draft else { return }
                 let rule = note.trimmingCharacters(in: .whitespacesAndNewlines)
                 if recipe.kind == .rule, !rule.isEmpty, !d.hints.contains(rule) { d.hints.append(rule) }
@@ -448,6 +504,9 @@ private struct PuzzleBuilder: View {
             do throws(PuzzleError) { draft = try PuzzleMaker.make(recipe) } catch { draft = nil; problem = error.message }
         }
     }
+
+    /// 必要な文字が、答えに入っていない
+    private var lacksLetter: Bool { required.map { !Answers.letters(of: recipe.answer).contains($0) } ?? false }
 
     private func ask(clearing: Bool = false) -> Binding<String> {
         Binding(get: { recipe.ask ?? "" }, set: { new in

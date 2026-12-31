@@ -64,48 +64,66 @@ struct CourseMapSheet: View {
     }
 }
 
-// MARK: - くわしい説明（右上の「？」の中）
+// MARK: - 説明
 
+/// ページごとの「この画面でやること」。ここだけ読んで分かるように、専門の言葉には必ず意味を付ける
+@MainActor
 enum PageHelp {
-    static func text(_ page: WizardPage) -> (what: String, example: String?) {
+    static func guide(_ page: WizardPage, _ c: Course) -> PageGuide {
+        func answer(_ q: Question?) -> String? { q?.answers.first.flatMap { CreationGuide.placeholderAnswers.contains($0) ? nil : $0 } }
+        func step(_ s: QuestionStep, _ q: Question?, finale: Bool) -> PageGuide {
+            let name = finale ? "大謎（最後の謎。解くと脱出成功）" : "小問（部屋に置く謎カード 1枚）"
+            switch s {
+            case .answer:
+                if let q, let ch = c.requiredLetter(for: q.id), let word = c.turn(containing: q.id)?.clue {
+                    return PageGuide(what: "\(name)の答えを決めます。答えのどこかに「\(ch)」を入れてね。小問の答えから 1文字ずつ集めると「\(word)」になるようにするためです。",
+                                     example: PuzzleMaker.answerWords(containing: ch, limit: 1).first.map { "「\($0.name)」なら「\(ch)」が入っている" })
+                }
+                return PageGuide(what: "\(name)の答えを、問題より先に決めます。答えが決まると、次の画面で、その答えになる謎を すすめます。", example: finale ? "たからばこ" : "きぼう")
+            case .prompt:
+                return PageGuide(what: "\(answer(q).map { "解くと「\($0)」になる問題" } ?? "問題")を作ります。文を自分で書くか、下の「暗号の紙」（絵や記号を解くと答えが出る、できあがった謎）から えらぼう。",
+                                 example: "答えが「きぼう」なら「絶望の反対は？」")
+            case .gimmick:
+                return PageGuide(what: "この謎は、部屋で何かをすると答えが出てきます。「何をしたら」「何が起きるか」を決めます。", example: "壁を見つめたら、文字が出る")
+            case .extras:
+                return PageGuide(what: "謎カードが、部屋にどう現れるかを えらびます。迷ったら「そのまま」でOK。えらばなくても次へ進めます。", example: "「宝箱」なら、宝箱をタップすると謎が出る")
+            }
+        }
         switch page {
         case .intro:
-            return ("作り方を選びます。はじめてなら「宝さがし」がおすすめ。右上の一覧で、全体の流れと今いる所が分かります。", nil)
-        case .title, .story:
-            return ("遊ぶ人が最初に読む「物語」を書きます。何が起きて、何をすれば脱出できるのかを短く。",
-                    "おじいちゃんが部屋のどこかに宝箱の鍵を隠した。謎を解き、仕掛けを見つけて、宝箱を開けよう。")
-        case .question:
-            return ("部屋に置く謎カードを 1 枚作ります。答えはひらがなで。あとで答えの文字を取り出して、ターンの答えを作ります。",
-                    "問題「絶望の反対は？」 正解「きぼう」")
+            return PageGuide(what: "謎解きの作り方を えらびます。はじめてなら、謎がもう入っている「宝さがし」がおすすめ。")
+        case .title:
+            return PageGuide(what: "これから作る謎解きに、名前をつけます。遊ぶ人が、一覧でえらぶときに見ます。", example: "消えた宝箱の鍵")
+        case .story:
+            return PageGuide(what: "遊ぶ人が、始める前に読む物語を書きます。何が起きて、何をすれば脱出できるのかを短く。", example: "おじいちゃんが宝箱の鍵をかくした。謎を解いて見つけよう！")
+        case .question(let id, let s):
+            return step(s, c.question(id), finale: false)
+        case .finale(let s):
+            return step(s, c.finale.asQuestion, finale: true)
         case .place:
-            return ("いま作った謎カードを、部屋の中に置きます。置きたい所までスマホを持っていって「ここに置く」。",
-                    "机の上・本棚の 2 段目・ドアの横の壁")
+            return PageGuide(what: "できた謎カードを部屋に置きます。置きたい所にスマホを近づけて「ここに置く」をおそう。", example: "机の上・本棚の 2段目・ドアの横の壁")
         case .keyPlace:
-            return ("宝箱のカギを部屋に隠します。遊ぶ人は部屋を探して、カギをタップすると拾えます。拾ったカギを宝箱に使うと開きます。",
-                    "本棚のすき間・ソファの下・カーテンのかげ")
-        case .turnWord:
-            return ("先にこのターンのヒントの言葉を決めます。言葉の文字の数だけ小問を作り、それぞれの答えに 1 文字ずつ入れてもらいます。この言葉は答えではなく、次にやることのヒントです。",
-                    "ヒントの言葉「つなげろ」→ 小問A の答えに「つ」、小問B に「な」…")
-        case .turnAnswer:
-            return ("このターンをまとめる問題用紙を作ります。マスは小問の答えから自動でできるので、その上と下に文を書きます。遊ぶ人が答えを見つけると、次へ進めます。",
-                    "上「小問の場所を」＋マス「つなげろ」＋下「現れた一文字を言え」→ 光を結ぶと N が浮かぶ → 拡声器で「N」と叫ぶ")
+            return PageGuide(what: "宝箱を開けるカギを部屋に隠します。遊ぶ人は、カギを見つけてタップすると拾えます。", example: "本棚のすき間・ソファの下")
+        case .turnWord(let id):
+            let title = c.turn(id)?.title ?? "ターン"
+            return PageGuide(what: "\(title)は、小問（謎カード）をいくつかまとめた 1区切り。ゲームの「ステージ」と同じです。小問の答えから 1文字ずつ集めると出てくる言葉を、先に決めます。遊ぶ人に、次に何をするかを教える言葉がおすすめ。")
+        case .turnAnswer(let id):
+            let word = c.turn(id)?.clue ?? ""
+            return PageGuide(what: "小問を全部解いた人が見つける、\(c.turn(id)?.title ?? "ターン")（小問のまとまり）の答えを決めます。「\(word)」はヒント。そのとおりにしたら見つかるものを、答えにします。これを入れると、次へ進めます。",
+                             example: "「つなげろ」→ 謎の光を線でつなぐ → 「N」の形になる → 答えは「N」")
         case .memoPlace:
-            return ("メモを部屋に置きます。遊ぶ人はメモをタップすると拾えて、持ち物でいつでも読めます。",
-                    "机の引き出しの前・時計の横")
+            return PageGuide(what: "手がかりのメモを部屋に置きます。遊ぶ人は、タップすると拾えて、いつでも読めます。", example: "机の引き出しの前・時計の横")
         case .propPlace:
-            return ("時刻で姿が変わる物を部屋に置きます。遊ぶ人が時計で部屋の時刻を変えると、朝・昼・夜で見た目が変わります。", "まどのそば・机の上")
-        case .join:
-            return ("このターンの小問の答えから文字を選んで並べ、ターンの答え（次へ進む合言葉）を作ります。",
-                    "きぼう の「う」＋えんぴつ の「え」＋かがみ の「み」＋きいろ の「ろ」→「うえみろ」（上を見ろ）")
-        case .finale:
-            return ("最後の謎です。これまでに置いた謎や場所をヒントにして解く問題にすると、盛り上がります。",
-                    "謎を置いていた場所を、解いた順につなぐと…？ → 7")
+            return PageGuide(what: "時間で姿が変わる物を部屋に置きます。遊ぶ人が時計で部屋の時間を変えると、見た目が変わります。", example: "まどのそば・机の上")
+        case .join(let id):
+            return PageGuide(what: "\(c.turn(id)?.title ?? "ターン")は、小問をまとめた 1区切り。小問の答えから文字をえらんで並べ、次へ進むための合言葉を作ります。",
+                             example: "きぼう の「う」＋えんぴつ の「え」＋かがみ の「み」＋きいろ の「ろ」→「うえみろ」")
         case .finalePlace:
-            return ("大謎のカードを部屋に置きます。", nil)
+            return PageGuide(what: "最後の謎（大謎）のカードを部屋に置きます。置きたい所にスマホを近づけて「ここに置く」をおそう。")
         case .map:
-            return ("部屋全体をゆっくり映して、部屋の地図を保存します。遊ぶときに、同じ場所に謎が出るようになります。", nil)
+            return PageGuide(what: "部屋全体をゆっくり映して、形をおぼえさせます。遊ぶときに、謎が同じ場所に出るようになります。")
         case .check:
-            return ("最後まで遊べるか、アプリが確かめます。エラーがあれば、タップして直しましょう。", nil)
+            return PageGuide(what: "最後まで遊べるか、アプリが確かめました。赤い行があれば、タップして直そう。")
         }
     }
 }
@@ -148,12 +166,15 @@ struct IntroPage: View {
                     preset("かんたん", "謎 3つ・15分", 1, 3)
                     preset("ふつう", "謎 6つ・30分", 2, 3)
                     DisclosureGroup("数を自分で決める") {
-                        Stepper("ターン \(turns)", value: Binding(get: { turns }, set: { resize($0, questions) }), in: 1...3)
-                        Stepper("1 ターンの小問 \(questions)", value: Binding(get: { questions }, set: { resize(turns, $0) }), in: 1...6)
+                        Stepper("ターン（小問のまとまり）\(turns)つ", value: Binding(get: { turns }, set: { resize($0, questions) }), in: 1...3)
+                        Stepper("1つのターンの小問（謎カード）\(questions)つ", value: Binding(get: { questions }, set: { resize(turns, $0) }), in: 1...6)
                     }
                 } header: {
                     Text("大きさ")
+                } footer: {
+                    Text("謎の数は、あとで変えられます。")
                 }
+                Section("こんな謎解きができます") { CourseShapeDiagram() }
             } else if !canResize {
                 Text("もう作り始めているよ。「はじめる」で続きへ。")
             }
@@ -209,14 +230,14 @@ struct IntroPage: View {
     }
 }
 
-/// コースの形の図（小問 → 文字をつなぐ → ターンの答え → … → 大謎 → 脱出）
+/// コースの形の図（小問 → ヒントの言葉 → ターンの答え → … → 大謎 → 脱出）
 struct CourseShapeDiagram: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 6) {
             stage("1", "小問を解く", "部屋に置かれた謎カードを探して解く（何問か）", PlayStyle.blue)
-            arrow("答えから文字を取り出して並べる")
-            stage("2", "ターンの答え", "並べた文字が、次へ進む合言葉になる", PlayStyle.blue)
-            arrow("1〜2 をくり返す（ターン 1・ターン 2…）")
+            arrow("答えから 1文字ずつ集めると、ヒントの言葉になる")
+            stage("2", "ターンの答えを見つける", "ヒントの言葉のとおりにすると見つかる。入れると次へ", PlayStyle.blue)
+            arrow("1〜2 のまとまりが「ターン」。ゲームのステージと同じ")
             stage("3", "大謎", "これまでの謎をヒントに解く、最後の謎", PlayStyle.gold)
             arrow(nil)
             stage("🎉", "脱出成功！", "", PlayStyle.green)
@@ -246,22 +267,21 @@ struct CourseShapeDiagram: View {
 // MARK: - 言葉の意味
 
 struct GlossarySheet: View {
-    var page: WizardPage
+    var guide: PageGuide
     @Environment(\.dismiss) private var dismiss
 
     var body: some View {
         NavigationStack {
             List {
-                Section("このページ") {
-                    let help = PageHelp.text(page)
-                    Text(help.what)
-                    if let example = help.example { Text("例）\(example)").foregroundStyle(.secondary) }
+                Section("この画面でやること") {
+                    Text(guide.what)
+                    if let example = guide.example { Text("例）\(example)").foregroundStyle(.secondary) }
                 }
                 Section("全体の流れ") { CourseShapeDiagram() }
                 Section("言葉") {
                     term("コース", "1 つの部屋の謎解き全体。")
                     term("小問", "部屋に置く謎カード 1 枚。「解く謎」（読んで考える）と「仕掛け」（部屋で何かすると答えが出る）の 2 種類。")
-                    term("ターン", "小問をいくつかまとめた区切り。小問の答えから文字を取り出して並べると、ターンの答えになり、次へ進める。")
+                    term("ターン", "小問をいくつかまとめた 1区切り。ゲームの「ステージ」と同じ。小問の答えから 1文字ずつ集めたヒントの言葉のとおりにして、ターンの答えを見つけると、次へ進める。")
                     term("大謎", "最後の謎。解くと脱出成功。")
                     term("置き場所", "部屋の中の、謎カードを置く所（机の上・壁など）。")
                     term("仕掛け", "「いつ（何をしたら）」「どうなる（何が起きる）」の組み合わせ。例：壁を見つめたら、文字が出る。")

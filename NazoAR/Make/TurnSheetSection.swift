@@ -13,10 +13,10 @@ struct TurnSheetSection: View {
                 field("マスの上に書く文（例：小問の場所を）", turn.prompt) { $0.prompt = $1 }
                 field("マスの下に書く文（例：現れた一文字を言え）", turn.promptBelow) { $0.promptBelow = $1 }
             } header: {
-                Text("問題用紙の文")
+                Text("問題用紙に書く文（なくてもよい）")
             } footer: {
-                Text(turn.clue.map { "マスをうめると「\($0)」が出てきます。上の文・出てきた言葉・下の文を続けて読むと、次にやることが分かるように書こう。" }
-                     ?? "マスをうめると、矢印の行に言葉が出てきます。")
+                Text(turn.clue.map { "問題用紙は、遊ぶ人が小問の答えを書きこむ紙です。マスをうめると「\($0)」が読めます。上の文 → \($0) → 下の文 と続けて読んで、次にやることが分かるように書こう。" }
+                     ?? "問題用紙は、遊ぶ人が小問の答えを書きこむ紙です。マスをうめると、矢印の行に言葉が出てきます。")
                     + Text("どちらも空なら、決まった文が出ます。")
             }
             Section {
@@ -32,7 +32,7 @@ struct TurnSheetSection: View {
                         .foregroundStyle(.secondary)
                 }
             } header: {
-                Text("できあがりの見本")
+                Text("遊ぶ人に出る 問題用紙（自動でできる）")
             } footer: {
                 Text("見本には答えを入れてあります。遊ぶ人には、マスは空で出ます。")
             }

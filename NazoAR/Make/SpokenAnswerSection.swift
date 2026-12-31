@@ -13,7 +13,9 @@ struct SpokenAnswerSection: View {
                 Label("拡声器で 叫んで答える", systemImage: "megaphone.fill")
             }
         } footer: {
-            if on {
+            if !on {
+                Text("ふつうはオフのままでOK。オンにすると、文字を打つ代わりに、声で答える謎になります。")
+            } else {
                 Text("遊ぶ人は、持ち物の拡声器を自分で使って、正解の言葉を叫びます。画面では拡声器のことを教えないので、問題の文に「〇〇を言え」「大きな声で伝えろ」のように書いておこう。")
             }
         }

@@ -16,17 +16,17 @@ struct ValidationView: View {
                     .foregroundStyle(r.isPlayable ? PlayStyle.greenText : PlayStyle.redText)
             }
             if !r.errors.isEmpty {
-                Section("エラー（遊べない）") {
+                Section("直す所（このままでは遊べない）") {
                     ForEach(r.errors) { row($0) }
                 }
             }
             if !r.warnings.isEmpty {
-                Section("注意（遊べるが怪しい）") {
+                Section("気をつける所（このままでも遊べる）") {
                     ForEach(r.warnings) { row($0) }
                 }
             }
         }
-        .navigationTitle("検証")
+        .navigationTitle("チェック")
     }
 
     @ViewBuilder
