@@ -9,16 +9,7 @@ struct TurnSheetSection: View {
     var body: some View {
         if let turn = model.course.turn(turnID) {
             let texts = turn.sheetTexts
-            Section {
-                field("マスの上に書く文（例：小問の場所を）", turn.prompt) { $0.prompt = $1 }
-                field("マスの下に書く文（例：現れた一文字を言え）", turn.promptBelow) { $0.promptBelow = $1 }
-            } header: {
-                Text("問題用紙の文")
-            } footer: {
-                Text(turn.clue.map { "マスをうめると「\($0)」が出てきます。上の文・出てきた言葉・下の文を続けて読むと、次にやることが分かるように書こう。" }
-                     ?? "マスをうめると、矢印の行に言葉が出てきます。")
-                    + Text("どちらも空なら、決まった文が出ます。")
-            }
+            // 先にできあがりを見せてから、書く欄を出す（何を作っているのか分かるように）
             Section {
                 if let sheet = AnswerSheet(turn: turn) {
                     TurnSheetPaper(above: texts.above, below: texts.below) {
@@ -32,9 +23,20 @@ struct TurnSheetSection: View {
                         .foregroundStyle(.secondary)
                 }
             } header: {
-                Text("できあがりの見本")
+                Text("遊ぶ人に見える紙（見本）")
             } footer: {
                 Text("見本には答えを入れてあります。遊ぶ人には、マスは空で出ます。")
+            }
+            Section {
+                ExampleText(text: "上「小問の場所を」＋キーワード「つなげろ」＋下「現れた形を答えよ」→ 続けて読むと「小問の場所を つなげろ。現れた形を答えよ」")
+                field("マスの上に書く文", turn.prompt) { $0.prompt = $1 }
+                field("マスの下に書く文", turn.promptBelow) { $0.promptBelow = $1 }
+            } header: {
+                Text("紙に書く文")
+            } footer: {
+                Text(turn.clue.map { "マスをうめると「\($0)」が出てきます。上の文・キーワード・下の文を続けて読むと、次にやることが分かるように書こう。" }
+                     ?? "マスをうめると、印の行に言葉が出てきます。")
+                    + Text("どちらも空なら、決まった文が出ます。")
             }
         }
     }

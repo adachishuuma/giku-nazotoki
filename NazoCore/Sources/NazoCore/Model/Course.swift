@@ -215,6 +215,14 @@ public enum QuestionKind: String, Codable, Sendable {
     case gimmick
 }
 
+/// 答えの種類。ことば（ひらがな）の答えは、文字を取り出してキーワードに使える。数字の答えはキーワードに使わない
+public enum AnswerKind: String, Codable, Sendable, CaseIterable {
+    /// ことば（ひらがな）
+    case word
+    /// 数字
+    case number
+}
+
 /// 問題の中身：文、画像（任意）、絵文字（任意）、暗号の紙（任意）。
 public struct Prompt: Codable, Equatable, Sendable {
     public var text: String
@@ -244,11 +252,13 @@ public struct Question: Codable, Equatable, Sendable {
     public var gimmick: String?
     /// 拡声器で叫んで答えるか（なければ、文字で答える）
     public var spoken: Bool?
+    /// 答えの種類（なければ、ことば）
+    public var answerKind: AnswerKind?
 
     public init(
         id: String, kind: QuestionKind = .solve, title: String, prompt: Prompt,
         answers: [String], hints: [String] = [], place: String? = nil,
-        appearsWhen: String? = nil, gimmick: String? = nil, spoken: Bool? = nil
+        appearsWhen: String? = nil, gimmick: String? = nil, spoken: Bool? = nil, answerKind: AnswerKind? = nil
     ) {
         self.id = id
         self.kind = kind
@@ -260,7 +270,11 @@ public struct Question: Codable, Equatable, Sendable {
         self.appearsWhen = appearsWhen
         self.gimmick = gimmick
         self.spoken = spoken
+        self.answerKind = answerKind
     }
+
+    /// 答えの種類（なければ、ことば）
+    public var effectiveAnswerKind: AnswerKind { answerKind ?? .word }
 }
 
 // MARK: - 大謎
@@ -281,12 +295,14 @@ public struct Finale: Codable, Equatable, Sendable {
     /// 伏線として使うもの（置き場所・小問・アイテムの ID）
     public var uses: [String]
     public var onSolved: [Action]
+    /// 答えの種類（なければ、ことば）
+    public var answerKind: AnswerKind?
 
     public init(
         id: String, kind: QuestionKind = .solve, title: String, prompt: Prompt,
         answers: [String], hints: [String] = [], place: String? = nil,
         appearsWhen: String? = nil, gimmick: String? = nil,
-        uses: [String] = [], onSolved: [Action] = [.clear], spoken: Bool? = nil
+        uses: [String] = [], onSolved: [Action] = [.clear], spoken: Bool? = nil, answerKind: AnswerKind? = nil
     ) {
         self.id = id
         self.kind = kind
@@ -300,12 +316,13 @@ public struct Finale: Codable, Equatable, Sendable {
         self.uses = uses
         self.onSolved = onSolved
         self.spoken = spoken
+        self.answerKind = answerKind
     }
 
     /// 謎カードとして見せるための小問の形
     public var asQuestion: Question {
         Question(id: id, kind: kind, title: title, prompt: prompt, answers: answers,
-                 hints: hints, place: place, appearsWhen: appearsWhen, gimmick: gimmick, spoken: spoken)
+                 hints: hints, place: place, appearsWhen: appearsWhen, gimmick: gimmick, spoken: spoken, answerKind: answerKind)
     }
 }
 
@@ -319,7 +336,6 @@ extension Course {
     public func presetPhoto(_ id: String) -> PresetPhoto? { presetPhotos?.first { $0.id == id } }
     /// 写る距離の上限（m）
     public var photoDistance: Double { camera?.photoDistance ?? PhotoMath.maxDistance }
-    /// 内カメで撮れるか
     public func turn(_ id: String) -> Turn? { turns.first { $0.id == id } }
     public func gimmick(_ id: String) -> Gimmick? { gimmicks.first { $0.id == id } }
 

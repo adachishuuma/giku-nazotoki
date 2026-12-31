@@ -149,41 +149,42 @@ NazoAR/
 
 ```
 ┌──────────────────────────┐
-│ CourseMapBar（コース全体の地図）  │ ← WizardParts.swift
+│ 見出し（今やること・どの謎か）    │
+│ PageExplainBox（このページでやること・例）│ ← CourseMovie.swift
 ├──────────────────────────┤
-│ 見出し（ページの名前）            │
-│ ExplainCard（このページでやること）│ ← WizardParts.swift
-├──────────────────────────┤
-│                          │
 │ ページの中身（入力欄・AR）        │
-│                          │
 ├──────────────────────────┤
 │ ← 戻る          次へ →        │ ← 終わらないと「次へ」は押せない
 └──────────────────────────┘
+右上：作り方ムービー・全体を見る・くわしい説明（？）
 ```
 
-ページは `WizardPage` で決まり、ターンと小問の数だけくり返す。
+- はじめて作る人には、最初に作り方ムービー（`CourseMovieView`）を 1 回出す（`seenCourseMovie`）。
+- 「戻る」は、来たページの順に戻る（`history`）。
+- 小問・大謎は 1 ページ（`.question(id, .prompt)`）：問題・答えの種類（ことば／数字）・正解・ヒント・「もっと工夫する」（出し方・メモ・名前）。
 
 | ページ | 中身 | 「次へ」が押せる条件 |
 |---|---|---|
-| `intro` | はじめに（コースの形の図、かんたん／ふつう）`IntroPage` | 形を選んだ |
-| `info` | コースの名前・物語・時間 | 名前（「新しいコース」以外）と物語を入れた |
-| `question` | 小問の問題・答え・仕掛け・置き場所の名前 `WizardQuestionForm` | 中身を考え、置き場所に名前を付けた |
+| `intro` | ムービーのボタン、おまかせ（宝さがし）／自分で作る、大きさ `IntroPage` | 選んだ |
+| `title`・`story` | コースの名前・物語 | 名前（「新しいコース」以外）と物語を入れた |
+| `turnWord` | キーワードを決める。ことばの小問の数をそろえる。数字の小問も足せる `WizardTurnWordForm` | 決めた |
+| `question` | 小問の問題・答えの種類・正解 `WizardQuestionStep` | 問題と正解を書いた（キーワードの文字が入っている） |
 | `place` | 小問を部屋に置く `PlacementView` | 置いた |
-| `join` | 答えの文字をつないで、ターンの答えを作る `WizardJoinForm` | 正しくつながった |
-| `finale` | 大謎の問題・答え・置き場所の名前 `WizardFinaleForm` | 中身を入れ、置き場所に名前を付けた |
-| `finalePlace` | 大謎を部屋に置く `PlacementView` | 置いた |
-| `map` | 部屋の地図を保存する `PlacementView`（地図だけ） | 保存した |
+| `join` | 答えの文字をつないで、キーワードを作る `WizardJoinForm` | 正しくつながった |
+| `turnAnswer` | 問題用紙（この画面で作るもの → 紙の見本 → 紙の文 → ターンの答え）`WizardTurnAnswerForm` | ターンの答えを入れた |
+| `finale` | 大謎 | 問題と正解を書いた |
+| `finalePlace` | 大謎を部屋に置く | 置いた |
+| `map` | 部屋の地図を保存する | 保存した |
 | `check` | 検証の結果 `ValidationView` | 遊べる状態になった → 「完成！」 |
 
-「次へ」が押せるかどうかは `isDone` で決めている。押せないときに赤字で出す理由は `reason`、見出しは `title` と `subtitle` で、どれも同じファイルにある。条件を変えるときはそこを触る。
+「次へ」が押せるかどうかは `isDone`、見出しは `headline`、「このページでやること」の文は WizardParts.swift の `PageHelp` で決めている。
 
 ### ウィザードの部品（WizardParts.swift）
 
 | 部品 | 役割 |
 |---|---|
 | `CourseMapBar` | 上の地図。今いるページは金色、終わったページは緑。終わっていない最初のページまでタップで飛べる |
-| `ExplainCard` | 「このページでやること」と、見本のコースでの例 |
+| `PageHelp` | 「このページでやること」の文と例（表示は CourseMovie.swift の `PageExplainBox`） |
 | `IntroPage` | 最初のページ。コースの形と大きさを選ぶ |
 | `CourseShapeDiagram` | コースの形の図（ターン → 小問 → 大謎） |
 | `GlossarySheet` | 右上の「？」で開く用語の説明 |
@@ -201,9 +202,9 @@ NazoAR/
 
 | ファイル | 画面 |
 |---|---|
-| CourseEditorView.swift | 一覧（できあがり・ターン・大謎・検証）、「試しに遊ぶ」 |
-| TurnEditView.swift | ターン・小問・大謎の編集。小問の「部屋のどこに置く？」から置く画面へ |
-| GimmickEditView.swift | 仕掛けの「もし・いつ・どうなる」を部品から選ぶ。部品の中身は `PartEditorView`（下から出る）。「▶︎ 試す」で動きを確かめる |
+| CourseEditorView.swift | 上に「次にやること」。下は「謎」（直す所・ターン・大謎）「部屋」（置く・そろう絵・物・メモ・時間）「設定」（名前・チェック・くわしい設定・ムービー）のタブ |
+| TurnEditView.swift | ターン・小問・大謎の編集。① 問題 ② 正解（答えの種類）③ ヒント ④ 置く所、工夫は「もっと工夫する」にたたむ。「次の謎へ」は画面を入れ替える（`replaceRoute`） |
+| GimmickEditView.swift | 仕掛けの「もし・いつ・どうなる」。作る画面からは開かない（仕掛けの組み立てはなくした）。部品の中身の `PartEditorView` は、大謎の「解けたとき」などで使う |
 
 ### AR で置く画面（PlacementView.swift）
 

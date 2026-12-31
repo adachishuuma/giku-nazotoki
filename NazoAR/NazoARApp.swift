@@ -41,7 +41,7 @@ struct CourseListView: View {
             // 左スワイプで消せるように List にする（見た目はカードのまま）
             List {
                 Group {
-                    HowToCard(onMake: makeNew, onLibrary: openLibrary)
+                    HowToCard(onMake: makeNew)
                     let ready = store.courses.filter { playable[$0.id] ?? false }
                     let making = store.courses.filter { !(playable[$0.id] ?? false) }
                     if !ready.isEmpty {
@@ -67,16 +67,17 @@ struct CourseListView: View {
             .navigationTitle("NazoAR")
             .navigationDestination(for: String.self) { id in
                 if let editor, editor.course.id == id {
-                    if id == CourseStore.libraryID {
-                        GimmickLibraryView(model: editor)
-                    } else {
-                        CourseMakeView(model: editor)
-                    }
+                    CourseMakeView(model: editor)
                 }
             }
             .navigationDestination(for: EditRoute.self) { route in
                 if let editor {
                     EditDestination(model: editor, route: route)
+                        // 「次の謎へ」は、今の画面と入れ替える（戻るで前の謎に戻らないように）
+                        .environment(\.replaceRoute) { next in
+                            if !path.isEmpty { path.removeLast() }
+                            path.append(next)
+                        }
                 }
             }
             .fullScreenCover(item: $playing) { vm in
@@ -147,12 +148,6 @@ struct CourseListView: View {
         openEditor(c)
     }
 
-    /// 仕掛けをつくる（コースとは別に作っておく）
-    private func openLibrary() {
-        editor = EditorModel(course: store.library())
-        path.append(CourseStore.libraryID)
-    }
-
     private func openEditor(_ c: Course) {
         editor = EditorModel(course: c)
         path.append(c.id)
@@ -167,19 +162,6 @@ struct CourseListView: View {
         }
         if ProcessInfo.processInfo.arguments.contains("-NazoDemoEdit"), let c = store.courses.first, path.isEmpty {
             openEditor(c)
-        }
-        // -NazoDemoGimmick：新しいコースの仕掛けの小問から、仕掛けの画面を開く
-        if ProcessInfo.processInfo.arguments.contains("-NazoDemoGimmick"), path.isEmpty {
-            var c = CourseStore.newCourse()
-            c.title = "仕掛けの確認"
-            c.story = "確認"
-            c.gimmicks = [Gimmick(id: "g_1", title: "新しい仕掛け", trigger: .start, actions: [.message(text: "何か起きた！")])]
-            c.turns[0].questions[0].kind = .gimmick
-            c.turns[0].questions[0].gimmick = "g_1"
-            try? store.save(c)
-            openEditor(c)
-            path.append(EditRoute.gimmick("g_1"))
-            return
         }
         // -NazoDemoNew：新しいコースを作って、作る手順の画面を開く
         if ProcessInfo.processInfo.arguments.contains("-NazoDemoNew"), path.isEmpty {

@@ -288,36 +288,6 @@ final class CourseStore {
         return name
     }
 
-    // MARK: 作っておいた仕掛け（コースとは別に保存し、コースを作るときに取り込む）
-
-    /// 作っておいた仕掛けを入れておく、見えないコースの ID（コース一覧には出ない：course.json を作らないため）
-    static let libraryID = "_gimmick-library"
-
-    /// 作っておいた仕掛け（物・置き場所・持ち物もいっしょに入れておく）
-    func library() -> Course {
-        if let data = try? Data(contentsOf: file(Self.libraryID, "library.json")), let c = try? CourseIO.decodeCourse(data) {
-            return c
-        }
-        var c = Self.newCourse(id: Self.libraryID)
-        c.title = "作っておいた仕掛け"
-        c.turns[0].questions[0].title = "この謎（取り込むときに決める）"
-        c.finale.title = "大謎"
-        return c
-    }
-
-    func saveLibrary(_ course: Course) {
-        try? FileManager.default.createDirectory(at: folder(Self.libraryID), withIntermediateDirectories: true)
-        try? CourseIO.encode(course).write(to: file(Self.libraryID, "library.json"), options: .atomic)
-    }
-
-    /// 画像を、あるコースから別のコースへ写す（作っておいた物を取り込むとき）
-    func copyImage(_ name: String, from source: String, to target: String) {
-        let src = imageURL(source, name), dst = imageURL(target, name)
-        guard FileManager.default.fileExists(atPath: src.path), !FileManager.default.fileExists(atPath: dst.path) else { return }
-        try? FileManager.default.createDirectory(at: dst.deletingLastPathComponent(), withIntermediateDirectories: true)
-        try? FileManager.default.copyItem(at: src, to: dst)
-    }
-
     // MARK: 作る人の画像（物の絵など。M8。M7 の align フォルダの画像も読む）
 
     private func imageURL(_ id: String, _ name: String) -> URL {

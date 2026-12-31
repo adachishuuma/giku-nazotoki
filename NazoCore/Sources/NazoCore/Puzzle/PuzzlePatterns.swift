@@ -374,3 +374,45 @@ extension PuzzleMaker {
                 ["◎や ○の 数が ちがう 2つを くらべて、どの数字が 正しいか 考えよう", "はじめの数字は \(code[0])。のこりの 2つを さがそう"])
     }
 }
+
+extension Puzzle {
+    /// 正解が変わったときに、同じしくみで その答えの紙を作り直す。
+    /// 一覧の手書きの謎（rule で描いた紙）も、同じしくみの種類で作り直す。
+    /// 作れないときは、そのわけ（画面にそのまま出せる）を投げる
+    public func remade(answer: String) throws(PuzzleError) -> PuzzleDraft {
+        var r = recipe
+        if r.kind == .rule {
+            guard let card = PuzzleLibrary.cards.first(where: { $0.draft.puzzle.recipe == recipe }) else {
+                throw PuzzleError("ひらめき謎（ルール探し）は、答えに合わせて作り直せません。「この紙を直す」で例を書きかえてね")
+            }
+            guard let mine = card.remake(current: answer), Answers.isCorrect(mine.answer, answers: [answer]) else {
+                throw PuzzleError("この紙は、答えと図が組になっているので、ほかの答えでは作れません。「ほかの紙に かえる」で えらび直してね")
+            }
+            r = mine
+        } else {
+            r.answer = answer
+            // なぞなぞの文は前の答えのものなので外す
+            r.ask = nil
+        }
+        return try PuzzleMaker.make(r)
+    }
+}
+
+extension PuzzleKind {
+    /// 答えを入れるだけで、アプリが紙を作れる種類か。
+    /// 漢字の謎・手紙・きえた文字（使える文字が少ない）・ひらめき謎は、作る人が自分で考えて書く所がある
+    public var followsAnswer: Bool {
+        switch self {
+        case .jukugo, .kanjiSum, .kanjiSplit, .letter, .sequences, .rule: false
+        default: true
+        }
+    }
+}
+
+extension PuzzleCard {
+    /// 答えを変えるだけで、同じしくみの紙をアプリが作れるか（答えと図が組になっている謎・漢字の謎などは false）
+    public var followsAnswer: Bool {
+        guard let r = remake(current: draft.answer) else { return false }
+        return r.kind.followsAnswer
+    }
+}

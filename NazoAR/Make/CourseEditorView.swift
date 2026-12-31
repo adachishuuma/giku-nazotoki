@@ -58,29 +58,60 @@ struct CourseEditorView: View {
     @State private var editMode: EditMode = .inactive
     /// 消してよいか聞いているターン（中の小問も消えるので、必ず聞く）
     @State private var deletingTurn: Turn?
-    @State private var deletingGimmick: Gimmick?
-    /// 作っておいた仕掛けから選んでいる
-    @State private var pickingGimmick = false
     @State private var deletingProp: TimeProp?
+    /// 上のタブ（謎・部屋・設定）。1 列に全部並べると長すぎるので分ける
+    @State private var tab: EditorTab = .puzzle
+
+    enum EditorTab: String, CaseIterable, Identifiable {
+        case puzzle = "謎"
+        case room = "部屋"
+        case settings = "設定"
+        var id: String { rawValue }
+    }
 
     var body: some View {
         List {
             overviewSection
-            if !report.isPlayable { fixSection }
-            flowSection
-            roomSection
-            memoSection
-            RoomTimeSection(model: model) { deletingProp = $0 }
-            gimmickSection
             Section {
-                NavigationLink(value: EditRoute.details) {
-                    EditorRow(icon: "slider.horizontal.3", color: .gray, title: "くわしい設定",
-                              detail: "置き場所の名前・アイテム・旗と数の記憶")
+                Picker("見る所", selection: $tab) {
+                    ForEach(EditorTab.allCases) { Text($0.rawValue).tag($0) }
+                }
+                .pickerStyle(.segmented)
+                .listRowBackground(Color.clear)
+                .listRowInsets(EdgeInsets())
+            } footer: {
+                Text(tabNote)
+            }
+            switch tab {
+            case .puzzle:
+                if !report.isPlayable { fixSection }
+                flowSection
+            case .room:
+                roomSection
+                memoSection
+                RoomTimeSection(model: model) { deletingProp = $0 }
+            case .settings:
+                Section {
+                    NavigationLink(value: EditRoute.courseInfo) {
+                        EditorRow(icon: "book.fill", color: PlayStyle.blue, title: "名前と物語", detail: model.course.title)
+                    }
+                    NavigationLink(value: EditRoute.validation) {
+                        EditorRow(icon: "checkmark.seal.fill", color: PlayStyle.green, title: "遊べるかのチェック",
+                                  detail: report.isPlayable ? "遊べます（気をつける所 \(report.warnings.count) つ）" : "直す所が \(report.errors.count) つ")
+                    }
+                    NavigationLink(value: EditRoute.details) {
+                        EditorRow(icon: "slider.horizontal.3", color: .gray, title: "くわしい設定",
+                                  detail: "置き場所の名前・アイテム・カメラ・旗と数の記憶")
+                    }
+                }
+                Section {
+                    CourseMovieButton()
+                        .listRowBackground(Color.clear)
+                        .listRowInsets(EdgeInsets())
                 }
             }
         }
         .environment(\.editMode, $editMode)
-        .sheet(isPresented: $pickingGimmick) { GimmickPickerSheet(model: model) }
         .navigationTitle("コースを直す")
         .navigationBarTitleDisplayMode(.inline)
         .toolbar {
@@ -113,14 +144,6 @@ struct CourseEditorView: View {
         } message: { t in
             Text("中の小問 \(t.questions.count) 問も消えます。")
         }
-        .alert("「\(deletingGimmick?.title ?? "")」を消しますか？",
-               isPresented: Binding(get: { deletingGimmick != nil }, set: { if !$0 { deletingGimmick = nil } }),
-               presenting: deletingGimmick) { g in
-            Button("消す", role: .destructive) { model.update { $0.gimmicks.removeAll { $0.id == g.id } } }
-            Button("やめる", role: .cancel) {}
-        } message: { _ in
-            Text("元に戻せません。")
-        }
         .alert("「\(deletingProp?.name ?? "")」を消しますか？",
                isPresented: Binding(get: { deletingProp != nil }, set: { if !$0 { deletingProp = nil } }),
                presenting: deletingProp) { p in
@@ -140,7 +163,11 @@ struct CourseEditorView: View {
     private var overviewSection: some View {
         Section {
             NavigationLink(value: EditRoute.courseInfo) { Text(model.course.title).font(.title3.bold()).padding(.vertical, 4) }
-            nextButton.padding(.vertical, 6)
+            VStack(alignment: .leading, spacing: 8) {
+                Label("次にやること", systemImage: "arrow.right.circle.fill").font(.caption.bold()).foregroundStyle(.secondary)
+                nextButton
+            }
+            .padding(.vertical, 6)
             if report.isPlayable, !report.warnings.isEmpty {
                 NavigationLink(value: EditRoute.validation) {
                     Label("気をつける所が \(report.warnings.count) つ", systemImage: "info.circle").font(.subheadline)
@@ -154,7 +181,9 @@ struct CourseEditorView: View {
     private var nextButton: some View {
         let unplaced = model.course.places.filter { !CreationGuide.isPlaced($0.id, course: model.course, ar: ar) }
         if !report.isPlayable {
-            Label("下の赤い所を直そう", systemImage: "wrench.and.screwdriver.fill").font(.headline).foregroundStyle(PlayStyle.redText)
+            Button { tab = .puzzle } label: {
+                Label("「謎」タブの赤い所を直そう", systemImage: "wrench.and.screwdriver.fill").font(.headline).foregroundStyle(PlayStyle.redText)
+            }
         } else if ar.isSupported, let first = unplaced.first {
             NavigationLink(value: EditRoute.placement(first.id)) {
                 Label("部屋に置こう（あと \(unplaced.count)）", systemImage: "mappin.and.ellipse").font(.headline).foregroundStyle(PlayStyle.goldText)
@@ -288,30 +317,12 @@ struct CourseEditorView: View {
         }
     }
 
-    private var gimmickSection: some View {
-        let handMade = model.course.gimmicks.filter { !Reveal.isTemplateGimmick($0.id) && !Course.isMemoGimmick($0.id) && !Course.isClueGimmick($0.id) && !Course.isPropGimmick($0.id) }
-        return Section {
-            ForEach(model.course.allQuestions.filter { model.course.reveal(of: $0.id) != nil }, id: \.id) { q in
-                if let r = model.course.reveal(of: q.id) {
-                    NavigationLink(value: q.id == model.course.finale.id ? EditRoute.finale : .question(q.id)) {
-                        EditorRow(icon: r.style.icon, color: PlayStyle.gold, title: q.title, detail: r.style.label)
-                    }
-                }
-            }
-            ForEach(handMade, id: \.id) { g in
-                NavigationLink(value: EditRoute.gimmick(g.id)) {
-                    EditorRow(icon: "gearshape.fill", color: PlayStyle.gold, title: g.title,
-                              detail: PartCatalog.summary(JSONValue.from(g.trigger), family: .trigger, course: model.course))
-                }
-                .swipeToDelete { deletingGimmick = g }
-            }
-            .onDelete { idx in deletingGimmick = idx.first.map { handMade[$0] } }
-            Button { model.addGimmick() } label: { Label("仕掛けを自分で組み立てる", systemImage: "plus.circle.fill") }
-            Button { pickingGimmick = true } label: { Label("作っておいた仕掛けから選ぶ", systemImage: "tray.and.arrow.down.fill") }
-        } header: {
-            Text("仕掛け")
-        } footer: {
-            Text("かんたんに付けるなら、謎を開いて「謎の出し方」から選ぼう。")
+    /// タブの下の一言
+    private var tabNote: String {
+        switch tab {
+        case .puzzle: "謎の中身（問題と答え）と、遊ぶ順番。タップして直せます。"
+        case .room: "謎を部屋のどこに置くか。メモや物もここ。"
+        case .settings: "名前・チェック・くわしい設定と、作り方ムービー。"
         }
     }
 

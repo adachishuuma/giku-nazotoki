@@ -8,13 +8,64 @@ struct MapNode: Identifiable {
     let id: String
     let label: String
     let icon: String
-    /// ターンの名前（ターンの中の行だけ）
-    let group: String?
+    /// まとまりの名前（はじめに・ターン1・最後の謎・しあげ）
+    let group: String
     let pages: [WizardPage]
+    /// 何をする所か（ひとこと）
+    var detail: String = ""
     var done = false
 }
 
-/// コース全体の一覧。終わった所と今の所はタップで行ける
+/// 作る画面のいちばん上の帯。押すと「作る手順の地図」が開く（地図だと分かるように、絵と文字で出す）
+struct MapBar: View {
+    var nodes: [MapNode]
+    var current: WizardPage
+    var open: () -> Void
+
+    var body: some View {
+        let doneCount = nodes.filter(\.done).count
+        let here = nodes.first { $0.pages.contains(current) }
+        Button(action: open) {
+            HStack(spacing: 10) {
+                Image(systemName: "map.fill")
+                    .font(.headline)
+                    .foregroundStyle(.black)
+                    .frame(width: 34, height: 34)
+                    .background(PlayStyle.gold, in: RoundedRectangle(cornerRadius: 9))
+                VStack(alignment: .leading, spacing: 4) {
+                    HStack(spacing: 6) {
+                        Text("手順の地図").font(.subheadline.bold())
+                        if let here {
+                            Text("いま：\(here.group == "はじめに" || here.group == "しあげ" || here.group == "最後の謎" ? "" : here.group + "・")\(here.label)")
+                                .font(.caption)
+                                .foregroundStyle(.secondary)
+                                .lineLimit(1)
+                        }
+                    }
+                    // 手順の数だけ並べたマス（できた・いまここ・まだ）
+                    HStack(spacing: 3) {
+                        ForEach(nodes) { n in
+                            Capsule()
+                                .fill(n.done ? PlayStyle.green : n.pages.contains(current) ? PlayStyle.gold : Color(.tertiarySystemFill))
+                                .frame(height: 6)
+                        }
+                    }
+                }
+                Text("\(doneCount)/\(nodes.count)").font(.caption.monospacedDigit().bold()).foregroundStyle(.secondary)
+                Image(systemName: "chevron.right").font(.caption.bold()).foregroundStyle(.tertiary)
+            }
+            .padding(.horizontal, 16)
+            .padding(.vertical, 8)
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .accessibilityLabel("手順の地図を開く。\(nodes.count) 手順のうち \(doneCount) できた")
+    }
+}
+
+/// 作る手順の全体の地図。すごろくのように、上から下へ 1 本の道でつないで並べる。
+/// まとまり（はじめに・ターン・最後の謎・しあげ）ごとに色の札を立て、いまここ・できた・まだ を絵で見せる。
+/// 終わった所と今の所はタップで行ける。行ごとに、その手順のムービーも見られる
 struct CourseMapSheet: View {
     var nodes: [MapNode]
     var current: WizardPage
@@ -24,88 +75,277 @@ struct CourseMapSheet: View {
     @Environment(\.dismiss) private var dismiss
 
     var body: some View {
+        let doneCount = nodes.filter(\.done).count
         NavigationStack {
-            List {
-                ForEach(groups, id: \.first!.id) { g in
-                    if let name = g[0].group { Section(name) { ForEach(g) { row($0) } } } else { Section { ForEach(g) { row($0) } } }
+            ScrollViewReader { proxy in
+                ScrollView {
+                    VStack(alignment: .leading, spacing: 0) {
+                        summary(doneCount: doneCount)
+                            .padding(.bottom, 18)
+                        ForEach(Array(groups.enumerated()), id: \.offset) { gi, g in
+                            groupBanner(g, index: gi)
+                            ForEach(Array(g.enumerated()), id: \.element.id) { i, n in
+                                stop(n, number: number(of: n), last: gi == groups.count - 1 && i == g.count - 1)
+                                    .id(n.id)
+                            }
+                        }
+                        goal
+                    }
+                    .padding(.horizontal, 16)
+                    .padding(.vertical, 12)
+                }
+                .onAppear {
+                    if let here = nodes.first(where: { $0.pages.contains(current) }) { proxy.scrollTo(here.id, anchor: .center) }
                 }
             }
-            .navigationTitle("全体")
+            .background(Color(.systemGroupedBackground))
+            .navigationTitle("作る手順の地図")
             .navigationBarTitleDisplayMode(.inline)
             .toolbar { Button("閉じる") { dismiss() } }
         }
-        .presentationDetents([.medium, .large])
+        .presentationDetents([.large])
     }
 
-    /// 同じターンの行をまとめる
+    /// 上の まとめ：まとまりごとの進み具合
+    private func summary(doneCount: Int) -> some View {
+        VStack(alignment: .leading, spacing: 10) {
+            HStack {
+                Text("\(nodes.count) 手順のうち \(doneCount) できた").font(.headline)
+                Spacer()
+                Text("\(Int(Double(doneCount) / Double(max(nodes.count, 1)) * 100))%").font(.headline.monospacedDigit()).foregroundStyle(PlayStyle.greenText)
+            }
+            ScrollView(.horizontal, showsIndicators: false) {
+                HStack(spacing: 8) {
+                    ForEach(Array(groups.enumerated()), id: \.offset) { gi, g in
+                        let d = g.filter(\.done).count
+                        HStack(spacing: 4) {
+                            Image(systemName: d == g.count ? "checkmark.circle.fill" : Self.groupIcon(g[0].group))
+                            Text(g[0].group).lineLimit(1)
+                            Text("\(d)/\(g.count)").monospacedDigit()
+                        }
+                        .font(.caption.bold())
+                        .padding(.horizontal, 10)
+                        .padding(.vertical, 6)
+                        .background(Self.groupColor(gi, g[0].group).opacity(d == g.count ? 0.35 : 0.15), in: Capsule())
+                        if gi < groups.count - 1 {
+                            Image(systemName: "chevron.right").font(.caption2).foregroundStyle(.tertiary)
+                        }
+                    }
+                }
+            }
+            HStack(spacing: 14) {
+                legend("checkmark.circle.fill", PlayStyle.green, "できた")
+                legend("mappin.circle.fill", PlayStyle.goldText, "いまここ")
+                legend("lock.circle", .secondary, "まだ進めない")
+            }
+            .font(.caption)
+        }
+        .padding(14)
+        .background(Color(.secondarySystemGroupedBackground), in: RoundedRectangle(cornerRadius: 16))
+    }
+
+    private func legend(_ icon: String, _ color: Color, _ text: String) -> some View {
+        HStack(spacing: 4) {
+            Image(systemName: icon).foregroundStyle(color)
+            Text(text).foregroundStyle(.secondary)
+        }
+    }
+
+    /// まとまりの札
+    private func groupBanner(_ g: [MapNode], index: Int) -> some View {
+        let color = Self.groupColor(index, g[0].group)
+        return HStack(alignment: .top, spacing: 10) {
+            Image(systemName: Self.groupIcon(g[0].group))
+                .font(.headline)
+                .foregroundStyle(.white)
+                .frame(width: 40, height: 40)
+                .background(color, in: Circle())
+            VStack(alignment: .leading, spacing: 2) {
+                Text(g[0].group).font(.title3.bold())
+                Text(Self.groupNote(g[0].group)).font(.caption).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
+            }
+            Spacer(minLength: 0)
+        }
+        .padding(.top, index == 0 ? 0 : 6)
+        .padding(.bottom, 4)
+        .accessibilityElement(children: .combine)
+        .accessibilityAddTraits(.isHeader)
+    }
+
+    /// 道の上の 1 つの手順
+    private func stop(_ n: MapNode, number: Int, last: Bool) -> some View {
+        let here = n.pages.contains(current)
+        let first = n.pages.compactMap { pages.firstIndex(of: $0) }.min() ?? 0
+        let locked = first > reachableIndex && !here
+        let tint: Color = n.done ? PlayStyle.green : here ? PlayStyle.gold : Color(.systemGray3)
+        return HStack(alignment: .top, spacing: 12) {
+            // 道（線）と、手順の丸
+            VStack(spacing: 0) {
+                Rectangle().fill(Color(.systemGray4)).frame(width: 4, height: 10)
+                ZStack {
+                    Circle().fill(tint).frame(width: here ? 40 : 32, height: here ? 40 : 32)
+                    if n.done {
+                        Image(systemName: "checkmark").font(.subheadline.bold()).foregroundStyle(.white)
+                    } else if here {
+                        Image(systemName: "mappin").font(.headline.bold()).foregroundStyle(.black)
+                    } else if locked {
+                        Image(systemName: "lock.fill").font(.caption.bold()).foregroundStyle(.white)
+                    } else {
+                        Text("\(number)").font(.subheadline.bold().monospacedDigit()).foregroundStyle(.white)
+                    }
+                }
+                .frame(width: 40)
+                Rectangle().fill(Color(.systemGray4)).frame(width: 4).frame(maxHeight: .infinity)
+            }
+            .frame(width: 40)
+            // 手順のカード
+            HStack(spacing: 10) {
+                Button {
+                    // 途中の謎なら、まだの所から
+                    go(here ? current : n.pages.first { pages.firstIndex(of: $0) == reachableIndex } ?? n.pages[0])
+                } label: {
+                    HStack(spacing: 10) {
+                        Image(systemName: n.icon)
+                            .font(.title3)
+                            .foregroundStyle(here ? .black : PlayStyle.goldText)
+                            .frame(width: 40, height: 40)
+                            .background(here ? PlayStyle.gold : PlayStyle.gold.opacity(0.14), in: RoundedRectangle(cornerRadius: 10))
+                        VStack(alignment: .leading, spacing: 2) {
+                            HStack(spacing: 6) {
+                                Text(n.label).font(.body.weight(here ? .bold : .semibold)).foregroundStyle(.primary).lineLimit(2)
+                                if here {
+                                    Text("いまここ").font(.caption2.bold()).foregroundStyle(.black)
+                                        .padding(.horizontal, 6).padding(.vertical, 2)
+                                        .background(PlayStyle.gold, in: Capsule())
+                                }
+                            }
+                            if !n.detail.isEmpty {
+                                Text(n.detail).font(.caption).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
+                            }
+                        }
+                        Spacer(minLength: 0)
+                    }
+                    .contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+                .disabled(locked)
+                if let page = n.pages.first {
+                    PageMovieButton(range: CreationWizardView.movieRange(page))
+                }
+            }
+            .padding(10)
+            .background(Color(.secondarySystemGroupedBackground), in: RoundedRectangle(cornerRadius: 14))
+            .overlay {
+                if here { RoundedRectangle(cornerRadius: 14).stroke(PlayStyle.gold, lineWidth: 2.5) }
+            }
+            .padding(.vertical, 5)
+        }
+        .opacity(locked ? 0.45 : 1)
+        .accessibilityElement(children: .contain)
+        .accessibilityLabel("\(number)、\(n.label)、\(n.done ? "できた" : here ? "いまここ" : locked ? "まだ進めない" : "まだ")")
+    }
+
+    /// 道のおわり
+    private var goal: some View {
+        HStack(spacing: 12) {
+            Image(systemName: "flag.checkered")
+                .font(.headline)
+                .foregroundStyle(.white)
+                .frame(width: 40, height: 40)
+                .background(nodes.allSatisfy(\.done) ? PlayStyle.green : Color(.systemGray3), in: Circle())
+            Text(nodes.allSatisfy(\.done) ? "完成！ 遊べるコースになりました" : "ゴール：遊べるコースの完成")
+                .font(.headline)
+                .foregroundStyle(nodes.allSatisfy(\.done) ? PlayStyle.greenText : .secondary)
+        }
+        .padding(.top, 4)
+        .accessibilityElement(children: .combine)
+    }
+
+    /// 上から何番目の手順か
+    private func number(of n: MapNode) -> Int { (nodes.firstIndex { $0.id == n.id } ?? 0) + 1 }
+
+    /// まとまりの説明
+    static func groupNote(_ group: String) -> String {
+        switch group {
+        case "はじめに": "遊ぶ人が最初に見る、コースの名前と物語"
+        case "最後の謎": "ここまでの答えをヒントに解く、最後の謎（大謎）"
+        case "しあげ": "部屋を保存して、最後まで遊べるか確かめる"
+        default: "小問を作って部屋に置き、答えの文字でキーワードを作る。ここまでで 1 区切り（ターン）"
+        }
+    }
+
+    static func groupIcon(_ group: String) -> String {
+        switch group {
+        case "はじめに": "book.fill"
+        case "最後の謎": "flag.checkered"
+        case "しあげ": "checkmark.seal.fill"
+        default: "puzzlepiece.fill"
+        }
+    }
+
+    /// まとまりの色（ターンは順に色を変える）
+    static func groupColor(_ index: Int, _ group: String) -> Color {
+        switch group {
+        case "はじめに": .indigo
+        case "最後の謎": .red
+        case "しあげ": PlayStyle.green
+        default: [Color.blue, .teal, .orange, .purple, .pink][max(index - 1, 0) % 5]
+        }
+    }
+
+    /// 同じまとまりの行をまとめる
     private var groups: [[MapNode]] {
         nodes.reduce(into: []) { list, n in
             if let last = list.last?.last, last.group == n.group { list[list.count - 1].append(n) } else { list.append([n]) }
         }
-    }
-
-    private func row(_ n: MapNode) -> some View {
-        let here = n.pages.contains(current)
-        let first = n.pages.compactMap { pages.firstIndex(of: $0) }.min() ?? 0
-        return Button {
-            // 途中の謎なら、まだの所から
-            go(here ? current : n.pages.first { pages.firstIndex(of: $0) == reachableIndex } ?? n.pages[0])
-        } label: {
-            HStack(spacing: 12) {
-                Image(systemName: n.icon).foregroundStyle(PlayStyle.goldText).frame(width: 28)
-                Text(n.label).fontWeight(here ? .bold : .regular).foregroundStyle(.primary)
-                Spacer()
-                if here { Text("いまここ").font(.caption.bold()).foregroundStyle(PlayStyle.goldText) }
-                if n.done { Image(systemName: "checkmark.circle.fill").foregroundStyle(PlayStyle.green).accessibilityLabel("できた") }
-            }
-        }
-        .disabled(first > reachableIndex && !here)
-        .opacity(first > reachableIndex && !here ? 0.4 : 1)
     }
 }
 
 // MARK: - くわしい説明（右上の「？」の中）
 
 enum PageHelp {
+    /// 作る手順のページごとの「このページでやること」と例。言葉を知らない人にも分かるように、ふだんの言葉で書く
     static func text(_ page: WizardPage) -> (what: String, example: String?) {
         switch page {
         case .intro:
-            return ("作り方を選びます。はじめてなら「宝さがし」がおすすめ。右上の一覧で、全体の流れと今いる所が分かります。", nil)
-        case .title, .story:
-            return ("遊ぶ人が最初に読む「物語」を書きます。何が起きて、何をすれば脱出できるのかを短く。",
-                    "おじいちゃんが部屋のどこかに宝箱の鍵を隠した。謎を解き、仕掛けを見つけて、宝箱を開けよう。")
+            return ("作り方を選びます。はじめてなら、謎がもう用意してある「おまかせ」がおすすめ。部屋に置くだけで遊べます。", nil)
+        case .title:
+            return ("コースの名前を決めます。遊ぶ人が最初に見る題名です。", "消えた宝箱の鍵・おばけ屋敷から脱出せよ")
+        case .story:
+            return ("遊ぶ人が最初に読む「物語」を書きます。何が起きて、何をすれば脱出できるのかを 2〜3 行で。",
+                    "おじいちゃんが部屋のどこかに宝箱の鍵を隠した。謎を解いて、宝箱を開けよう。")
         case .question:
-            return ("部屋に置く謎カードを 1 枚作ります。答えはひらがなで。あとで答えの文字を取り出して、ターンの答えを作ります。",
+            return ("部屋にかくす謎カード（小問）を 1 枚作ります。問題と正解を書くだけでOK。答えが ことば か 数字 かを選べます。",
                     "問題「絶望の反対は？」 正解「きぼう」")
         case .place:
-            return ("いま作った謎カードを、部屋の中に置きます。置きたい所までスマホを持っていって「ここに置く」。",
+            return ("いま作った謎カードを、部屋の中に置きます。置きたい所までスマホを持っていって「ここに置く」を押します。",
                     "机の上・本棚の 2 段目・ドアの横の壁")
         case .keyPlace:
             return ("宝箱のカギを部屋に隠します。遊ぶ人は部屋を探して、カギをタップすると拾えます。拾ったカギを宝箱に使うと開きます。",
                     "本棚のすき間・ソファの下・カーテンのかげ")
         case .turnWord:
-            return ("先にこのターンのヒントの言葉を決めます。言葉の文字の数だけ小問を作り、それぞれの答えに 1 文字ずつ入れてもらいます。この言葉は答えではなく、次にやることのヒントです。",
-                    "ヒントの言葉「つなげろ」→ 小問A の答えに「つ」、小問B に「な」…")
+            return ("このターンのキーワードを決めます。遊ぶ人は、小問の答えから 1 文字ずつ取り出して並べ、このキーワードを見つけます。文字の数だけ、ことばが答えの小問を作ります。",
+                    "キーワード「うえみろ」→ 小問A の答えに「う」、小問B に「え」…")
         case .turnAnswer:
-            return ("このターンをまとめる問題用紙を作ります。マスは小問の答えから自動でできるので、その上と下に文を書きます。遊ぶ人が答えを見つけると、次へ進めます。",
-                    "上「小問の場所を」＋マス「つなげろ」＋下「現れた一文字を言え」→ 光を結ぶと N が浮かぶ → 拡声器で「N」と叫ぶ")
+            return ("ターンのしめくくりに、遊ぶ人が答えを書きこむ「問題用紙」を作ります。下の見本が、遊ぶ人に見える紙です。紙に書く文と、ターンの答えを決めます。",
+                    "紙の文「小問の場所を つなげろ。現れた形を答えよ」→ ターンの答え「N」")
         case .memoPlace:
             return ("メモを部屋に置きます。遊ぶ人はメモをタップすると拾えて、持ち物でいつでも読めます。",
                     "机の引き出しの前・時計の横")
         case .propPlace:
             return ("時刻で姿が変わる物を部屋に置きます。遊ぶ人が時計で部屋の時刻を変えると、朝・昼・夜で見た目が変わります。", "まどのそば・机の上")
         case .join:
-            return ("このターンの小問の答えから文字を選んで並べ、ターンの答え（次へ進む合言葉）を作ります。",
+            return ("小問の答えの文字をタップして並べ、このターンのキーワード（次へ進む合言葉）を作ります。ことばが答えの小問だけ使えます。",
                     "きぼう の「う」＋えんぴつ の「え」＋かがみ の「み」＋きいろ の「ろ」→「うえみろ」（上を見ろ）")
         case .finale:
-            return ("最後の謎です。これまでに置いた謎や場所をヒントにして解く問題にすると、盛り上がります。",
-                    "謎を置いていた場所を、解いた順につなぐと…？ → 7")
+            return ("最後の謎（大謎）を作ります。これまでの答えや、謎を置いた場所をヒントにして解く問題にすると盛り上がります。",
+                    "謎を置いていた場所を、解いた順に線でつなぐと…？ → 7")
         case .finalePlace:
             return ("大謎のカードを部屋に置きます。", nil)
         case .map:
             return ("部屋全体をゆっくり映して、部屋の地図を保存します。遊ぶときに、同じ場所に謎が出るようになります。", nil)
         case .check:
-            return ("最後まで遊べるか、アプリが確かめます。エラーがあれば、タップして直しましょう。", nil)
+            return ("最後まで遊べるか、アプリが確かめます。赤い所があれば、タップして直しましょう。", nil)
         }
     }
 }
@@ -122,6 +362,13 @@ struct IntroPage: View {
 
     var body: some View {
         Form {
+            Section {
+                VStack(alignment: .leading, spacing: 10) {
+                    Text("はじめてなら、まずムービーで全体の形を見よう").font(.subheadline.bold())
+                    CourseMovieButton()
+                }
+                .padding(.vertical, 4)
+            }
             if canResize {
                 Section {
                     choice("ちいさな宝さがし", icon: "shippingbox.fill", "置くだけで遊べる・15分", selected: hunt == .small) { choose(.small) }
@@ -129,7 +376,13 @@ struct IntroPage: View {
                     choice("時の番人", icon: "clock.fill", "時間の仕掛け・置くだけ・15分", selected: hunt == .time) { choose(.time) }
                     choice("うつりかわる部屋", icon: "sun.and.horizon.fill", "朝と夜を行き来・置くだけ・15分", selected: hunt == .room) { choose(.room) }
                     choice("時をこえる部屋", icon: "clock.arrow.2.circlepath", "100年前と未来を行き来・20分", selected: hunt == .era) { choose(.era) }
+                } header: {
+                    Text("おまかせ（いちばん手軽・置くだけで遊べる）")
+                }
+                Section {
                     choice("自分で考える", icon: "pencil.and.outline", "問題も物語も自分で", selected: hunt == nil) { choose(nil) }
+                } header: {
+                    Text("自分で作る")
                 }
                 .onAppear {
                     hunt = model.untouchedHunt

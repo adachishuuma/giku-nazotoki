@@ -350,6 +350,9 @@ private struct Checker {
 
     mutating func checkQuestion(_ q: Question, loc: ValidationIssue.Location) {
         if q.answers.isEmpty { error(loc, "\(name(loc))に正解がありません") }
+        if q.effectiveAnswerKind == .number, let a = q.answers.first, !Answers.isNumber(a) {
+            error(loc, "\(name(loc))は数字が答えの謎ですが、正式な答え「\(a)」に数字でない文字があります")
+        }
         if let p = q.place, !placeIDs.contains(p) { error(loc, "\(name(loc))の置き場所「\(p)」がありません") }
         if let f = q.appearsWhen, f.hasPrefix(Course.propPrefix), !flagIDs.contains(f) {
             error(loc, "\(name(loc))は、時間で変わる物が変わると出る謎ですが、「時間で変わる部屋」がオフです")
@@ -517,7 +520,7 @@ private struct Checker {
                 case .noAnswer(let q):
                     self.error(loc, "\(name(.question(q)))に正解がないので、文字を取り出せません")
                 case .notHiragana(let q, let a):
-                    self.error(.question(q), "\(name(.question(q)))の正式な答え「\(a)」はひらがなにしてください（文字の取り出しに使うため）")
+                    self.error(.question(q), "\(name(.question(q)))の正式な答え「\(a)」はひらがなにしてください（文字の取り出しに使うため）。数字が答えの謎なら、答えの種類を「数字」にすると、キーワードに使わなくなります")
                 case .indexOutOfRange(let q, let i, let len):
                     self.error(loc, "\(name(loc))のつなぎ方：\(name(.question(q)))の \(i) 文字目は取り出せません（1〜\(len) 文字目）")
                 }

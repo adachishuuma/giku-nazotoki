@@ -38,9 +38,11 @@ private struct TurnForm: View {
                         .swipeToDelete { deleting = q }
                 }
                 HStack {
-                    Button("＋ 解く謎") { model.addQuestion(to: turn.id, kind: .solve) }
+                    Button("＋ ことばが答えの小問") { model.addQuestion(to: turn.id, kind: .solve) }
                     Spacer()
-                    Button("＋ 仕掛けの小問") { model.addQuestion(to: turn.id, kind: .gimmick) }
+                    Button("＋ 数字が答えの小問") {
+                        if let id = model.addQuestion(to: turn.id, kind: .solve) { model.setAnswerKind(.number, for: id) }
+                    }
                 }
                 .buttonStyle(TextButtonStyle())
             } header: {
@@ -115,11 +117,11 @@ private struct TurnForm: View {
         VStack(alignment: .leading, spacing: 6) {
             HStack(spacing: 8) {
                 Text(q.title).font(.headline)
-                Text(q.kind == .gimmick ? "仕掛け" : "解く謎")
+                Text(q.effectiveAnswerKind == .number ? "数字が答え" : "ことばが答え")
                     .font(.caption2.bold())
-                    .foregroundStyle(q.kind == .gimmick ? .black : .white)
+                    .foregroundStyle(q.effectiveAnswerKind == .number ? .black : .white)
                     .padding(.horizontal, 6).padding(.vertical, 2)
-                    .background(q.kind == .gimmick ? PlayStyle.gold : PlayStyle.blue, in: Capsule())
+                    .background(q.effectiveAnswerKind == .number ? PlayStyle.gold : PlayStyle.blue, in: Capsule())
             }
             Text("答え：\(q.answers.first ?? "まだ")　📍 \(q.place.flatMap { model.course.place($0)?.label } ?? "置き場所なし")")
                 .font(.footnote).foregroundStyle(.secondary)
@@ -156,6 +158,7 @@ struct QuestionEditView: View {
     @Environment(\.dismiss) private var dismiss
     @State private var confirmDelete = false
     @Environment(ARController.self) private var ar
+    @Environment(\.replaceRoute) private var replaceRoute
 
     var body: some View {
         if let q = model.question(questionID) {
@@ -168,15 +171,11 @@ struct QuestionEditView: View {
                 QuestionFields(model: model, questionID: questionID, title: q.title, kind: q.kind, prompt: q.prompt, answers: q.answers,
                                hints: q.hints, place: q.place, appearsWhen: q.appearsWhen, gimmick: q.gimmick)
                 Section {
+                    // 次の謎は、今の画面と入れ替えて開く（積み重ねると「戻る」で前の謎に戻ってしまい、順番がおかしく感じるため）
                     if let next = CreationGuide.nextQuestion(after: questionID, in: model.course) {
-                        NavigationLink(value: EditRoute.question(next.id)) {
-                            Label("次の謎へ：\(CreationGuide.location(of: next.id, in: model.course))", systemImage: "arrow.right")
-                                .bold()
-                        }
+                        nextLink(.question(next.id), "次の謎へ：\(CreationGuide.location(of: next.id, in: model.course))")
                     } else {
-                        NavigationLink(value: EditRoute.finale) {
-                            Label("次へ：大謎を考える", systemImage: "arrow.right").bold()
-                        }
+                        nextLink(.finale, "次へ：大謎を考える")
                     }
                     if let t = model.course.turn(containing: questionID) {
                         NavigationLink(value: EditRoute.turn(t.id)) {
@@ -201,6 +200,15 @@ struct QuestionEditView: View {
             }
         } else {
             ContentUnavailableView("この小問はありません", systemImage: "questionmark")
+        }
+    }
+
+    @ViewBuilder
+    private func nextLink(_ route: EditRoute, _ title: String) -> some View {
+        if let replaceRoute {
+            Button { replaceRoute(route) } label: { Label(title, systemImage: "arrow.right").bold() }
+        } else {
+            NavigationLink(value: route) { Label(title, systemImage: "arrow.right").bold() }
         }
     }
 }
@@ -264,32 +272,52 @@ private struct QuestionFields: View {
     @Binding var appearsWhen: String?
     @Binding var gimmick: String?
 
+    /// 出し方・メモ・時間などの工夫（なくてもよい）を開いているか
+    @State private var showMore = false
+
+    private var answerKind: AnswerKind {
+        (questionID == model.course.finale.id ? model.course.finale.answerKind : model.course.question(questionID)?.answerKind) ?? .word
+    }
+
     var body: some View {
-        Section("カード") {
-            TextField("名前（例 小問A）", text: $title)
-            Picker("種類", selection: $kind) {
-                Text("解く謎").tag(QuestionKind.solve)
-                Text("仕掛け").tag(QuestionKind.gimmick)
-            }
-            .pickerStyle(.segmented)
-        }
-        Section("問題") {
+        let answerKind = answerKind
+        Section {
             TextField("問題の文", text: $prompt.text, axis: .vertical)
                 .lineLimit(2...6)
-            TextField("絵文字（任意）", text: Binding(get: { prompt.emoji ?? "" }, set: { prompt.emoji = $0.isEmpty ? nil : $0 }))
+            TextField("絵文字（なくてもOK）", text: Binding(get: { prompt.emoji ?? "" }, set: { prompt.emoji = $0.isEmpty ? nil : $0 }))
+        } header: {
+            Text("① 問題")
         }
-        PuzzleSection(turn: model.course.turn(containing: questionID), questionID: questionID, prompt: $prompt, answers: $answers, hints: $hints)
+        PuzzleSection(turn: model.course.turn(containing: questionID), questionID: questionID, prompt: $prompt, answers: $answers, hints: $hints,
+                      answerKind: answerKind, requiredLetter: model.course.requiredLetter(for: questionID)) { model.setAnswerKind($0, for: questionID) }
         Section {
-            TextField("正解（、で区切ると別の書き方も）", text: Binding(
+            if let ch = model.course.requiredLetter(for: questionID) {
+                Label("ことば（キーワードの「\(String(ch))」を入れる小問なので、数字にはできません）", systemImage: "lock.fill")
+                    .font(.subheadline)
+            } else {
+                Picker("答えの種類", selection: Binding(get: { answerKind }, set: { model.setAnswerKind($0, for: questionID) })) {
+                    Text("ことば").tag(AnswerKind.word)
+                    Text("数字").tag(AnswerKind.number)
+                }
+                .pickerStyle(.segmented)
+            }
+            TextField(answerKind == .number ? "正解の数字" : "正解（、で区切ると別の書き方も）", text: Binding(
                 get: { answers.joined(separator: "、") }, set: { answers = EditorModel.split($0) }
             ))
+            .keyboardType(answerKind == .number ? .numberPad : .default)
             if let first = answers.first {
-                LabeledContent("文字の数", value: "\(Answers.letters(of: first).count) 文字（\(Answers.isHiragana(first) ? "ひらがな" : "取り出しに使えない")）")
+                if answerKind == .number {
+                    LabeledContent("数字", value: Answers.isNumber(first) ? "\(Answers.letters(of: first).count) けた" : "数字でない文字があります")
+                } else {
+                    LabeledContent("文字の数", value: "\(Answers.letters(of: first).count) 文字（\(Answers.isHiragana(first) ? "ひらがな" : "キーワードに使えない")）")
+                }
             }
         } header: {
-            Text("正解")
+            Text("② 正解")
         } footer: {
-            Text("最初の書き方が正式な答え。カタカナ・全角・空白の違いは自動で同じとみなします。")
+            Text(answerKind == .number
+                 ? "数字の答えは、キーワードには使いません。"
+                 : "最初の書き方が正式な答え。カタカナ・全角・空白の違いは自動で同じとみなします。ひらがなの答えは、1 文字取り出してキーワードに使えます。")
         }
         SpokenAnswerSection(model: model, answerID: questionID)
         Section {
@@ -299,7 +327,7 @@ private struct QuestionFields: View {
             ), axis: .vertical)
             .lineLimit(2...5)
         } header: {
-            Text("ヒント")
+            Text("③ ヒント（なくてもOK）")
         } footer: {
             Text("1 つ目は方向だけ、2 つ目はほぼ答え。")
         }
@@ -320,29 +348,25 @@ private struct QuestionFields: View {
                 }
             }
         } header: {
-            Text("部屋のどこに置く？")
+            Text("④ 部屋のどこに置く？")
         } footer: {
             Text("置き場所を作ったら「この謎を部屋に置く」で、実際の部屋に置こう。")
         }
-        RevealSection(model: model, questionID: questionID)
-        TimedClueSection(model: model, questionID: questionID)
-        MemoSection(model: model, questionID: questionID)
-        let flags = model.course.flags.filter { !Reveal.isTemplateFlag($0) }
-        // 自分で組み立てた仕掛けを使う人だけに出す
-        if kind == .gimmick || (!flags.isEmpty && model.course.reveal(of: questionID) == nil) {
-            Section("自分で組み立てた仕掛け") {
-                if !flags.isEmpty, model.course.reveal(of: questionID) == nil {
-                    Picker("出る条件の旗", selection: $appearsWhen) {
-                        Text("最初から").tag(String?.none)
-                        ForEach(flags, id: \.self) { Text($0).tag(Optional($0)) }
-                    }
-                }
-                if kind == .gimmick {
-                    Picker("答えを出す仕掛け", selection: $gimmick) {
-                        Text("なし").tag(String?.none)
-                        ForEach(model.course.gimmicks.filter { !Reveal.isTemplateGimmick($0.id) && !Course.isClueGimmick($0.id) && !Course.isPropGimmick($0.id) }, id: \.id) { Text($0.title).tag(Optional($0.id)) }
-                    }
-                }
+        Section {
+            Button {
+                withAnimation { showMore.toggle() }
+            } label: {
+                Label(showMore ? "工夫をとじる" : "もっと工夫する（なくてもOK）", systemImage: showMore ? "chevron.up" : "sparkles")
+            }
+        } footer: {
+            if !showMore { Text("出し方（見つめると出る・宝箱など）・時間で増える手がかり・手がかりのメモ・カードの名前") }
+        }
+        if showMore {
+            RevealSection(model: model, questionID: questionID)
+            TimedClueSection(model: model, questionID: questionID)
+            MemoSection(model: model, questionID: questionID)
+            Section("カードの名前") {
+                TextField("名前（例 小問A）", text: $title)
             }
         }
     }

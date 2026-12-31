@@ -55,6 +55,12 @@ public enum Answers {
         return n.unicodeScalars.allSatisfy { (0x3041...0x309F).contains($0.value) || $0.value == 0x30FC }
     }
 
+    /// 数字（0〜9）だけか。数字の答えの小問で使う
+    public static func isNumber(_ text: String) -> Bool {
+        let n = normalize(text)
+        return !n.isEmpty && n.unicodeScalars.allSatisfy { (0x30...0x39).contains($0.value) }
+    }
+
     // MARK: - 文字の取り出し
 
     public enum PickError: Error, Equatable, Sendable {
