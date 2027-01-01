@@ -111,6 +111,7 @@ struct AnswerInput: View {
                         .submitLabel(.done)
                         .onSubmit(submit)
                         .modifier(ShakeEffect(amount: shake))
+                        .modifier(DemoTyping(id: id, text: $text, submit: submit))
                     let empty = text.trimmingCharacters(in: .whitespaces).isEmpty
                     Button(action: submit) {
                         Text("答える").font(.headline).foregroundStyle(.white)

@@ -46,8 +46,13 @@ struct StartView: View {
         }
         .safeAreaInset(edge: .bottom) {
             VStack(spacing: 10) {
-                Label("部屋の電気をつけてから始めてね", systemImage: "lightbulb")
-                    .font(PlayStyle.body)
+                if vm.isTutorial {
+                    Label("スマホを動かすか、指でなぞって 部屋を見回せるよ", systemImage: "hand.draw")
+                        .font(PlayStyle.body)
+                } else {
+                    Label("部屋の電気をつけてから始めてね", systemImage: "lightbulb")
+                        .font(PlayStyle.body)
+                }
                 RulesButton()
                 Button("スタート") { tapStart() }
                     .buttonStyle(PrimaryButtonStyle())

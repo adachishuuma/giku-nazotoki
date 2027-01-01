@@ -107,7 +107,16 @@ struct PlayRootView: View {
         ZStack {
             // 1. AR（試しモードではボタンの盤）
             if vm.isTrial {
+                #if DEBUG
+                if MovieDemo.playScene != nil {
+                    // 開発用：ムービーの撮影で、カメラの代わりに 3D の部屋を映す
+                    DemoRoomView(shot: MovieDemo.roomShot).ignoresSafeArea()
+                } else {
+                    TrialBoardView(vm: vm)
+                }
+                #else
                 TrialBoardView(vm: vm)
+                #endif
             } else {
                 ARContainerView(controller: vm.ar)
                     .ignoresSafeArea()
@@ -137,6 +146,8 @@ struct PlayRootView: View {
                 // 4. 状態欄と操作バー
                 VStack(spacing: 8) {
                     PlayHUD(vm: vm)
+                    // 遊び方の練習：今やることを、いつも上に出す
+                    if let hint = vm.tutorialHint { TutorialCoachBar(icon: hint.icon, text: hint.text) }
                     if let hour = vm.roomHour { RoomTimeBadge(course: vm.course, time: hour) }
                     // 5. お知らせ
                     if let b = vm.banner {
@@ -896,4 +907,34 @@ struct PenCanvas: View {
     }
 
     @State private var lastStart: CGPoint?
+}
+
+/// 遊び方の練習で、今やることを出す帯
+struct TutorialCoachBar: View {
+    var icon: String
+    var text: String
+
+    var body: some View {
+        HStack(alignment: .top, spacing: 10) {
+            Image(systemName: icon)
+                .font(.title3.bold())
+                .foregroundStyle(PlayStyle.gold)
+                .frame(width: 30)
+            VStack(alignment: .leading, spacing: 2) {
+                Text("練習").font(.caption2.bold()).foregroundStyle(PlayStyle.gold)
+                Text(text).font(.subheadline.bold()).foregroundStyle(.white)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
+            Spacer(minLength: 0)
+        }
+        .padding(12)
+        .background(.black.opacity(0.72), in: RoundedRectangle(cornerRadius: 14))
+        .overlay(RoundedRectangle(cornerRadius: 14).strokeBorder(PlayStyle.gold.opacity(0.7), lineWidth: 1.5))
+        .padding(.horizontal, 12)
+        .id(text)
+        .transition(.opacity.combined(with: .move(edge: .top)))
+        .animation(.easeOut(duration: 0.25), value: text)
+        .accessibilityElement(children: .combine)
+        .accessibilityLabel("練習：\(text)")
+    }
 }

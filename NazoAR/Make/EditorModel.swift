@@ -32,6 +32,8 @@ final class EditorModel {
         didSet { dirty = true }
     }
     var dirty = false
+    /// 作り方の練習（スポットライトの案内つき）で作っている
+    var tutorial = false
 
     init(course: Course) {
         self.course = course

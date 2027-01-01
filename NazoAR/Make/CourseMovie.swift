@@ -15,6 +15,12 @@ struct CourseMovieView: View {
     @State private var step = 0
     /// 場面の中の半分：0 = 作る画面で、1 = 遊ぶとこう見える
     @State private var phase = 0
+    /// 作る側・遊ぶ側が切りかわったときに、大きく出す札
+    @State private var flash: MovieSide?
+    /// 映像を画面いっぱいで見ている
+    @State private var fullVideo: URL?
+    /// 区切りのある映像で、いま流れている位置（秒）
+    @State private var videoTime: Double = 0
     @State private var playing = true
     @State private var runner: Task<Void, Never>?
 
@@ -47,20 +53,17 @@ struct CourseMovieView: View {
             .padding(.horizontal, 20)
             .accessibilityLabel("\(bounds.count) 場面のうち \(scene - bounds.lowerBound + 1) 場面目")
 
-            VStack(spacing: 18) {
+            let side = side(of: s)
+            let video = videoURL(s)
+            VStack(spacing: video == nil ? 14 : 8) {
+                // いちばん目立つ所に、どちらの画面かを大きく
+                sideBar(s, current: side)
                 Text(s.title)
-                    .font(.title2.bold())
+                    .font(video == nil ? .title3.bold() : .headline)
                     .multilineTextAlignment(.center)
                     .fixedSize(horizontal: false, vertical: true)
                     .id("title\(scene)")
                     .transition(.opacity)
-                if s.make != nil {
-                    HStack(spacing: 6) {
-                        phaseChip(0, "① 作る画面で")
-                        Image(systemName: "arrow.right").font(.caption.bold()).foregroundStyle(.secondary)
-                        phaseChip(1, "② 遊ぶと こう見える")
-                    }
-                }
                 Group {
                     if phase == 0, let m = s.make {
                         if let video = MovieScene.url(m.video) {
@@ -68,25 +71,67 @@ struct CourseMovieView: View {
                         } else {
                             MakeStage(make: m, step: step)
                         }
-                    } else if let video = s.videoURL {
+                    } else if let video = videoURL(s) {
                         // 実際の映像があれば、それを流す（くり返し）
-                        LoopingVideo(url: video).id(video)
+                        LoopingVideo(url: video, onTime: timeHandler(s)).id(video)
                     } else {
                         MovieStage(scene: scene, step: step)
                     }
                 }
                     .frame(maxWidth: .infinity)
-                    .frame(height: 240)
-                    .background(Color(.secondarySystemBackground), in: RoundedRectangle(cornerRadius: 20))
+                    // 画面を撮った映像は縦長なので、あいている高さをめいっぱい使う
+                    .frame(minHeight: video == nil && !s.tall ? 290 : 360, maxHeight: video == nil && !s.tall ? 290 : .infinity)
+                    .layoutPriority(1)
+                    .clipShape(RoundedRectangle(cornerRadius: 20))
+                    .background(Color(.systemBackground), in: RoundedRectangle(cornerRadius: 20))
+                    .overlay(RoundedRectangle(cornerRadius: 20).stroke(side.color, lineWidth: 4))
+                    // 切りかわったときは、まん中に大きく
+                    .overlay {
+                        if let flash {
+                            VStack(spacing: 8) {
+                                Image(systemName: flash.icon).font(.system(size: 40, weight: .bold))
+                                Text("ここから").font(.subheadline.bold())
+                                Text(flash.title).font(.title2.bold())
+                            }
+                            .foregroundStyle(.white)
+                            .frame(maxWidth: .infinity, maxHeight: .infinity)
+                            .background(flash.color.opacity(0.94), in: RoundedRectangle(cornerRadius: 20))
+                            .transition(.opacity)
+                        }
+                    }
+                    // 映像は、押すと画面いっぱいで見られる
+                    .overlay(alignment: .bottomTrailing) {
+                        if let video {
+                            Button {
+                                runner?.cancel()
+                                playing = false
+                                fullVideo = video
+                            } label: {
+                                Label("大きく見る", systemImage: "arrow.up.left.and.arrow.down.right")
+                                    .font(.subheadline.bold())
+                                    .padding(.horizontal, 12).padding(.vertical, 8)
+                                    .background(.black.opacity(0.65), in: Capsule())
+                                    .foregroundStyle(.white)
+                            }
+                            .padding(10)
+                        }
+                    }
+                    .accessibilityElement(children: .contain)
+                    .accessibilityLabel(side.title)
+                // 区切りのある映像は、いまどの手順かを下に出す
+                if phase == 1, video != nil, !s.chapters.isEmpty {
+                    chapterBar(s.chapters, color: side.color)
+                }
                 Text(phase == 0 ? s.make?.caption ?? s.caption : s.caption)
-                    .font(.body)
-                    .foregroundStyle(.secondary)
+                    .font(video == nil ? .body.weight(.semibold) : .subheadline.weight(.semibold))
+                    .foregroundStyle(side.color)
                     .multilineTextAlignment(.center)
                     .fixedSize(horizontal: false, vertical: true)
                     .id("caption\(scene)-\(phase)")
                     .transition(.opacity)
             }
-            .padding(20)
+            .padding(.horizontal, 20)
+            .padding(.vertical, video == nil ? 20 : 8)
             .frame(maxHeight: .infinity)
 
             HStack(spacing: 14) {
@@ -123,12 +168,30 @@ struct CourseMovieView: View {
                 .padding(.bottom, 20)
             }
         }
+        .background(side(of: s).color.opacity(0.10).ignoresSafeArea())
+        .animation(.easeInOut(duration: 0.3), value: phase)
         .onAppear {
             scene = bounds.lowerBound
             phase = startPhase(scene)
             run()
         }
         .onDisappear { runner?.cancel() }
+        .fullScreenCover(item: Binding(get: { fullVideo.map(FullVideo.init) }, set: { fullVideo = $0?.url })) { v in
+            ZStack(alignment: .topTrailing) {
+                Color.black.ignoresSafeArea()
+                LoopingVideo(url: v.url).ignoresSafeArea(edges: .bottom)
+                Button("とじる") { fullVideo = nil }
+                    .font(.headline)
+                    .padding(.horizontal, 16).padding(.vertical, 10)
+                    .background(.white.opacity(0.9), in: Capsule())
+                    .foregroundStyle(.black)
+                    .padding(16)
+            }
+            .onDisappear {
+                playing = true
+                run()
+            }
+        }
     }
 
     private func go(_ i: Int) {
@@ -144,25 +207,95 @@ struct CourseMovieView: View {
     }
 
     /// 「作る画面で」「遊ぶと」の札（押すとそちらを見せる）
-    private func phaseChip(_ p: Int, _ text: String) -> some View {
+    /// 今の枠に流している、撮った映像（なければ nil＝アニメ）
+    private func videoURL(_ s: MovieScene) -> URL? {
+        if phase == 0, let m = s.make { return MovieScene.url(m.video) }
+        return s.videoURL
+    }
+
+    /// 区切りのある映像なら、再生の位置を受け取る
+    private func timeHandler(_ s: MovieScene) -> (@MainActor @Sendable (Double) -> Void)? {
+        guard !s.chapters.isEmpty else { return nil }
+        let time = $videoTime
+        return { time.wrappedValue = $0 }
+    }
+
+    /// 映像の下の「いま」の手順（名前を大きく、全部のうち何番目かを点で）
+    private func chapterBar(_ chapters: [(start: Double, text: String)], color: Color) -> some View {
+        let now = chapters.lastIndex { videoTime + 0.1 >= $0.start } ?? 0
+        return VStack(spacing: 6) {
+            HStack(spacing: 8) {
+                Text("いま").font(.caption.bold())
+                    .padding(.horizontal, 8).padding(.vertical, 3)
+                    .background(.white.opacity(0.9), in: Capsule())
+                    .foregroundStyle(color)
+                Text(chapters[now].text).font(.headline)
+                    .foregroundStyle(.white)
+                    .contentTransition(.opacity)
+            }
+            .padding(.horizontal, 14).padding(.vertical, 8)
+            .frame(maxWidth: .infinity)
+            .background(color, in: RoundedRectangle(cornerRadius: 12))
+            HStack(spacing: 6) {
+                ForEach(chapters.indices, id: \.self) { i in
+                    Capsule().fill(i == now ? color : color.opacity(i < now ? 0.5 : 0.18))
+                        .frame(height: 5)
+                }
+            }
+        }
+        .animation(.easeInOut(duration: 0.25), value: now)
+        .accessibilityElement(children: .combine)
+        .accessibilityLabel("いま：\(chapters[now].text)")
+    }
+
+    /// 今見せているのが、作る側か遊ぶ側か
+    private func side(of s: MovieScene) -> MovieSide {
+        if s.make != nil { return phase == 0 ? .make : .play }
+        return s.aboutMaking ? .make : .play
+    }
+
+    /// 切りかわりの札を少しだけ出す
+    private func showFlash(_ side: MovieSide) async {
+        withAnimation(.easeOut(duration: 0.2)) { flash = side }
+        try? await Task.sleep(for: .milliseconds(reduceMotion ? 700 : 1100))
+        withAnimation(.easeIn(duration: 0.25)) { flash = nil }
+    }
+
+    /// 上の大きな札：「あなたが作る → 遊ぶ人に見える」。今の側だけ色を付ける。押すとその側を見る
+    private func sideBar(_ s: MovieScene, current: MovieSide) -> some View {
+        HStack(spacing: 8) {
+            sideButton(.make, on: current == .make, enabled: s.make != nil)
+            Image(systemName: "arrow.right")
+                .font(.title3.bold())
+                .foregroundStyle(.secondary)
+            sideButton(.play, on: current == .play, enabled: s.make != nil)
+        }
+    }
+
+    private func sideButton(_ side: MovieSide, on: Bool, enabled: Bool) -> some View {
         Button {
             runner?.cancel()
             withAnimation(.easeInOut(duration: 0.3)) {
-                phase = p
+                phase = side == .make ? 0 : 1
                 step = 0
             }
             playing = true
             run()
         } label: {
-            Text(text)
-                .font(.caption.bold())
-                .padding(.horizontal, 10)
-                .padding(.vertical, 6)
-                .background(phase == p ? PlayStyle.gold : Color(.tertiarySystemFill), in: Capsule())
-                .foregroundStyle(phase == p ? .black : .secondary)
+            HStack(spacing: 8) {
+                Image(systemName: side.icon).font(.title2)
+                Text(side.chip).font(.headline).lineLimit(1).minimumScaleFactor(0.7)
+            }
+            .frame(maxWidth: .infinity, minHeight: 60)
+            .foregroundStyle(on ? .white : .secondary)
+            .background(on ? side.color : Color(.tertiarySystemFill), in: RoundedRectangle(cornerRadius: 16))
+            .scaleEffect(on ? 1 : 0.94)
+            .opacity(on ? 1 : 0.55)
         }
         .buttonStyle(.plain)
-        .accessibilityAddTraits(phase == p ? .isSelected : [])
+        .disabled(!enabled)
+        .accessibilityLabel(side.title)
+        .accessibilityAddTraits(on ? .isSelected : [])
     }
 
     /// 映像の長さ（秒）。読めなければ 4 秒
@@ -189,6 +322,8 @@ struct CourseMovieView: View {
                 let s = MovieScene.all[scene]
                 // ① 作る画面で
                 if phase == 0, let m = s.make {
+                    if step == 0 { await showFlash(.make) }
+                    if Task.isCancelled { return }
                     if let url = MovieScene.url(m.video) {
                         try? await Task.sleep(for: .seconds(await length(url)))
                     } else {
@@ -200,6 +335,8 @@ struct CourseMovieView: View {
                         phase = 1
                         step = 0
                     }
+                    await showFlash(.play)
+                    if Task.isCancelled { return }
                 }
                 // ② 遊ぶと こう見える
                 if let url = s.videoURL {
@@ -237,6 +374,12 @@ struct MovieScene {
     var video: String? = nil
     /// 作る画面では、どのページで何を入れるか（遊ぶ側の見え方と結び付ける）
     var make: MakeSide? = nil
+    /// 作る人に向けた場面か（作る画面の見本がない場面で、どちらの画面かを出すため）
+    var aboutMaking = false
+    /// 絵が大きいので、映像と同じく枠を高くする
+    var tall = false
+    /// 映像の中の区切り（始まる秒と、その手順の名前）。映像の下に「いま」の手順として出す
+    var chapters: [(start: Double, text: String)] = []
 
     var videoURL: URL? { Self.url(video) }
 
@@ -254,66 +397,73 @@ struct MovieScene {
         var caption: String
         /// 入れる欄と、その見本
         var lines: [(label: String, value: String)]
-        /// 作る画面の映像（movie_make_〇〇.mp4 / .mov）
-        var video: String
+        /// 作る画面の映像（movie_make_〇〇.mp4 / .mov）。nil なら見本の絵で見せる
+        var video: String? = nil
     }
 
     /// 場面の番号（各ページから飛ぶため）
     enum Key: Int {
-        case room = 0, solve, pick, keyword, paper, finale, todo, easy
+        /// はじめに全体（遊び方 → 作る順番）、そのあと作る手順の順（キーワード → 小問 → 置く → 文字 → 問題用紙 → 大謎）
+        case overview = 0, order, keyword, solve, room, pick, paper, finale, todo, easy
     }
 
     static func range(_ a: Key, _ b: Key? = nil) -> ClosedRange<Int> { a.rawValue...(b ?? a).rawValue }
 
     static let all: [MovieScene] = [
-        MovieScene(title: "部屋が 脱出ゲームになる",
-                   caption: "あなた（作る人）が、部屋のあちこちに「謎カード」をかくします。遊ぶ人は、スマホで部屋を映して探します。",
-                   steps: 3, hold: 2.5, video: "movie_room",
-                   make: MakeSide(icon: "mappin.and.ellipse", page: "置きたい所に向けよう",
-                                  caption: "作る画面では、謎を書いたあと、カメラで部屋を映して「ここに置く」を押します。",
-                                  lines: [("カメラ", "机の上に向ける"), ("ボタン", "「ここに置く」"), ("できた", "置けた！")],
-                                  video: "movie_make_place")),
-        MovieScene(title: "① 謎カード（小問）を解く",
-                   caption: "見つけた謎カードを読んで、答えを考えます。この 1 枚 1 枚を「小問」とよびます。",
-                   steps: 4, hold: 2.5, video: "movie_solve",
-                   make: MakeSide(icon: "questionmark.bubble.fill", page: "問題と答えを書こう",
-                                  caption: "作る画面の「問題と答えを書こう」で、問題と正解を入れると、謎カードが 1 枚できます。",
-                                  lines: [("① 問題", "未来への のぞみ を ひらがな 3 文字で"), ("② 答えの種類", "ことば"), ("③ 正解", "きぼう")],
-                                  video: "movie_make_question")),
-        MovieScene(title: "② 答えから 1 文字ずつ取り出す",
-                   caption: "小問の答えから、決めた場所の 1 文字を取り出します。ことばが答えの小問だけ使います。",
-                   steps: 4, hold: 2.5,
-                   make: MakeSide(icon: "link", page: "文字をえらんでキーワードを作ろう",
-                                  caption: "作る画面の「文字をえらんでキーワードを作ろう」で、どの答えの何文字目を使うかを選びます。",
-                                  lines: [("小問 A の答え", "き ぼ ［う］"), ("小問 B の答え", "［え］ん ぴ つ"), ("小問 C の答え", "か が ［み］"), ("小問 D の答え", "き い ［ろ］")],
-                                  video: "movie_make_pick")),
-        MovieScene(title: "③ 並べるとキーワード",
-                   caption: "取り出した文字を並べると、次にやることが分かるキーワードになります。ここまでの区切りを「ターン」とよびます。",
+        MovieScene(title: "まず全体：部屋が 脱出ゲームになる",
+                   caption: "遊ぶ人は、はじめから最後まで こう遊びます（小問を解く → つなげろ → 空中ペンで N → 最後の謎で脱出）。",
+                   steps: 5, hold: 4.5, video: "movie_overview_play",
+                   chapters: [(0, "部屋を映して 謎カードを探す"), (5.5, "光を見つけて 小問1を解く"), (13.5, "小問2を解く"), (21.5, "小問3を解く"), (29.5, "小問4を解く"), (37.5, "問題用紙に書くと…つなげろ"), (44.5, "空中ペンで 小問の場所をつなぐ"), (52.5, "N の形！ アルファベットは「N」"), (56.5, "最後の謎（大謎）"), (61, "脱出成功！")]),
+        MovieScene(title: "あなたが作る順番",
+                   caption: "あなたは、ゴールのキーワードを先に決めて、そこから小問を作っていきます。この順で 1 つずつ見ていきます。",
+                   steps: 6, hold: 6, aboutMaking: true, tall: true),
+        MovieScene(title: "① 先にキーワードを決める",
+                   caption: "遊ぶ人が文字を並べると、キーワードが出てきます。",
                    steps: 3, hold: 3,
                    make: MakeSide(icon: "key.horizontal.fill", page: "このターンのキーワードを決めよう",
-                                  caption: "作る画面の「このターンのキーワードを決めよう」で、先にキーワードを決めると、小問の答えに使う文字が決まります。",
+                                  caption: "あなたは、先にキーワードを決めます。",
                                   lines: [("キーワード", "うえみろ（上を見ろ）"), ("小問の数", "ことばの答え 4 つ"), ("できた", "キーワードが決まった！")],
                                   video: "movie_make_keyword")),
-        MovieScene(title: "④ 問題用紙にまとめる",
-                   caption: "遊ぶ人は、小問の答えを「問題用紙」のマスに書きます。印の行を横に読むとキーワード。それをヒントに、ターンの答えを出します。",
+        MovieScene(title: "② 謎カード（小問）を作る",
+                   caption: "遊ぶ人は、見つけた謎カード（小問）を解きます。",
+                   steps: 4, hold: 2.5, video: "movie_solve",
+                   make: MakeSide(icon: "questionmark.bubble.fill", page: "問題と答えを書こう",
+                                  caption: "あなたは「問題と答えを書こう」で、問題と正解を入れます。",
+                                  lines: [("① 問題", "未来への のぞみ を ひらがな 3 文字で"), ("② 答えの種類", "ことば"), ("③ 正解", "きぼう")],
+                                  video: "movie_make_question")),
+        MovieScene(title: "③ 部屋に置く",
+                   caption: "遊ぶ人は、スマホで部屋を映して、置いた謎カードを探します。",
+                   steps: 3, hold: 2.5, video: "movie_room",
+                   make: MakeSide(icon: "mappin.and.ellipse", page: "置きたい所までスマホを持っていこう",
+                                  caption: "あなたは、置きたい所までスマホを持っていき「ここに置く」を押すだけ。",
+                                  lines: [("スマホ", "机の上まで持っていく"), ("ボタン", "「ここに置く」（スマホの位置）"), ("できた", "置けた！")],
+                                  video: "movie_make_place")),
+        MovieScene(title: "④ 答えから 1 文字ずつ取り出す",
+                   caption: "遊ぶ人は、小問の答えから 1 文字ずつ取り出します。",
+                   steps: 4, hold: 2.5,
+                   make: MakeSide(icon: "link", page: "問題と答えを書こう",
+                                  caption: "あなたは何もしなくて OK。キーワードの文字が入った答えにすれば、取り出す文字は自動で決まります。",
+                                  lines: [("小問 A の答え", "き ぼ ［う］"), ("小問 B の答え", "［え］ん ぴ つ"), ("小問 C の答え", "か が ［み］"), ("小問 D の答え", "き い ［ろ］")])),
+        MovieScene(title: "⑤ 問題用紙にまとめる",
+                   caption: "遊ぶ人は、問題用紙のマスに答えを書いて、ターンの答えを出します。",
                    steps: 4, hold: 3, video: "movie_paper",
                    make: MakeSide(icon: "doc.text.fill", page: "ターンのまとめ（問題用紙）を作ろう",
-                                  caption: "作る画面の「ターンのまとめ（問題用紙）を作ろう」で、紙に書く文と、ターンの答えを入れます。",
-                                  lines: [("紙に書く文", "印の行を横に読んで、その通りにせよ"), ("ターンの答え", "まど"), ("見本", "遊ぶ人に見える紙を確かめる")],
+                                  caption: "あなたは、ターンの答えを入れるだけ。紙は自動でできます。",
+                                  lines: [("紙のマス", "小問の答えから自動でできる"), ("見本", "遊ぶ人に見える紙を確かめる"), ("ターンの答え", "てんじょう")],
                                   video: "movie_make_paper")),
-        MovieScene(title: "⑤ 最後の謎（大謎）で脱出！",
-                   caption: "ターンをいくつか進めたら、最後に「大謎」。これまでの答えをヒントに解いたら、脱出成功です。",
+        MovieScene(title: "⑥ 最後の謎（大謎）で脱出！",
+                   caption: "遊ぶ人は、最後の謎（大謎）を解いて脱出！",
                    steps: 3, hold: 2.5, video: "movie_finale",
                    make: MakeSide(icon: "flag.checkered", page: "最後の謎：問題と答えを書こう",
-                                  caption: "作る画面の「最後の謎」で、これまでの答えを使う問題と、脱出の答えを入れます。",
+                                  caption: "あなたは、最後の謎の問題と答えを入れます。",
                                   lines: [("① 問題", "これまでの答えを つなげると？"), ("③ 正解", "だっしゅつ"), ("置く", "部屋のどこかに置く")],
                                   video: "movie_make_finale")),
         MovieScene(title: "あなたがやること",
-                   caption: "画面の案内にそって、上から順に進めれば完成します。わからない言葉は、右上の「？」でいつでも見られます。",
-                   steps: 5, hold: 3),
+                   caption: "あなたは、画面の案内どおり上から進めるだけ。わからない言葉は右上の「？」。",
+                   steps: 5, hold: 3, aboutMaking: true),
         MovieScene(title: "めんどうなら「おまかせ」",
-                   caption: "謎も物語も、もう用意してあるコースを選べば、部屋に置くだけで遊べます。",
-                   steps: 2, hold: 3),
+                   caption: "「おまかせ」なら謎は用意済み。部屋に置くだけで遊べます。",
+                   steps: 2, hold: 3, aboutMaking: true),
     ]
 }
 
@@ -359,15 +509,104 @@ private struct MovieStage: View {
     var step: Int
 
     var body: some View {
-        switch scene {
-        case 0: room
-        case 1: solve
-        case 2: pick
-        case 3: keyword
-        case 4: paper
-        case 5: finale
-        case 6: todo
-        default: easy
+        switch MovieScene.Key(rawValue: scene) ?? .easy {
+        case .overview: overview
+        case .order: order
+        case .keyword: keyword
+        case .solve: solve
+        case .room: room
+        case .pick: pick
+        case .paper: paper
+        case .finale: finale
+        case .todo: todo
+        case .easy: easy
+        }
+    }
+
+    // 全体：遊ぶ人の流れ
+    private var overview: some View {
+        flow([("magnifyingglass", "部屋で 謎カードを探す"),
+              ("questionmark.bubble.fill", "謎カード（小問）を解く"),
+              ("key.horizontal.fill", "答えの文字を並べて キーワード"),
+              ("doc.text.fill", "問題用紙で ターンの答え"),
+              ("door.left.hand.open", "最後の謎を解いて 脱出！")],
+             color: MovieSide.play.color)
+    }
+
+    // 全体：作る順番（このあとの場面と同じ番号）
+    private var order: some View {
+        // 手順の名前・あなたがやること・例。自動の手順は「自動」の札
+        let items: [(icon: String, title: String, detail: String, auto: Bool)] = [
+            ("key.horizontal.fill", "① キーワードを決める", "ゴールの言葉を先に決める（例：うえみろ）", false),
+            ("questionmark.bubble.fill", "② 小問を作る", "答えにキーワードの文字を 1 つずつ入れる（例：きぼう の「う」）", false),
+            ("mappin.and.ellipse", "③ 部屋に置く", "置きたい所までスマホを持っていき「ここに置く」", false),
+            ("link", "④ 文字の取り出し", "どの答えの何文字目かは、アプリが決める", true),
+            ("doc.text.fill", "⑤ 問題用紙", "紙は自動。ターンの答えを入れるだけ（例：てんじょう）", false),
+            ("flag.checkered", "⑥ 最後の謎", "問題と答えを書いて、部屋に置く（例：だっしゅつ）", false),
+        ]
+        let color = MovieSide.make.color
+        return ScrollView {
+            VStack(spacing: 4) {
+                ForEach(items.indices, id: \.self) { i in
+                    let on = step > i
+                    HStack(alignment: .top, spacing: 10) {
+                        Image(systemName: items[i].icon)
+                            .font(.subheadline.bold())
+                            .foregroundStyle(.white)
+                            .frame(width: 30, height: 30)
+                            .background(on ? (items[i].auto ? PlayStyle.green : color) : Color.secondary.opacity(0.3), in: Circle())
+                        VStack(alignment: .leading, spacing: 2) {
+                            HStack(spacing: 6) {
+                                Text(items[i].title).font(.subheadline.bold())
+                                Text(items[i].auto ? "自動" : "あなた")
+                                    .font(.caption2.bold())
+                                    .padding(.horizontal, 6).padding(.vertical, 2)
+                                    .background((items[i].auto ? PlayStyle.green : color).opacity(0.15), in: Capsule())
+                                    .foregroundStyle(items[i].auto ? PlayStyle.green : color)
+                            }
+                            Text(items[i].detail)
+                                .font(.caption)
+                                .foregroundStyle(.secondary)
+                                .fixedSize(horizontal: false, vertical: true)
+                        }
+                        Spacer(minLength: 0)
+                    }
+                    .padding(.horizontal, 10).padding(.vertical, 6)
+                    .background(Color(.secondarySystemBackground), in: RoundedRectangle(cornerRadius: 12))
+                    .opacity(on ? 1 : 0.3)
+                    .scaleEffect(step == i + 1 ? 1.02 : 1)
+                }
+            }
+            .padding(8)
+        }
+        .scrollIndicators(.hidden)
+    }
+
+    /// 上から順に出てくる、矢印でつないだ流れ
+    private func flow(_ items: [(icon: String, text: String)], color: Color) -> some View {
+        VStack(spacing: 2) {
+            ForEach(items.indices, id: \.self) { i in
+                if i > 0 {
+                    Image(systemName: "arrow.down")
+                        .font(.caption2.bold())
+                        .foregroundStyle(color.opacity(step > i ? 0.8 : 0.2))
+                }
+                HStack(spacing: 10) {
+                    Image(systemName: items[i].icon)
+                        .font(.body.bold())
+                        .foregroundStyle(.white)
+                        .frame(width: 26, height: 26)
+                        .background(step > i ? color : Color.secondary.opacity(0.3), in: Circle())
+                    Text(items[i].text).font(.subheadline.bold())
+                    Spacer(minLength: 0)
+                }
+                .padding(.horizontal, 10)
+                .padding(.vertical, 3)
+                .frame(width: 280)
+                .background(Color(.systemBackground).opacity(step > i ? 1 : 0.4), in: RoundedRectangle(cornerRadius: 10))
+                .opacity(step > i ? 1 : 0.35)
+                .scaleEffect(step == i + 1 ? 1.04 : 1)
+            }
         }
     }
 
@@ -617,9 +856,27 @@ extension EnvironmentValues {
     @Entry var replaceRoute: ((EditRoute) -> Void)? = nil
 }
 
+/// 画面いっぱいで見る映像
+private struct FullVideo: Identifiable {
+    let url: URL
+    var id: URL { url }
+}
+
+/// ムービーで見せているのが、作る人（あなた）の画面か、遊ぶ人の画面か
+enum MovieSide {
+    case make, play
+
+    var title: String { self == .make ? "作る人（あなた）の画面" : "遊ぶ人の画面" }
+    var chip: String { self == .make ? "あなたが作る" : "遊ぶ人に見える" }
+    var icon: String { self == .make ? "hammer.fill" : "gamecontroller.fill" }
+    var color: Color { self == .make ? PlayStyle.blue : PlayStyle.green }
+}
+
 /// 映像をくり返し流す（音なし）
 private struct LoopingVideo: UIViewRepresentable {
     var url: URL
+    /// 再生している位置（秒）を知らせる
+    var onTime: (@MainActor @Sendable (Double) -> Void)? = nil
 
     func makeUIView(context: Context) -> PlayerView {
         let v = PlayerView()
@@ -629,6 +886,11 @@ private struct LoopingVideo: UIViewRepresentable {
         context.coordinator.looper = AVPlayerLooper(player: player, templateItem: item)
         v.playerLayer.player = player
         v.playerLayer.videoGravity = .resizeAspect
+        if let onTime {
+            context.coordinator.observer = player.addPeriodicTimeObserver(forInterval: CMTime(value: 1, timescale: 4), queue: .main) { t in
+                MainActor.assumeIsolated { onTime(t.seconds) }
+            }
+        }
         player.play()
         return v
     }
@@ -643,6 +905,7 @@ private struct LoopingVideo: UIViewRepresentable {
 
     final class Coordinator {
         var looper: AVPlayerLooper?
+        var observer: Any?
     }
 
     final class PlayerView: UIView {

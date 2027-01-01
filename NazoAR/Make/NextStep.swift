@@ -17,7 +17,7 @@ private struct StepFieldModifier: ViewModifier {
     @Environment(\.stepFocus) private var focus
 
     func body(content: Content) -> some View {
-        if let focus { content.focused(focus, equals: field) } else { content }
+        if let focus { content.focused(focus, equals: field).tutorialSpot(.field(field)) } else { content.tutorialSpot(.field(field)) }
     }
 }
 
@@ -30,11 +30,45 @@ extension View {
 @MainActor
 enum CameraTodo {
     static func place(ar: ARController) -> String {
-        ar.tracking != .normal ? "部屋をゆっくり映そう" : ar.canPlaceNow ? "「ここに置く」を押そう" : "置きたい所に向けよう"
+        #if DEBUG
+        if MovieDemo.scene == "place" { return "置きたい所までスマホを持っていこう" }
+        #endif
+        return ar.tracking != .normal ? "部屋をゆっくり映そう" : ar.canPlaceNow ? "置きたい所でスマホを止めて「ここに置く」" : "置きたい所までスマホを持っていこう"
     }
 
     static func map(ar: ARController) -> String {
         ar.canSaveMap ? "「地図を保存」を押そう" : "部屋をぐるっと映そう"
+    }
+}
+
+/// 置く画面の目印：「このスマホの位置に置きます」。置くのはカメラの先ではなくスマホそのものの位置なので、
+/// 真ん中の照準の代わりに、スマホの絵と下向きの矢印で見せる
+struct HandSpotMark: View {
+    @State private var moved = false
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+
+    var body: some View {
+        HStack(spacing: 10) {
+            ZStack(alignment: .bottom) {
+                Image(systemName: "iphone").font(.system(size: 30))
+                Image(systemName: "arrow.down").font(.caption.bold()).foregroundStyle(PlayStyle.gold)
+                    .offset(y: moved ? 14 : 8)
+            }
+            .frame(width: 34, height: 40)
+            VStack(alignment: .leading, spacing: 1) {
+                Text("このスマホの位置に置きます").font(.subheadline.bold())
+                Text("置きたい所まで持っていって、止めてね").font(.caption)
+            }
+        }
+        .foregroundStyle(.white)
+        .padding(.horizontal, 14).padding(.vertical, 8)
+        .background(.black.opacity(0.55), in: Capsule())
+        .allowsHitTesting(false)
+        .accessibilityElement(children: .combine)
+        .onAppear {
+            guard !reduceMotion else { return }
+            withAnimation(.easeInOut(duration: 0.8).repeatForever(autoreverses: true)) { moved = true }
+        }
     }
 }
 
@@ -43,7 +77,7 @@ struct CameraHint: View {
     enum Phase: Hashable {
         /// スマホを左右に動かして部屋を映す
         case sweep
-        /// 置きたい所へ向ける
+        /// 置きたい所へスマホを持っていく
         case aim
         /// 下のボタンを押す
         case press
@@ -64,7 +98,7 @@ struct CameraHint: View {
                 }
             case .aim:
                 HStack(spacing: 10) {
-                    Image(systemName: "iphone").font(.system(size: 32)).rotationEffect(.degrees(35)).offset(x: moved ? 4 : -4)
+                    Image(systemName: "iphone").font(.system(size: 32)).offset(x: moved ? 10 : -6)
                     Image(systemName: "arrow.right").font(.headline).foregroundStyle(PlayStyle.gold)
                     Image(systemName: "table.furniture.fill").font(.system(size: 30))
                 }

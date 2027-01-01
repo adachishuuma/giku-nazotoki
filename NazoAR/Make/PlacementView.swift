@@ -28,12 +28,18 @@ struct PlacementView: View {
     @State private var movedSinceMap = false
 
     var body: some View {
-        // カメラとパネルを重ねずに上下に分ける。照準（カメラの真ん中）がいつも見え、置かれる場所とも合う（朝陽）
+        // カメラとパネルを重ねずに上下に分ける。置くのはスマホそのものの位置なので、真ん中の照準は出さない
         VStack(spacing: 0) {
             ZStack {
                 if ar.isSupported {
                     ARContainerView(controller: ar)
-                    Crosshair(active: false)
+                } else if isDemoPlace {
+                    #if DEBUG
+                    DemoRoomView(shot: .place) {
+                        MovieDemoState.shared.placed = true
+                        message = "置けた！"
+                    }
+                    #endif
                 } else {
                     Color(.secondarySystemBackground)
                     Text("AR は実機で動きます。\nここでは置き場所の名前と置き方だけ決められます。")
@@ -44,8 +50,9 @@ struct PlacementView: View {
                     if let message { BannerView(text: message) }
                     if let surfaceText, message == nil { SurfaceChip(text: surfaceText.text, warn: surfaceText.warn) }
                     Spacer(minLength: 0)
-                    // 照準（真ん中）をかくさないよう、下に出す
                     if let hint, message == nil { CameraHint(phase: hint).id(hint) }
+                    // 置くのは、今のスマホの位置（目印は画面の下に）
+                    if showsHandSpot || (isDemoPlace && message == nil) { HandSpotMark() }
                 }
                 .padding(10)
             }
@@ -134,6 +141,20 @@ struct PlacementView: View {
         }
     }
 
+    /// 開発用：ムービーの撮影で、3D の部屋に置く見本
+    private var isDemoPlace: Bool {
+        #if DEBUG
+        MovieDemo.scene == "place"
+        #else
+        false
+        #endif
+    }
+
+    /// 「このスマホの位置に置きます」を出すか（置く前と、置き直すとき）
+    private var showsHandSpot: Bool {
+        ar.isSupported && !mapOnly && selected != nil && (!selectedIsPlaced || adjusting) && ar.tracking == .normal
+    }
+
     /// カメラの上に出す動く絵。やることがなければ出さない
     private var hint: CameraHint.Phase? {
         guard ar.isSupported, !saving else { return nil }
@@ -189,12 +210,13 @@ struct PlacementView: View {
                     .frame(maxWidth: .infinity, alignment: .leading)
                 Button("ここに置く") { place() }
                     .buttonStyle(PrimaryButtonStyle(color: PlayStyle.gold, textColor: .black))
+                    .tutorialSpot(.place)
                     .disabled(selected == nil || (ar.isSupported && !ar.canPlaceNow))
             } else if !locked, let next = nextUnplaced {
                 Button("次：\(next.label)") { selected = next.id }.buttonStyle(PrimaryButtonStyle())
             } else if needsMap {
                 ProgressView(value: mapProgress).tint(ar.canSaveMap ? PlayStyle.green : PlayStyle.gold).accessibilityLabel("映した量")
-                mapButton
+                mapButton.tutorialSpot(.mapSave)
             }
             if selectedIsPlaced {
                 Button { withAnimation { adjusting.toggle() } } label: {

@@ -157,7 +157,9 @@ final class PlayViewModel {
     }
 
     // 試しモード（AR が動かない端末・シミュレーター）
-    var isTrial: Bool { !ar.isSupported }
+    var isTrial: Bool { !ar.isSupported && !ar.isVirtual }
+    /// 遊び方の練習（仮想の部屋で遊ぶ）
+    var isTutorial: Bool { course.id == Course.playTutorialID }
     var trialLookingAt: String?
     var trialPeeking: String?
     var trialPinching = false
@@ -248,8 +250,18 @@ final class PlayViewModel {
         alignSeconds = 0
         ar.eventsEnabled = false
         let map = useMap ? store.worldMap(course.id) : nil
-        let handedOver = !useMap
-        ar.start(course: course, worldMap: map)
+        let handedOver = !useMap || isTutorial
+        if isTutorial {
+            // 練習は仮想の部屋。はじめは右の壁を向いていて、見回すと奥に光がある
+            var yaw: Float = -.pi / 2
+            #if DEBUG
+            // 開発用：-NazoTutorialFront で、はじめから奥の壁を向く（画面の確認用）
+            if ProcessInfo.processInfo.arguments.contains("-NazoTutorialFront") { yaw = 0 }
+            #endif
+            ar.startVirtual(course: course, startYaw: yaw)
+        } else {
+            ar.start(course: course, worldMap: map)
+        }
         alignTask?.cancel()
         alignTask = Task { @MainActor [weak self] in
             var normalFor = 0.0
@@ -290,7 +302,7 @@ final class PlayViewModel {
         ar.setCoaching(false)
         if !save.started {
             save.started = true
-            if !isTrial { enqueueBanner("部屋のどこかに小さな光がかくれているよ。見つけたらタップ！") }
+            if !isTrial && !isTutorial { enqueueBanner("部屋のどこかに小さな光がかくれているよ。見つけたらタップ！") }
             send(.start)
             if !engine.guides(in: state).isEmpty { enqueueBanner("地図に、あやしい うわさが 書いてあるよ。見てみよう") }
         }
@@ -346,7 +358,37 @@ final class PlayViewModel {
         ar.eventsEnabled = false
         ar.onEvent = nil
         ar.onTapPlace = nil
+        if isTutorial {
+            ar.stopVirtual()
+            return
+        }
         if phase != .cleared && save.started { persist() }
+    }
+
+    /// 遊び方の練習で、今やること（練習でなければ nil）。遊びの状態から決める
+    var tutorialHint: (icon: String, text: String)? {
+        guard isTutorial, phase == .playing, let turn = course.turns.first else { return nil }
+        let total = turn.questions.count
+        let solved = turn.questions.filter { state.isSolved($0.id) }.count
+        let lined = state.visible.contains { if case .drawLines = $0.action { true } else { false } }
+        if correct != nil { return ("checkmark.circle.fill", "正解！「続ける」を押して 次へ進もう") }
+        if case .question(let id)? = sheet {
+            if id == turn.id {
+                return lined ? ("character.textbox", "結んだ線は 何の形？ 下の欄に アルファベットを入れて「答える」")
+                    : ("doc.text.fill", "マスに 答えを書くと、矢印の行に 言葉が出るよ。読んだら 右上の × で閉じよう")
+            }
+            if id == course.finale.id { return ("crown.fill", "最後の謎！ 答えを入れて 脱出しよう") }
+            return ("keyboard", "問題を読んで、下の欄に 答えを入れて「答える」を押そう")
+        }
+        if solved == 0 { return ("hand.draw.fill", "スマホを動かして（指でなぞってもOK）部屋を見回そう。光を見つけたら タップ！") }
+        if solved < total { return ("sparkles", "ほかの光も 探して解こう（あと \(total - solved) 問）") }
+        if !lined {
+            if save.sheetsSeen?.contains(turn.id) != true { return ("doc.text.fill", "全部解けた！ 下の「\(turn.title)の問題用紙」を開いて、答えをマスに書こう") }
+            if heldItem != ToolKind.airPen.itemID { return ("pencil.tip", "「つなげ」…光を つなぐ？ 下の「持ち物」から 空中ペンを持とう") }
+            return ("pencil.tip", "奥の壁を見て、指で 光を 1 → 2 → 3 の順に なぞって 結ぼう")
+        }
+        if !state.isSolved(turn.id) { return ("doc.text.fill", "線が 形になった！ 問題用紙を開いて、その形を 答えよう") }
+        return ("crown.fill", "最後の謎（大謎）の光が 部屋のまん中に出たよ。タップして解こう")
     }
 
     // MARK: できごと（ここ 1 か所で処理する）
@@ -397,6 +439,8 @@ final class PlayViewModel {
                         if self?.sheet == nil { self?.open(.note(item)) }
                     }
                 case .give(let item):
+                    // 練習では、はじめから持っている道具の知らせは出さない（案内の帯だけを読めばいいように）
+                    guard !(isTutorial && ToolKind(itemID: item) != nil) else { break }
                     enqueueBanner("\(course.item(item)?.name ?? item)を手に入れた")
                     newItemDot = true
                 case .openQuestion(let q):
@@ -545,6 +589,7 @@ final class PlayViewModel {
     }
 
     private func persist() {
+        if isTutorial { return }   // 練習は進み具合を残さない
         if !store.writeSave(save, for: course.id) {
             saveError = store.lastError
             // シートが出ている間は知らせの窓が出ないので、お知らせでも伝える

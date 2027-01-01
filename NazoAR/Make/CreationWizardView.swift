@@ -63,6 +63,8 @@ struct CreationWizardView: View {
     @FocusState private var focus: StepField?
     /// 検証は重いので、コースが変わったときだけ行う
     @State private var report = ValidationReport(issues: [])
+    /// 作り方の練習で、スポットライトを当てる所の位置
+    @State private var spots = TutorialSpots()
 
     var body: some View {
         let pages = Self.pages(model.course)
@@ -93,6 +95,22 @@ struct CreationWizardView: View {
                 .environment(\.stepFocus, $focus)
             bottomBar(pages: pages, index: index, done: done, page: page)
                 .dynamicTypeSize(...DynamicTypeSize.xLarge)
+        }
+        // 作り方の練習：やる所だけ明るく抜き、ほかは押せないようにする
+        .environment(\.tutorialSpots, model.tutorial ? spots : nil)
+        .overlay {
+            if let step = tutorialStep(page) {
+                SpotlightOverlay(step: step, frames: spots.frames) { model.tutorial = false }
+                    .dynamicTypeSize(...DynamicTypeSize.xLarge)
+            }
+        }
+        .onChange(of: tutorialStep(page), initial: true) { _, step in
+            // 欄にスポットライトが移ったら、その欄にキーボードを出す（欄まで画面も動く）
+            guard case .field(let f)? = step?.spots.first else { return }
+            Task { @MainActor in
+                try? await Task.sleep(for: .milliseconds(350))
+                focus = f
+            }
         }
         .navigationTitle("")
         .navigationBarTitleDisplayMode(.inline)
@@ -134,10 +152,22 @@ struct CreationWizardView: View {
         }
         .onChange(of: model.course, initial: true) { report = Validator.validate(model.course) }
         .onAppear {
+            #if DEBUG
+            // 開発用：ムービーの撮影の見本（-NazoMovie）
+            if let scene = MovieDemo.scene {
+                current = MovieDemo.startPage(scene, course: model.course)
+                return
+            }
+            #endif
             if current == nil { current = firstUndone(pages) }
             // はじめて作る人には、まず全体の形をムービーで見せる
             if !seenMovie { showMovie = true }
         }
+        #if DEBUG
+        .task {
+            if let scene = MovieDemo.scene, !model.tutorial { await MovieDemo.run(scene, model: model) { focus = $0 } }
+        }
+        #endif
         .onChange(of: page) { ensurePlace(for: page) }
         .onAppear { ensurePlace(for: page) }
     }
@@ -324,6 +354,9 @@ struct CreationWizardView: View {
     /// AR が使えない端末（シミュレーター）では、置き場所があれば置いたものとみなす
     private func placed(_ id: String?) -> Bool {
         guard let id else { return false }
+        #if DEBUG
+        if MovieDemo.scene == "place" { return MovieDemoState.shared.placed }
+        #endif
         if !ar.isSupported { return true }
         return CreationGuide.isPlaced(id, course: model.course, ar: ar)
     }
@@ -360,12 +393,13 @@ struct CreationWizardView: View {
     /// ページごとの、ムービーの場面
     static func movieRange(_ page: WizardPage) -> ClosedRange<Int> {
         switch page {
-        case .intro: MovieScene.range(.room, .finale)
-        case .title, .story: MovieScene.range(.room)
-        case .question: MovieScene.range(.solve)
+        case .intro: MovieScene.range(.overview, .finale)
+        case .title, .story: MovieScene.range(.overview, .order)
+        case .turnWord: MovieScene.range(.keyword)
+        case .question: MovieScene.range(.solve, .pick)
         case .place, .keyPlace, .finalePlace, .memoPlace, .propPlace, .map: MovieScene.range(.room)
-        case .turnWord, .join: MovieScene.range(.pick, .keyword)
-        case .turnAnswer: MovieScene.range(.keyword, .paper)
+        case .join: MovieScene.range(.pick)
+        case .turnAnswer: MovieScene.range(.paper)
         case .finale: MovieScene.range(.finale)
         case .check: MovieScene.range(.todo)
         }
@@ -432,6 +466,7 @@ struct CreationWizardView: View {
                     move(to: next(after: index, in: pages), from: page)
                 }
                 .buttonStyle(PrimaryButtonStyle(color: page == .check ? PlayStyle.green : PlayStyle.blue))
+                .tutorialSpot(.next)
             } else if let field = field(page) {
                 Button("書く") { focus = field }
                     .buttonStyle(PrimaryButtonStyle(color: PlayStyle.gold, textColor: .black))
@@ -522,12 +557,21 @@ struct CreationWizardView: View {
     @ViewBuilder
     private func placeContent(_ placeID: String?, key: String) -> some View {
         if let placeID {
-            if ar.isSupported {
+            if ar.isSupported || isDemoPlace {
                 PlacementView(model: model, focus: placeID, locked: true).id(key)
             } else {
                 simulatorNote("AR は実機で動きます。")
             }
         }
+    }
+
+    /// 開発用：ムービーの撮影で、3D の部屋に置く見本
+    private var isDemoPlace: Bool {
+        #if DEBUG
+        MovieDemo.scene == "place"
+        #else
+        false
+        #endif
     }
 
     private func simulatorNote(_ text: String) -> some View {
@@ -574,8 +618,57 @@ struct CreationWizardView: View {
         current = target
     }
 
+    /// 作り方の練習で、今のページでやること（練習でなければ nil）
+    private func tutorialStep(_ page: WizardPage) -> TutorialStep? {
+        guard model.tutorial else { return nil }
+        let done = isDone(page)
+        func question(_ q: Question) -> TutorialStep {
+            if done { return TutorialStep(spots: [.next], text: "書けた！「次へ」を押そう") }
+            let text = q.prompt.text.trimmingCharacters(in: .whitespacesAndNewlines)
+            if text.isEmpty || CreationGuide.placeholderPrompts.contains(q.prompt.text) {
+                return TutorialStep(spots: [.field(.prompt)], text: "① 問題の文を書こう（例：絶望の反対は？）")
+            }
+            if let ch = model.course.requiredLetter(for: q.id) {
+                return TutorialStep(spots: [.field(.answer)], text: "③ 正解を書こう。キーワードの「\(String(ch))」が入る ことばにしてね")
+            }
+            return TutorialStep(spots: [.field(.answer)], text: "③ 正解を書こう")
+        }
+        switch page {
+        case .intro:
+            return TutorialStep(spots: [.next], text: "光っている所を 順にやっていくと、コースができるよ。まずは「はじめる」")
+        case .title:
+            return done ? TutorialStep(spots: [.next], text: "いい名前！「次へ」を押そう")
+                : TutorialStep(spots: [.field(.title)], text: "コースの名前を書こう（例：消えた宝箱の鍵）")
+        case .story:
+            return done ? TutorialStep(spots: [.next], text: "「次へ」を押そう")
+                : TutorialStep(spots: [.field(.story)], text: "遊ぶ人に読ませる 物語を 2〜3 行で書こう")
+        case .turnWord:
+            return done ? TutorialStep(spots: [.next], text: "キーワードが決まった！「次へ」で 小問を作ろう")
+                : TutorialStep(spots: [.field(.answer), .keywordApply], text: "ゴールのキーワードを ひらがなで書いて「このキーワードにする」（例：うえみろ）")
+        case .question(let id, _):
+            return model.course.question(id).map(question)
+        case .finale:
+            return question(model.course.finale.asQuestion)
+        case .place, .finalePlace, .keyPlace, .memoPlace, .propPlace:
+            return done ? TutorialStep(spots: [.next], text: "置けた！「次へ」を押そう")
+                : TutorialStep(spots: [.place], text: "置きたい所まで スマホを持っていって、止めて「ここに置く」")
+        case .turnAnswer:
+            return done ? TutorialStep(spots: [.next], text: "紙ができた！「次へ」を押そう")
+                : TutorialStep(spots: [.field(.answer)], text: "ターンの答えを書こう。キーワードのとおりにやると 分かる答え（例：うえみろ → てんじょう）")
+        case .map:
+            return done ? TutorialStep(spots: [.next], text: "地図を保存できた！「次へ」を押そう")
+                : TutorialStep(spots: [.mapSave], text: "部屋をぐるっと映してから「地図を保存」")
+        case .check:
+            // 直す所があるときは、赤い所を押せるように暗くしない
+            return report.isPlayable ? TutorialStep(spots: [.next], text: "これで完成！「完成！」を押そう") : nil
+        case .join:
+            return done ? TutorialStep(spots: [.next], text: "「次へ」を押そう") : nil
+        }
+    }
+
     private func finish() {
         guard saveCourse() else { return }
+        model.tutorial = false
         store.markSetupDone(model.course.id)
     }
 }
@@ -600,6 +693,7 @@ private struct WizardQuestionStep: View {
 
     var body: some View {
         let kind = kind
+        DemoScrollable {
         Form {
             Section {
                 ExampleText(text: kind == .number ? "□に入る数は？ 2・4・8・□ → 16" : "絶望の反対は？ → きぼう")
@@ -655,6 +749,7 @@ private struct WizardQuestionStep: View {
                 .font(.title3)
                 .keyboardType(kind == .number ? .numberPad : .default)
                 .stepField(.answer)
+                .id(DemoScrollable<EmptyView>.answerID)
             } header: {
                 Text("③ 正解")
             } footer: {
@@ -715,6 +810,7 @@ private struct WizardQuestionStep: View {
                     LabeledContent("カード") { TextField("小問A", text: $title).multilineTextAlignment(.trailing) }
                 }
             }
+        }
         }
         .puzzleSheets()
     }
@@ -842,6 +938,7 @@ private struct WizardTurnWordForm: View {
                     .stepField(.answer)
                 Button(current == nil ? "このキーワードにする" : "このキーワードに変える", action: apply)
                     .disabled(text.isEmpty || text == current)
+                    .tutorialSpot(.keywordApply)
             } header: {
                 Text("キーワード（ひらがな \(Course.turnWordLength.lowerBound)〜\(Course.turnWordLength.upperBound) 文字）")
             } footer: {
@@ -882,6 +979,16 @@ private struct WizardTurnWordForm: View {
             }
         }
         .onAppear { text = current ?? "" }
+        #if DEBUG
+        // 開発用：ムービーの撮影の見本で、キーワードを 1 文字ずつ入れて決める
+        .task {
+            guard MovieDemo.scene == "keyword", !model.tutorial else { return }
+            try? await Task.sleep(for: .seconds(1.5))
+            await MovieDemo.type(MovieDemo.keyword) { text = $0 }
+            try? await Task.sleep(for: .seconds(0.6))
+            apply()
+        }
+        #endif
     }
 
     private func apply() {
@@ -911,6 +1018,7 @@ private struct WizardTurnAnswerForm: View {
             let mine = trail?.afterTurn == turnID
             // このターンの、部屋に置いた（結べる）小問
             let candidates = course.trailCandidates.filter { q in turn.questions.contains { $0.id == q.id } }
+            DemoScrollable {
             Form {
                 Section {
                     VStack(alignment: .leading, spacing: 10) {
@@ -925,7 +1033,7 @@ private struct WizardTurnAnswerForm: View {
                 } header: {
                     Text("この画面で作るもの")
                 } footer: {
-                    Text("あなたが決めるのは「紙に書く文（上と下）」と「ターンの答え」の 2 つだけ。マスは小問の答えから自動でできます。")
+                    Text("あなたが決めるのは「ターンの答え」だけ。紙のマスは、小問の答えから自動でできます。")
                 }
                 TurnSheetSection(model: model, turnID: turnID)
                 Section {
@@ -943,6 +1051,7 @@ private struct WizardTurnAnswerForm: View {
                     ))
                     .font(.title3)
                     .stepField(.answer)
+                    .id(DemoScrollable<EmptyView>.answerID)
                 } header: {
                     Text("ターンの答え")
                 } footer: {
@@ -999,6 +1108,7 @@ private struct WizardTurnAnswerForm: View {
                     }
                 }
                 if mine { TrailSection(model: model, simple: true) }
+            }
             }
         }
     }

@@ -48,7 +48,7 @@
 | `PlaySheets.swift` | 下から出てくる画面。謎のカード（答えを入れる）、ヒント、メモ、持ち物、一時停止メニュー |
 | `TimeViews.swift` | 時間の仕掛けの画面。部屋の時間に合わせた色、ふしぎな時計（針を回す）、部屋の時間を変える画面と札、じわじわ手がかりと早わざの星 |
 | `PlayFullScreens.swift` | 全画面で出る画面。はじめる前、カメラが使えないとき、クリア、時間切れ |
-| `TurnSheetView.swift` | ターンの問題用紙（マスに書く）と、答えを入れる所（叫んで答える謎では出さない） |
+| `TurnSheetView.swift` | ターンの問題用紙（マスに書く）と、答えを入れる所（叫んで答える謎では出さない）。DEBUG の撮影の見本では、答えの欄に自動で文字を入れる（DemoTyping） |
 | `VoiceListener.swift` | 拡声器を持っている間だけ、マイクの声を文字にする。許可の確認、聞き取りのやり直し、マイクの開け閉め。言葉が合うかは NazoCore の `SpokenWords` が決める |
 | `PaperToolBar.swift` | 開いている紙の下の［持ち物を見る］。紙を閉じずに拡声器を使う・メモを読む |
 | `CombineTable.swift` | 合わせる台。写真・アイテムを指でドラッグして並べ、写真どうしはくっつく。左から並んだ順で合わせる |
@@ -78,10 +78,14 @@
 | `RoomTimeSection.swift` | 「時間で変わる部屋」の設定（時刻か時代か・時間で姿が変わる物の表・昔にしたことが残る変化・時間で変わる持ち物） |
 | `GimmickEditView.swift` | 仕掛け（もし・いつ・どうなる）の編集画面と、部品を選んで中身を決める画面。「▶︎ 試す」で仕掛けを試せる |
 | `CourseMovie.swift` | 作り方ムービー（全体の形を 8 場面で見せる。範囲を指定してページごとの場面だけも流せる。各場面は「作る画面で→遊ぶと」の 2 段。movie_*.mp4/.mov があれば実写に差しかえ）と、そのボタン（CourseMovieButton・ページ用の PageMovieButton）。例の札（ExampleText）・「このページでやること」（PageExplainBox）・画面の入れ替え（replaceRoute）もここ |
+| `MovieDemo.swift` | 開発用（DEBUG だけ）：起動の引数 `-NazoMovie <場面>` で、撮影用のコースを開いて文字を自動で入れていく。シミュレーターで作り方ムービーの「あなたが作る」映像を撮るため。`DemoScrollable` は書く欄まで画面を動かす（リリース版では何もしない） |
+| `MakeTutorial.swift` | 作り方の練習：1 か所だけ光らせる覆い（`SpotlightOverlay`）と、光らせる所の印（`.tutorialSpot`・`TutorialSpots`）。どのページでどこを光らせるかは `CreationWizardView.tutorialStep` |
+| `DemoRoom.swift` | 開発用（DEBUG だけ）：撮影の見本で、カメラの代わりに映す 3D の部屋（SceneKit）。部屋を見回す・机まで歩いて置く・光に近づく、のカメラの動き |
+| `Movies/`（フォルダ） | 作り方ムービーの映像 10 本（movie_make_*.mp4・movie_room / solve / paper / finale.mp4・はじめから遊ぶ movie_overview_play.mp4）。シミュレーターで自動の見本（-NazoMovie、はじめから遊ぶのは full）を撮って縮めたもの。movie_overview_play は手順の名前の帯を入れてある |
 | `ThingEditView.swift` / `PhotoFilterEditor.swift` | 物をつくる画面（M8）／写真の絞り込みを決める画面（M8） |
-| `PlacementView.swift` | **AR で部屋に置く画面**。黄色の輪で置く場所を見せ、「ここに置く」で置く。部屋の地図の保存もここ |
+| `PlacementView.swift` | **AR で部屋に置く画面**。今のスマホの位置に置く（真ん中の照準は出さず、下に「このスマホの位置に置きます」の目印）。「ここに置く」で置く。部屋の地図の保存もここ |
 | `ValidationView.swift` | 検証の結果（詰み・矛盾のチェック）を一覧で見せる |
-| `TurnSheetSection.swift` | ターンの問題用紙の、上と下の文を書く欄と、できあがりの見本 |
+| `TurnSheetSection.swift` | ターンの問題用紙の、できあがりの見本（紙に書く文の欄はなくした） |
 | `LetterShapeGuide.swift` | 光を結んだ線の形（N など）を答えにするときの、小問の置き方の見本 |
 | `SpokenAnswerSection.swift` | 「拡声器で叫んで答える」のスイッチ。小問・ターンの答え・大謎で同じ部品を使う |
 | `AlignSetupView.swift` | **そろう絵の設置**（カメラ）。視点を決める → 文字か絵を選ぶ → 破片の数・奥行き・広さ → 確かめる。編集画面の「部屋」から開く |
@@ -91,6 +95,7 @@
 | ファイル | 何をしているか |
 |---|---|
 | `ARController.swift` | **AR の中心**。<br>・カメラと位置の追跡を動かす<br>・置き場所（アンカー）を置く・消す・部屋の地図で位置を合わせる<br>・遊ぶとき：見つめた・近づいた・覗いたなどのできごとを見つけて、遊ぶ画面の係に知らせる<br>・作るとき：置き場所の目印と、置く場所の黄色の輪を出す<br>・判定の基準の値（★仮）もここにある<br>・カメラ：撮った位置と向き（`currentShot`）、AR 画面を画像にする（`snapshot`）、そろう絵の視点を置く・破片を出す（`syncAlign`。置き方は NazoCore の `PhotoMath.pieces`） |
+| `VirtualRoom.swift` | 遊び方の練習の仮想の部屋（RealityKit）。壁・家具・明かり・目の高さと視野。`ARController.startVirtual` / `stopVirtual` でカメラの代わりに出し、スマホの傾きと指のドラッグで見回す |
 | `ARContainerView.swift` | AR のカメラ映像を SwiftUI の画面に埋め込むための橋渡し |
 | `EntityFactory.swift` | AR の中に出す物の見た目を作る（謎カードの板、模型、持ち物、空中の文字、線、置き場所の目印、黄色の輪など） |
 
@@ -123,6 +128,7 @@
 | `Model/RoomTime.swift` | 部屋の時間の決まり（時刻と時代・時間で姿が変わる物・過去にしたことが残る変化・時間で変わる持ち物） |
 | `Model/GameState.swift` | 遊んでいる途中の状態（解いた謎、持ち物、記憶など） |
 | `Model/PartCatalog.swift` | 部品の一覧と説明。作る画面の部品選びはこれを見て作られる |
+| `Model/Tutorial.swift` | 遊び方の練習用のコース（`Course.playTutorial()`、id は `tutorial-play`）。テストは `TutorialTests` |
 | `Model/CourseIO.swift` | コースを JSON に書く・読む |
 | `Model/Camera.swift` | カメラ：写真の記録（`PhotoRecord`）・撮った位置と向き（`PhotoShot`）・そろう絵（`AlignArt`）と、写っていたか・視点から撮ったか・破片の置き方の計算（`PhotoMath`） |
 | `Engine/Engine.swift` | **ルールエンジン**。できごとと今の状態を受け取り、仕掛けを調べて「どうなるか」を返す |

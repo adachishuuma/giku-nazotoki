@@ -41,7 +41,7 @@ struct CourseListView: View {
             // 左スワイプで消せるように List にする（見た目はカードのまま）
             List {
                 Group {
-                    HowToCard(onMake: makeNew)
+                    HowToCard(onMake: makeNew, onPlayTutorial: playTutorial, onMakeTutorial: makeTutorial)
                     let ready = store.courses.filter { playable[$0.id] ?? false }
                     let making = store.courses.filter { !(playable[$0.id] ?? false) }
                     if !ready.isEmpty {
@@ -142,6 +142,20 @@ struct CourseListView: View {
         deleting = nil
     }
 
+    /// 遊び方の練習：仮想の部屋で、練習のコースを遊ぶ（コースの一覧には入れない）
+    private func playTutorial() {
+        playing = PlayViewModel(course: .playTutorial(), store: store, ar: ar)
+    }
+
+    /// 作り方の練習：新しいコースを、スポットライトの案内つきで作る
+    private func makeTutorial() {
+        let c = CourseStore.newCourse()
+        try? store.save(c)
+        editor = EditorModel(course: c)
+        editor?.tutorial = true
+        path.append(c.id)
+    }
+
     private func makeNew() {
         let c = CourseStore.newCourse()
         try? store.save(c)
@@ -150,6 +164,10 @@ struct CourseListView: View {
 
     private func openEditor(_ c: Course) {
         editor = EditorModel(course: c)
+        #if DEBUG
+        // 開発用：-NazoTutorialOn で、どのページでも作り方の練習の案内を出す（画面の確認用）
+        if ProcessInfo.processInfo.arguments.contains("-NazoTutorialOn") { editor?.tutorial = true }
+        #endif
         path.append(c.id)
     }
 
@@ -162,6 +180,35 @@ struct CourseListView: View {
         }
         if ProcessInfo.processInfo.arguments.contains("-NazoDemoEdit"), let c = store.courses.first, path.isEmpty {
             openEditor(c)
+        }
+        // -NazoMovie <場面>：作り方ムービーを撮るための見本のコースで、作る手順の画面を開く
+        if MovieDemo.playScene != nil, playing == nil {
+            let c = MovieDemo.course(MovieDemo.playScene ?? "")
+            try? store.save(c)
+            let vm = PlayViewModel(course: c, store: store, ar: ar)
+            playing = vm
+            vm.begin(resume: false)
+            Task { @MainActor in await MovieDemo.runPlay(vm) }
+            return
+        }
+        if let scene = MovieDemo.scene, path.isEmpty {
+            let c = MovieDemo.course(scene)
+            try? store.save(c)
+            openEditor(c)
+        }
+        // -NazoMakeTutorial / -NazoPlayTutorial：作り方・遊び方の練習を開く
+        if ProcessInfo.processInfo.arguments.contains("-NazoMakeTutorial"), path.isEmpty {
+            makeTutorial()
+            return
+        }
+        if ProcessInfo.processInfo.arguments.contains("-NazoPlayTutorial"), playing == nil {
+            playTutorial()
+            playing?.begin(resume: false)
+            // -NazoTutorialAuto：練習を自動で進める（案内の文が順に変わるかの確認用）
+            if ProcessInfo.processInfo.arguments.contains("-NazoTutorialAuto"), let vm = playing {
+                Task { @MainActor in await Self.autoTutorial(vm) }
+            }
+            return
         }
         // -NazoDemoNew：新しいコースを作って、作る手順の画面を開く
         if ProcessInfo.processInfo.arguments.contains("-NazoDemoNew"), path.isEmpty {
@@ -192,6 +239,39 @@ struct CourseListView: View {
             }
         }
         #endif
+    }
+
+    /// 開発用：練習を自動で進める。各段階で 3 秒ずつ止まる（その間に画面を撮る）
+    private static func autoTutorial(_ vm: PlayViewModel) async {
+        func wait(_ s: Double) async { try? await Task.sleep(for: .seconds(s)) }
+        let words = ["つくえ", "さかな", "かげ"]
+        await wait(4)                                   // 0: 見回そう
+        vm.tapped("p_1"); await wait(3)                 // 1: 答えを入れよう
+        vm.answer("q_1", text: words[0]); await wait(3) // 2: 正解！
+        vm.closeCorrect(); vm.sheet = nil; await wait(3) // 3: あと 2 問
+        for i in 1...2 { vm.answer("q_\(i + 1)", text: words[i]); vm.closeCorrect(); await wait(0.3) }
+        vm.sheet = nil; await wait(3)                   // 4: 問題用紙を開こう
+        vm.open(.question("t_1")); await wait(3)        // 5: マスに書こう
+        vm.sheet = nil; await wait(3)                   // 6: 空中ペンを持とう
+        vm.heldItem = ToolKind.airPen.itemID; await wait(3) // 7: なぞって結ぼう
+        let pts = ["p_1", "p_2", "p_3"].compactMap { vm.ar.screenPoint(of: $0) }
+        if let first = pts.first {
+            vm.penBegan(at: first)
+            for p in pts.dropFirst() {
+                for k in 1...12 {
+                    let prev = pts[pts.firstIndex(of: p)! - 1]
+                    let t = CGFloat(k) / 12
+                    vm.penMoved(to: CGPoint(x: prev.x + (p.x - prev.x) * t, y: prev.y + (p.y - prev.y) * t))
+                    await wait(0.03)
+                }
+            }
+            vm.penEnded()
+        }
+        await wait(3)                                   // 8: 形を答えよう
+        vm.heldItem = nil
+        vm.open(.question("t_1")); await wait(3)        // 9: アルファベットを入れて
+        vm.answer("t_1", text: "V"); await wait(1)
+        vm.closeCorrect(); vm.sheet = nil; await wait(3) // 10: 大謎の光
     }
 
     /// 遊ぶ前に必ず検証を通す

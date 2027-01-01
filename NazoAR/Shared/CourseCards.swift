@@ -4,6 +4,10 @@ import SwiftUI
 /// コース一覧の一番上：どうやって遊ぶかの 3 ステップと、新しく作るボタン
 struct HowToCard: View {
     var onMake: () -> Void
+    /// 遊び方を練習する（仮想の部屋）
+    var onPlayTutorial: () -> Void = {}
+    /// 作り方を練習する（案内つきで作る）
+    var onMakeTutorial: () -> Void = {}
 
     var body: some View {
         VStack(alignment: .leading, spacing: 14) {
@@ -21,6 +25,20 @@ struct HowToCard: View {
                 Label("新しいコースを作る", systemImage: "plus.circle.fill")
             }
             .buttonStyle(PrimaryButtonStyle())
+            // 練習（チュートリアル）：押したときだけ始める
+            HStack(spacing: 10) {
+                Button(action: onPlayTutorial) {
+                    Label("遊び方を練習", systemImage: "gamecontroller.fill")
+                        .frame(maxWidth: .infinity)
+                }
+                Button(action: onMakeTutorial) {
+                    Label("作り方を練習", systemImage: "hammer.fill")
+                        .frame(maxWidth: .infinity)
+                }
+            }
+            .buttonStyle(.bordered)
+            .font(.subheadline.bold())
+            .controlSize(.large)
             RulesButton()
         }
         .padding(16)

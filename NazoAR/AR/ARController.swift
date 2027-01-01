@@ -64,6 +64,8 @@ final class ARController {
 
     @ObservationIgnored let arView: ARView
     let isSupported: Bool
+    /// 仮想の部屋（遊び方の練習）で動いているか。カメラの代わりに 3D の部屋を描き、スマホの傾きと指で見回す
+    private(set) var isVirtual = false
     private(set) var tracking: Tracking = .unavailable
     private(set) var isRelocalizing = false
     private(set) var mappingStatus: ARFrame.WorldMappingStatus = .notAvailable
@@ -244,8 +246,22 @@ final class ARController {
 
     private func tick(dt: Double) {
         clock += dt
-        guard let frame = arView.session.currentFrame else { return }
+        let cam: simd_float4x4
+        var arFrame: ARFrame?
+        if isVirtual {
+            guard let vc = virtualCamera else { return }
+            cam = vc.transformMatrix(relativeTo: nil)
+        } else {
+            guard let frame = arView.session.currentFrame else { return }
+            arFrame = frame
+            cam = frame.camera.transform
+            trackSession(frame)
+        }
+        tickCommon(cam: cam, frame: arFrame, dt: dt)
+    }
 
+    /// AR の追跡の状態と、見つけた面・アンカーを取りこむ
+    private func trackSession(_ frame: ARFrame) {
         // 画面が 1 秒に 10 回描き直されないよう、値が変わったときだけ書き換える
         let newTracking: Tracking
         var relocalizing = false
@@ -272,11 +288,13 @@ final class ARController {
         let points = (frame.rawFeaturePoints?.points.count ?? 0) / 50 * 50
         if featurePointCount != points { featurePointCount = points }
 
-        let cam = frame.camera.transform
-        let camPos = cam.translation
-        if startCameraY == nil { startCameraY = camPos.y }
         updateAnchors(frame.anchors)
         updateFloor(frame.anchors)
+    }
+
+    private func tickCommon(cam: simd_float4x4, frame: ARFrame?, dt: Double) {
+        let camPos = cam.translation
+        if startCameraY == nil { startCameraY = camPos.y }
 
         // カードなどをカメラに向ける
         for e in billboards where e.parent != nil {
@@ -312,7 +330,7 @@ final class ARController {
             }
         }
 
-        updatePreview(frame)
+        if let frame { updatePreview(frame) }
         guard mode == .play else {
             if sensing != nil { sensing = nil }
             return
@@ -751,6 +769,17 @@ final class ARController {
     /// こする：指の動きの向きが反対になった回数を数える（1 往復＝1 回）
     func handlePan(_ state: UIGestureRecognizer.State, at point: CGPoint) {
         switch state {
+        case .began where isVirtual && place(at: point, radius: 104, now: targets.rub) == nil:
+            // 仮想の部屋では、こする所でなければ、指でなぞって見回す
+            lookLast = point
+        case .changed where lookLast != nil:
+            if let last = lookLast {
+                lookYaw += Float(point.x - last.x) * 0.006
+                lookPitch = min(1.2, max(-1.2, lookPitch + Float(point.y - last.y) * 0.006))
+            }
+            lookLast = point
+        case .ended where lookLast != nil, .cancelled where lookLast != nil:
+            lookLast = nil
         case .began:
             rubTarget = place(at: point, radius: 104, now: targets.rub)
             rubCount = 0
@@ -859,6 +888,100 @@ final class ARController {
         let cam = arView.cameraTransform
         guard simd_dot(p - cam.translation, cam.rotation.act([0, 0, -1])) > 0.05 else { return nil }
         return arView.project(p)
+    }
+
+    // MARK: 仮想の部屋（遊び方の練習）
+
+    @ObservationIgnored private var virtualRoot: Entity?
+    @ObservationIgnored private var virtualCamera: PerspectiveCamera?
+    @ObservationIgnored private var virtualUpdate: (any Cancellable)?
+    /// 指で回した分（左右・上下）
+    @ObservationIgnored private var lookYaw: Float = 0
+    @ObservationIgnored private var lookPitch: Float = 0
+    @ObservationIgnored private var lookLast: CGPoint?
+    /// はじめのスマホの向きを、部屋の決めた向きにそろえるための回転
+    @ObservationIgnored private var headingOffset: Float?
+
+    /// 仮想の部屋で始める。startYaw：はじめに向いている向き（0 で奥の壁、マイナスで右）
+    func startVirtual(course: Course, startYaw: Float) {
+        self.course = course
+        if started {
+            arView.session.pause()
+            started = false
+        }
+        setCoaching(false)
+        removeAllPlaceEntities()
+        arView.cameraMode = .nonAR
+        arView.environment.background = .color(VirtualRoom.background)
+        let room = VirtualRoom.make()
+        worldRoot.addChild(room)
+        virtualRoot = room
+        let cam = PerspectiveCamera()
+        cam.camera.fieldOfViewInDegrees = VirtualRoom.fieldOfView
+        cam.position = VirtualRoom.eye
+        worldRoot.addChild(cam)
+        virtualCamera = cam
+        lookYaw = startYaw
+        lookPitch = 0
+        headingOffset = nil
+        startCameraY = nil
+        for p in course.places {
+            guard let t = simd_float4x4(doubles: p.transform) else { continue }
+            let e = AnchorEntity(world: t)
+            e.scale = SIMD3(repeating: VirtualRoom.markScale)
+            e.name = "place:\(p.id)"
+            arView.scene.addAnchor(e)
+            anchorEntities[p.id] = e
+        }
+        isVirtual = true
+        tracking = .normal
+        if motion.isDeviceMotionAvailable && !motion.isDeviceMotionActive {
+            motion.deviceMotionUpdateInterval = 1.0 / 60
+            motion.startDeviceMotionUpdates(using: .xArbitraryZVertical)
+        }
+        // 見回しは毎フレーム（1 秒に 10 回の tick では、かくかくする）
+        virtualUpdate = arView.scene.subscribe(to: SceneEvents.Update.self) { [weak self] _ in
+            MainActor.assumeIsolated { self?.updateVirtualCamera() }
+        }
+        updateVirtualCamera()
+        updatePlacedIDs()
+        startTick()
+        redraw()
+    }
+
+    /// 仮想の部屋をやめて、ふつうの AR に戻す（次に start したときにカメラから始める）
+    func stopVirtual() {
+        guard isVirtual else { return }
+        isVirtual = false
+        virtualUpdate?.cancel()
+        virtualUpdate = nil
+        virtualRoot = nil
+        virtualCamera = nil
+        removeAllPlaceEntities()
+        updatePlacedIDs()
+        tracking = .unavailable
+        #if !targetEnvironment(simulator)
+        arView.cameraMode = .ar
+        arView.environment.background = .cameraFeed()
+        #endif
+    }
+
+    /// スマホの傾き（ジャイロ）と指で回した分から、仮想のカメラの向きを決める
+    private func updateVirtualCamera() {
+        guard let cam = virtualCamera else { return }
+        var device = simd_quatf(angle: 0, axis: [0, 1, 0])
+        if let m = motion.deviceMotion {
+            let a = m.attitude.quaternion
+            // 傾きの基準（z が上）を、部屋の向き（y が上・奥が -z）に直す
+            let world = simd_quatf(angle: -.pi / 2, axis: [1, 0, 0])
+                * simd_quatf(ix: Float(a.x), iy: Float(a.y), iz: Float(a.z), r: Float(a.w))
+            if headingOffset == nil {
+                let f = world.act([0, 0, -1])
+                headingOffset = -atan2(-f.x, -f.z)
+            }
+            device = simd_quatf(angle: headingOffset ?? 0, axis: [0, 1, 0]) * world
+        }
+        cam.orientation = simd_quatf(angle: lookYaw, axis: [0, 1, 0]) * device * simd_quatf(angle: lookPitch, axis: [1, 0, 0])
     }
 
     // MARK: 遊ぶときに出す物

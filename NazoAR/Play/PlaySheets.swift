@@ -17,6 +17,10 @@ struct QuestionSheet: View {
         GeometryReader { geo in
         ScrollView {
             VStack(alignment: .leading, spacing: 16) {
+                // 遊び方の練習：問題用紙の上でも、今やることを出す（問題用紙は大きく開くので、画面の帯が隠れるため）
+                if vm.course.turn(questionID) != nil, let hint = vm.tutorialHint {
+                    TutorialCoachBar(icon: hint.icon, text: hint.text).padding(.horizontal, -12)
+                }
                 HStack(spacing: 10) {
                     Image(systemName: questionID == vm.course.finale.id ? "crown.fill" : vm.course.turn(questionID) != nil ? "lock.fill" : "scroll.fill")
                         .foregroundStyle(MapPaper.red)
